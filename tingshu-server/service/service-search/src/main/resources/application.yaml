@@ -1,0 +1,40 @@
+server:
+  port: 8541
+
+
+spring:
+  main:
+    allow-bean-definition-overriding: true
+    allow-circular-references: true
+  #Redis的配置
+  data:
+    redis:
+      host: 192.168.37.130
+      port: 6379
+      password: 123456
+      database: 0
+  elasticsearch:
+    uris: http://192.168.37.130:9200
+
+  # RabbitMQ
+  rabbitmq:
+    host: 192.168.37.130
+    port: 5672
+    username: guest
+    password: guest
+    publisher-confirm-type: CORRELATED  # 发布确认模式
+    publisher-returns: true  # 确保消息返回
+    listener:
+      simple:
+        acknowledge-mode: manual #默认情况下消息消费者是自动确认消息的，如果要手动确认消息则需要修改确认模式为manual
+        prefetch: 1 # 在prefetch=1的情况下，消费者在确认当前消息之前不会收到新的消息  在多个消费者下也不会将多个未确认的消息同时发送给同一个消费者。
+
+
+app:
+  threadpool:
+    corePoolSize: 100
+    maxPoolSize: 150
+    queueSize: 1000
+
+
+

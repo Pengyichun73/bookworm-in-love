@@ -1,0 +1,78 @@
+package com.peng.tingshu.album.client.impl;
+
+
+import com.peng.tingshu.album.client.AlbumInfoFeignClient;
+import com.peng.tingshu.common.result.Result;
+import com.peng.tingshu.model.album.AlbumInfo;
+import com.peng.tingshu.model.album.BaseCategory3;
+import com.peng.tingshu.model.album.BaseCategoryView;
+import com.peng.tingshu.model.album.TrackInfo;
+import com.peng.tingshu.vo.album.AlbumStatVo;
+import com.peng.tingshu.vo.album.TrackListVo;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+
+@Component
+public class AlbumInfoDegradeFeignClient implements AlbumInfoFeignClient {
+
+    @Override
+    public Result<AlbumInfo> getAlbumInfoAndAttrValue(Long albumId) {
+        // TODO 降级逻辑
+        return Result.fail();
+
+    }
+
+    @Override
+    public Result<BaseCategoryView> getAlbumCategory(Long albumId) {
+        // TODO 降级逻辑
+        return Result.fail();
+    }
+
+    @Override
+    public Result<AlbumStatVo> getAlbumStat(Long albumId) {
+        // TODO 降级逻辑
+        return Result.fail();
+    }
+
+    @Override
+    public Result<List<BaseCategory3>> getBaseCategory3ListByC1Id(Long c1Id) {
+        // TODO 降级逻辑
+        return Result.fail();
+    }
+
+    @Override
+    public Result<List<Long>> getAllCategory1Id() {
+        return Result.fail();
+    }
+
+    @Override
+    public Result<List<TrackListVo>> getTrackListByIds(List<Long> trackIdList) {
+        return Result.fail();
+    }
+
+    @Override
+    public Result<List<Long>> getAlbumInfoIdList() {
+        return Result.fail();
+    }
+
+    @Override
+    public Result<List<TrackInfo>> getTrackListByCurrentTrackId(Long userId, Long trackId, Integer trackCount) {
+        return Result.fail();
+    }
+
+    @Override
+    public Result<List<TrackInfo>> getUnPurchasedTrackListByCurrentTrackId(Long userId, Long trackId, Integer trackCount) {
+        return Result.fail();
+    }
+
+    @Override
+    public Result<TrackInfo> getTrackInfoByTrackId(Long trackId) {
+        return Result.fail();
+    }
+
+    @Override
+    public Result<AlbumInfo> getAlbumInfoByTrackId(Long trackId) {
+        return Result.fail();
+    }
+}

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+
+<mapper namespace="com.peng.tingshu.album.mapper.AlbumInfoMapper">
+
+<!--    IPage<AlbumListVo> findUserAlbumPage(@Param("pageParam") IPage<AlbumListVo> pageParam, @Param("vo") AlbumInfoQuery albumInfoQuery);-->
+    <select id="findUserAlbumPage" resultType="com.peng.tingshu.vo.album.AlbumListVo">
+        SELECT
+        album_info.id as albumId,
+        album_info.album_title,
+        album_info.cover_url,
+        album_info.include_track_count,
+        album_info.is_finished,
+        album_info.`status`,
+        max(IF(album_stat.stat_type='0401',album_stat.stat_num,0)) as playStatNum,
+        max(IF(album_stat.stat_type='0402',album_stat.stat_num,0)) as subscribeStatNum,
+        max(IF(album_stat.stat_type='0403',album_stat.stat_num,0)) as buyStatNum ,
+        max(IF(album_stat.stat_type='0404',album_stat.stat_num,0)) as commentStatNum
+        FROM `album_info`
+        INNER JOIN album_stat
+        ON album_info.id=album_stat.album_id
+        <where>
+            <if test="vo.albumTitle != null and vo.albumTitle!=''">
+                and album_info.album_title=#{vo.albumTitle}
+            </if>
+            <if test="vo.status != null and vo.status!=''">
+                and album_info.status=#{vo.status}
+            </if>
+            and album_info.user_id=#{vo.userId} and album_info.is_deleted=0
+        </where>
+        GROUP BY album_info.id
+        ORDER BY album_info.update_time DESC
+
+    </select>
+
+<!--    AlbumStatVo getAlbumStat(Long albumId);-->
+    <select id="getAlbumStat" resultType="com.peng.tingshu.vo.album.AlbumStatVo">
+        SELECT
+        album_info.id as albumId,
+        max(IF(album_stat.stat_type='0401',album_stat.stat_num,0)) as playStatNum,
+        max(IF(album_stat.stat_type='0402',album_stat.stat_num,0)) as subscribeStatNum,
+        max(IF(album_stat.stat_type='0403',album_stat.stat_num,0)) as buyStatNum,
+        max(IF(album_stat.stat_type='0404',album_stat.stat_num,0)) as commentStatNum
+        FROM `album_info`
+        INNER JOIN album_stat
+        ON album_info.id = album_stat.album_id
+        WHERE album_info.id = #{albumId}
+        GROUP BY album_info.id
+    </select>
+</mapper>
+

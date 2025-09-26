@@ -1,0 +1,66 @@
+package com.peng.tingshu.album.client;
+
+import com.peng.tingshu.album.client.impl.AlbumInfoDegradeFeignClient;
+import com.peng.tingshu.common.result.Result;
+import com.peng.tingshu.model.album.AlbumInfo;
+import com.peng.tingshu.model.album.BaseCategory3;
+import com.peng.tingshu.model.album.BaseCategoryView;
+import com.peng.tingshu.model.album.TrackInfo;
+import com.peng.tingshu.vo.album.AlbumStatVo;
+import com.peng.tingshu.vo.album.TrackListVo;
+import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+
+import java.util.List;
+
+/**
+ * <p>
+ * 产品列表API接口
+ * </p>
+ *
+ * @author qy
+ */
+@FeignClient(value = "service-album", fallback = AlbumInfoDegradeFeignClient.class, path = "/rpc/inner/albuminfo")
+public interface AlbumInfoFeignClient {
+
+    @GetMapping("/getAlbumInfoAndAttrValue/{albumId}")
+    Result<AlbumInfo> getAlbumInfoAndAttrValue(@PathVariable(value = "albumId") Long albumId);
+
+    @GetMapping("/getAlbumCategory/{albumId}")
+    Result<BaseCategoryView> getAlbumCategory(@PathVariable(value = "albumId") Long albumId);
+
+    @GetMapping("/getAlbumStat/{albumId}")
+    Result<AlbumStatVo> getAlbumStat(@PathVariable(value = "albumId") Long albumId);
+
+    @GetMapping("/getBaseCategory3ListByC1Id/{albumId}")
+    Result<List<BaseCategory3>> getBaseCategory3ListByC1Id(@PathVariable(value = "albumId") Long c1Id);
+
+    @GetMapping("/getAllCategory1Id")
+    Result<List<Long>> getAllCategory1Id();
+
+    @PostMapping("/getTrackListByIds")
+    Result<List<TrackListVo>> getTrackListByIds(@RequestBody List<Long> trackIdList);
+
+    @GetMapping("/getAlbumInfoIdList")
+    Result<List<Long>> getAlbumInfoIdList();
+
+    @GetMapping("/getTrackListByCurrentTrackId/{userId}/{trackId}/{trackCount}")
+    Result<List<TrackInfo>> getTrackListByCurrentTrackId(@PathVariable(value = "userId") Long userId,
+                                                         @PathVariable(value = "trackId") Long trackId,
+                                                         @PathVariable(value = "trackCount") Integer trackCount);
+
+    @GetMapping("/getUnPurchasedTrackListByCurrentTrackId/{userId}/{trackId}/{trackCount}")
+    Result<List<TrackInfo>> getUnPurchasedTrackListByCurrentTrackId(@PathVariable(value = "userId") Long userId,
+                                                                    @PathVariable(value = "trackId") Long trackId,
+                                                                    @PathVariable(value = "trackCount") Integer trackCount);
+
+    @GetMapping("/getTrackInfoByTrackId/{trackId}")
+    Result<TrackInfo> getTrackInfoByTrackId(@PathVariable(value = "trackId") Long trackId);
+
+
+    @GetMapping("/getAlbumInfoByTrackId/{trackId}")
+    Result<AlbumInfo> getAlbumInfoByTrackId(@PathVariable(value = "trackId") Long trackId);
+}

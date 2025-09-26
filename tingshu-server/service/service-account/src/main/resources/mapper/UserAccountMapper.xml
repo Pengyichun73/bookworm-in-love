@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+
+<mapper namespace="com.peng.tingshu.account.mapper.UserAccountMapper">
+
+	<resultMap id="userAccountMap" type="com.peng.tingshu.model.account.UserAccount" autoMapping="true">
+	</resultMap>
+
+	<!-- 用于select查询公用抽取的列 -->
+	<sql id="columns">
+		id,user_id,total_amount,lock_amount,available_amount,total_income_amount,total_pay_amount,create_time,update_time,is_deleted
+	</sql>
+
+<!--	void checkAndLockAmount(@Param("userId") Long userId, @Param("amount")BigDecimal amount,@Param("orderNo") String orderNo);-->
+	<update id="checkAndLockAmount">
+		update user_account
+		set lock_amount=lock_amount+#{amount},
+		    available_amount=available_amount-#{amount}
+		where user_id=#{userId} and available_amount>=#{amount}
+	</update>
+
+<!--	int minus(@Param("userId") Long userId, @Param("amount") BigDecimal amount);-->
+	<update id="minus">
+		update user_account
+		set lock_amount=lock_amount - #{amount},
+			total_amount=total_amount - #{amount},
+			total_pay_amount=total_pay_amount + #{amount}
+		where user_id = #{userId}
+	</update>
+
+<!--	int unLock(@Param("userId") Long userId, @Param("amount") BigDecimal amount);-->
+	<update id="unLock">
+		update  user_account
+		set lock_amount=lock_amount-#{amount},
+		    available_amount=available_amount+#{amount}
+		where  user_account.user_id=#{userId}
+	</update>
+
+<!--	int updateUserAccount(@Param("userId") long userId, @Param("rechargeAmount") BigDecimal rechargeAmount);-->
+	<update id="updateUserAccount">
+		update user_account
+		set available_amount = available_amount + #{rechargeAmount},
+		    total_amount = total_amount + #{rechargeAmount},
+		    total_income_amount = total_income_amount + #{rechargeAmount}
+		where user_id = #{userId}
+	</update>
+
+</mapper>
+

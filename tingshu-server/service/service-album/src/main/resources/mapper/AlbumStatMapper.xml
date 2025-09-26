@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+
+<mapper namespace="com.peng.tingshu.album.mapper.AlbumStatMapper">
+
+<!--    int updateAlbumNumByType(@Param("albumId")Long albumId, @Param("albumStatPlay")String albumStatPlay, @Param("count")Integer count);-->
+
+    <update id="updateAlbumNumByType">
+        update album_stat
+        set stat_num = stat_num + #{count}
+        where album_id = #{albumId} and stat_type = #{albumStatPlay}
+    </update>
+</mapper>
+
