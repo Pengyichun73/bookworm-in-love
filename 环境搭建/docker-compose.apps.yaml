@@ -51,8 +51,13 @@ services:
       SPRING_DATA_MONGODB_DATABASE: tingshu
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: "5672"
-      WX_LOGIN_APPID: ${WX_APP_ID:-}
-      WX_LOGIN_APPSECRET: ${WX_APP_SECRET:-}
+      AUTH_FRONTEND_CALLBACK_URL: ${AUTH_FRONTEND_CALLBACK_URL:-http://localhost:5173/auth/callback}
+      WECHAT_WEB_APP_ID: ${WECHAT_WEB_APP_ID:-}
+      WECHAT_WEB_APP_SECRET: ${WECHAT_WEB_APP_SECRET:-}
+      WECHAT_WEB_REDIRECT_URI: ${WECHAT_WEB_REDIRECT_URI:-}
+      QQ_WEB_APP_ID: ${QQ_WEB_APP_ID:-}
+      QQ_WEB_APP_KEY: ${QQ_WEB_APP_KEY:-}
+      QQ_WEB_REDIRECT_URI: ${QQ_WEB_REDIRECT_URI:-}
     depends_on:
       mysql-master:
         condition: service_healthy

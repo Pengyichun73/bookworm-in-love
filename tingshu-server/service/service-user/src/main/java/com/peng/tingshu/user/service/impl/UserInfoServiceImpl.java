@@ -1,8 +1,5 @@
 package com.peng.tingshu.user.service.impl;
 
-import cn.binarywang.wx.miniapp.api.WxMaService;
-import cn.binarywang.wx.miniapp.api.WxMaUserService;
-import cn.binarywang.wx.miniapp.bean.WxMaJscode2SessionResult;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -34,7 +31,6 @@ import com.peng.tingshu.vo.user.UserInfoVo;
 import com.peng.tingshu.vo.user.UserSubscribeVo;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
-import me.chanjar.weixin.common.error.WxErrorException;
 import org.bson.types.ObjectId;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,8 +63,6 @@ public class UserInfoServiceImpl extends ServiceImpl<UserInfoMapper, UserInfo> i
 	@Autowired
 	private UserInfoMapper userInfoMapper;
 	@Autowired
-	private WxMaService wxMaService;
-	@Autowired
 	private Signer rasSigner;
 	@Autowired
 	private StringRedisTemplate redisTemplate;
@@ -82,88 +76,6 @@ public class UserInfoServiceImpl extends ServiceImpl<UserInfoMapper, UserInfo> i
 	private UserPaidAlbumMapper userPaidAlbumMapper;
 	@Autowired
 	private AlbumInfoFeignClient albumInfoFeignClient;
-
-	@Override
-	public Map<String, Object> wxLogin(String code) {
-
-		Map<String, Object> map = new HashMap<String, Object>();
-
-		String openid = "";
-		// 1.判断code码是否存在
-		if (StringUtils.isEmpty(code)) {
-			throw new GuiguException(201, "code不存在");
-		}
-
-		// 2.调用微信服务端
-		WxMaUserService userService = wxMaService.getUserService();
-		WxMaJscode2SessionResult sessionInfo = null;
-		try {
-			sessionInfo = userService.getSessionInfo(code);
-			openid = sessionInfo.getOpenid();
-		} catch (WxErrorException e) {
-			log.error("调用微信服务端失败", e);
-			throw new GuiguException(201, "调用微信服务端失败");
-		}
-
-		String refreshTokenKey = RedisConstant.USER_LOGIN_REFRESH_KEY_PREFIX + openid;
-		String jsonWebTokenFromRedis = redisTemplate.opsForValue().get(refreshTokenKey);
-		if (!StringUtils.isEmpty(jsonWebTokenFromRedis)) {
-			Map<String, Object> map1 = new HashMap<>();
-			map1.put("token", jsonWebTokenFromRedis);
-			return map1;
-		}
-
-		// 3.根据openId查询用户信息
-		LambdaQueryWrapper<UserInfo> queryWrapper = new LambdaQueryWrapper<>();
-		queryWrapper.eq(UserInfo::getWxOpenId, openid);
-		UserInfo userInfo = userInfoMapper.selectOne(queryWrapper);
-		if (userInfo == null) {
-			// 1.像user_info表中插入用户（注册用户信息）
-			userInfo = new UserInfo();
-			userInfo.setWxOpenId(openid);
-			userInfo.setNickname(System.currentTimeMillis() + "-【love】-" + UUID.randomUUID().toString().substring(0, 4).replace("-", ""));  // 昵称
-			userInfo.setAvatarUrl("https://oss.aliyuncs.com/aliyun_id_photo_bucket/default_handsome.jpg");
-			userInfo.setIsVip(0);  // 不是vip
-			userInfo.setVipExpireTime(new Date());
-			int insert = userInfoMapper.insert(userInfo);
-			log.info("注册用户：{}", insert > 0 ? "success" : "fail");
-			//  像tingshu_account库中的user_account表中插入用户账户（初始化用户账户余额）
-			/**
-			 * param1: 交换机
-			 * param2: 路由键
-			 * param3: 消息内容
-			 */
-			rabbitService.sendMessage(MqConst.EXCHANGE_USER, MqConst.ROUTING_USER_REGISTER, userInfo.getId().toString());
-			log.info("用户微服务发送初始化用户账户余额消息：{}成功", userInfo.getId());
-
-		}
-
-
-		// 4.得到jsonWebToken
-		String token = getJsonWebToken(openid, userInfo.getId());
-		//存放在服务端的内存中（Session）  MySQL(一个微服务 各个微服务都能取到 比较的时候比较慢)   Redis（一个微服务 各个微服务都能取到  比较时候比较快）
-
-
-		// Redis常用数据类型有五种（String  List  Set  Zset   Hash(Map)）
-		// 5. 将jsonWebToken存放到Redis中
-		String accessTokenKey = RedisConstant.USER_LOGIN_KEY_PREFIX + openid;
-
-		// 给用户登录的信息设置一个过期时间
-		// 长 短
-		// 短：频繁登录   优点：安全一些（攻击的时间窗口较小）
-		// 长：不用频繁登录 缺点：不太安全（攻击的时间窗口较大）
-		// 引入一个token (1.为了提高用户的体验  2.安全)
-		// 双token机制 accessToken(时间短：一般在分钟或者小时级别) 和RefreshToken （时间长：在天或者月）
-
-//        redisTemplate.opsForValue().set(accessTokenKey, token, 10, TimeUnit.MINUTES);   // 短一点（线上）
-		redisTemplate.opsForValue().set(accessTokenKey, token, 20, TimeUnit.DAYS);   //测试环境
-		redisTemplate.opsForValue().set(refreshTokenKey, token, 180, TimeUnit.DAYS); // 长一点
-		org.slf4j.MDC.put("userId", userInfo.getId().toString());
-
-		// 6.返回
-		map.put("token", token); // token值
-		return map;
-	}
 
 	// RSA:非对称加密的方式（公钥：（加密和验签）和私钥（加签：防止数据被篡改）） 对称加密（一把钥匙）
 	// 加密：将数据转换为密文

@@ -15,6 +15,10 @@ public class UserInfo extends BaseEntity {
 
 	private static final long serialVersionUID = 1L;
 
+	@Schema(description = "网页登录用户名")
+	@TableField("username")
+	private String username;
+
 	@Schema(description = "手机")
 	@TableField("phone")
 	private String phone;

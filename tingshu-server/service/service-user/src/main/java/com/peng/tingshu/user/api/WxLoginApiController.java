@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
 
-@Tag(name = "微信授权登录接口")
+@Tag(name = "用户资料与令牌兼容接口")
 @RestController
 @RequestMapping("/api/user/wxLogin")
 @Slf4j
@@ -25,16 +25,6 @@ public class WxLoginApiController {
 
     @Autowired
     private UserInfoService userInfoService;
-
-    //http://localhost:8500/api/user/wxLogin/wxLogin/0e1tR60w3T6e253e5Q1w3bJtSo2tR60j
-    @GetMapping("/wxLogin/{code}")
-    @Operation(summary = "微信授权登录")
-    @com.peng.tingshu.common.trace.AuditLog(action = "USER_LOGIN", resourceType = "user")
-    public Result wxLogin(@PathVariable(value = "code") String code) {
-
-        Map<String, Object> map = userInfoService.wxLogin(code);
-        return Result.ok(map);
-    }
 
     //http://localhost:8500/api/user/wxLogin/getUserInfo}
     @GetMapping("/getUserInfo")
@@ -58,7 +48,7 @@ public class WxLoginApiController {
     public Result getNewAccessToken() {
         Map<String, Object> map = userInfoService.getNewAccessToken();
         String flag = (String) map.get("1");
-        if (map != null && flag.equals("v")) {
+        if (map != null && "v".equals(flag)) {
             return Result.build(null, ResultCodeEnum.LOGIN_AUTH);
         }
         return Result.ok(map);

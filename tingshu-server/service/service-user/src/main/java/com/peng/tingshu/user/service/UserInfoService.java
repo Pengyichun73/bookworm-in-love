@@ -12,9 +12,6 @@ import java.util.Map;
 
 public interface UserInfoService extends IService<UserInfo> {
 
-    //微信授权登录
-    Map<String, Object> wxLogin(String code);
-
     Map<String, Object> getNewAccessToken();
 
     boolean updateUser(UserInfoVo userInfoVo);

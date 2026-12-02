@@ -1,21 +1,54 @@
 // 从后台获取用户信息接口
 export interface UserInfoInterface {
   id: number;
-  wxOpenId: string;
+  username?: string;
+  phoneMasked?: string;
+  wxOpenId?: string;
   nickname: string;
   avatarUrl: string;
+  intro?: string;
   isVip: number;
   vipExpireTime: string;
+  hasPassword?: boolean;
+  boundProviders?: string[];
 }
-// 后台微信登陆接口
 export interface LoginResponseInterface {
   token: string;
-  refreshToken?:string
+  refreshToken?: string;
+  user?: UserInfoInterface;
+  newlyCreated?: boolean;
 }
-// 更新用户信息接口
 export interface UpdateUserInfoInterface {
-  avatarUrl?: string,
-  nickname?: string
+  avatarUrl?: string;
+  nickname?: string;
+  intro?: string;
+}
+export interface WebRegisterPayload {
+  account: string;
+  password: string;
+  confirmPassword?: string;
+  nickname?: string;
+}
+export interface WebLoginPayload {
+  account: string;
+  password: string;
+}
+export interface PasswordUpdatePayload {
+  currentPassword?: string;
+  newPassword: string;
+  confirmPassword?: string;
+}
+export interface OAuthProviderStatus {
+  provider: 'wechat' | 'qq' | string;
+  name: string;
+  configured: boolean;
+  hint: string;
+}
+export interface OAuthAuthorizeResponse {
+  provider: string;
+  authorizeUrl: string;
+  state: string;
+  expireSeconds: number;
 }
 // 微信登陆返回信息接口
 export interface WxLoginResponseInterface {

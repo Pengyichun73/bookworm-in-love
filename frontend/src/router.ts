@@ -8,6 +8,8 @@ import AccountView from './views/AccountView.vue';
 import LiveListView from './views/LiveListView.vue';
 import LiveRoomView from './views/LiveRoomView.vue';
 import LiveCreateView from './views/LiveCreateView.vue';
+import AuthView from './views/AuthView.vue';
+import AuthCallbackView from './views/AuthCallbackView.vue';
 
 export default createRouter({
   history: createWebHistory(),
@@ -24,6 +26,10 @@ export default createRouter({
     { path: '/live', component: LiveListView, meta: { title: '直播电台' } },
     { path: '/live/create', component: LiveCreateView, meta: { title: '创建直播间' } },
     { path: '/live/:id', component: LiveRoomView, meta: { title: '直播间' } },
+    { path: '/login', component: AuthView, meta: { title: '账号登录' } },
+    { path: '/register', component: AuthView, meta: { title: '注册账号' } },
+    { path: '/auth/callback', component: AuthCallbackView, meta: { title: '扫码登录验证' } },
+    { path: '/auth/callback/:provider', component: AuthCallbackView, meta: { title: '扫码登录验证' } },
     ...['membership', 'orders', 'wallet', 'settings', 'profile'].map((path, index) => ({
       path: `/${path}`, component: AccountView, meta: { title: ['会员中心', '我的订单', '我的钱包', '设置', '个人中心', '直播电台'][index] },
     })),
