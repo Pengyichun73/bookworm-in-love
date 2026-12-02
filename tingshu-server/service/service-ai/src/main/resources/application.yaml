@@ -1,0 +1,76 @@
+server:
+  port: 8591
+
+spring:
+  datasource:
+    type: com.zaxxer.hikari.HikariDataSource
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://192.168.37.130:3307/tingshu_ai?serverTimezone=UTC&characterEncoding=utf8&useUnicode=true&useSSL=true
+    username: root
+    password: root
+    hikari:
+      connection-test-query: SELECT 1
+      connection-timeout: 60000
+      idle-timeout: 500000
+      max-lifetime: 540000
+      maximum-pool-size: 10
+      minimum-idle: 5
+      pool-name: AiHikariPool
+
+  data:
+    redis:
+      host: 192.168.37.130
+      port: 6379
+      password: 123456
+      database: 0
+      timeout: 5000
+
+  rabbitmq:
+    host: 192.168.37.130
+    port: 5672
+    username: guest
+    password: guest
+
+  main:
+    allow-bean-definition-overriding: true
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+
+ai:
+  chat:
+    base-url: ${AI_CHAT_BASE_URL:http://127.0.0.1:3425/v1}
+    model: ${AI_CHAT_MODEL:auto}
+    api-key: ${AI_CHAT_API_KEY:}
+    timeout-seconds: 30
+    max-tokens: 800
+  embedding:
+    base-url: ${SILICONFLOW_BASE_URL:https://api.siliconflow.cn/v1}
+    model: ${SILICONFLOW_EMBEDDING_MODEL:Qwen/Qwen3-Embedding-0.6B}
+    api-key: ${SILICONFLOW_API_KEY:}
+    dimensions: 1024
+    batch-size: 16
+    timeout-seconds: 20
+  rerank:
+    base-url: ${SILICONFLOW_BASE_URL:https://api.siliconflow.cn/v1}
+    model: ${SILICONFLOW_RERANK_MODEL:Qwen/Qwen3-Reranker-0.6B}
+    api-key: ${SILICONFLOW_API_KEY:}
+    top-n: 8
+    timeout-seconds: 15
+  qdrant:
+    base-url: ${QDRANT_BASE_URL:http://192.168.37.130:6333}
+    collection: bookworm_faq
+    vector-size: 1024
+    timeout-seconds: 10
+  retrieval:
+    candidate-k: 16
+    final-top-k: 4
+    min-score: 0.35
+    min-docs: 2
+    gap-abs: 0.5
+    gap-ratio: 0.25
+    hyde-max-calls: 1
+  chat-limit:
+    user-per-hour: 60
+    ip-per-hour: 200

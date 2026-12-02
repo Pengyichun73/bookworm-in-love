@@ -1,0 +1,63 @@
+
+server:
+  port: 8511 # user微服务端口
+
+wx:
+  login:
+    appId: ${WX_APP_ID}
+    appSecret: ${WX_APP_SECRET}
+
+spring:
+  datasource:
+    type: com.zaxxer.hikari.HikariDataSource
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://192.168.37.130:3307/tingshu_user?serverTimezone=UTC&characterEncoding=utf8&useUnicode=true&useSSL=true
+    username: root
+    password: root
+    hikari:
+      connection-test-query: SELECT 1
+      connection-timeout: 60000
+      idle-timeout: 500000
+      max-lifetime: 540000
+      maximum-pool-size: 10
+      minimum-idle: 5
+      pool-name: GuliHikariPool
+  data:
+    redis:
+      host: 192.168.37.130
+      port: 6379
+      database: 0
+      timeout: 1800000
+      password: 123456
+      jedis:
+        pool:
+          max-active: 20 #最大连接数
+          max-wait: -1    #最大阻塞等待时间(负数表示没限制)
+          max-idle: 5    #最大空闲
+          min-idle: 0     #最小空闲
+    mongodb:
+      host: 192.168.37.130
+      port: 27017
+      database: tingshu #指定操作的数据库
+
+  # RabbitMQ
+  rabbitmq:
+    host: 192.168.37.130
+    port: 5672
+    username: guest
+    password: guest
+    publisher-confirm-type: CORRELATED  # 发布确认模式
+    publisher-returns: true  # 确保消息返回
+    listener:
+      simple:
+        acknowledge-mode: manual #默认情况下消息消费者是自动确认消息的，如果要手动确认消息则需要修改确认模式为manual
+        prefetch: 1 # 在prefetch=1的情况下，消费者在确认当前消息之前不会收到新的消息  在多个消费者下也不会将多个未确认的消息同时发送给同一个消费者。
+
+# openfeign 接口中存在多个BeanName相同，对于feign汇总的bean一般为无状态（无元素，只存在接口调用）bean因此允许覆盖注册
+# 但对于有状态的bean则不允许覆盖注册，否则会出现状态丢失
+  main:
+    allow-bean-definition-overriding: true #当遇到同样名字的时候，是否允许覆盖注册
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl

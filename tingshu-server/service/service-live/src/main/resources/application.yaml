@@ -1,0 +1,60 @@
+server:
+  port: 8581
+
+spring:
+  datasource:
+    type: com.zaxxer.hikari.HikariDataSource
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://192.168.37.130:3307/tingshu_live?serverTimezone=UTC&characterEncoding=utf8&useUnicode=true&useSSL=true
+    username: root
+    password: root
+    hikari:
+      connection-test-query: SELECT 1
+      connection-timeout: 60000
+      idle-timeout: 500000
+      max-lifetime: 540000
+      maximum-pool-size: 10
+      minimum-idle: 5
+      pool-name: LiveHikariPool
+
+  data:
+    redis:
+      host: 192.168.37.130
+      port: 6379
+      password: 123456
+      database: 0
+      timeout: 5000
+
+  rabbitmq:
+    host: 192.168.37.130
+    port: 5672
+    username: guest
+    password: guest
+    publisher-confirm-type: CORRELATED
+    publisher-returns: true
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: 1
+
+  main:
+    allow-bean-definition-overriding: true
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+
+live:
+  css:
+    secret-id: ${LIVE_SECRET_ID:}
+    secret-key: ${LIVE_SECRET_KEY:}
+    push-domain: ${LIVE_PUSH_DOMAIN:}
+    play-domain: ${LIVE_PLAY_DOMAIN:}
+    push-key: ${LIVE_PUSH_KEY:}
+    region: ${LIVE_REGION:ap-chongqing}
+    app-name: ${LIVE_APP_NAME:live}
+    expire-seconds: ${LIVE_EXPIRE_SECONDS:7200}
+  websocket:
+    heartbeat-timeout-seconds: 90
+    max-message-length: 200
+    rate-limit-seconds: 1

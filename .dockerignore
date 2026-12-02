@@ -1,0 +1,14 @@
+.git
+**/logs
+**/*.log
+.idea
+.vscode
+**/target
+**/node_modules
+frontend/dist
+tingshu-front
+xxl-job-master
+temp
+threadlocaldemo
+huzhongkui-sensitiveness-deal
+minio-upload-master

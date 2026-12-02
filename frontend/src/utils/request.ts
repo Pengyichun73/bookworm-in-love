@@ -1,0 +1,60 @@
+import { apiBaseUrl } from '../config';
+
+export interface RequestResponse<T = unknown> {
+  code: number;
+  message: string;
+  data: T;
+  success?: boolean;
+  traceId?: string;
+}
+
+interface RequestOptions {
+  url?: string;
+  method?: string;
+  data?: object;
+  loading?: boolean;
+}
+
+export default class Service {
+  async api<T>(options: RequestOptions): Promise<RequestResponse<T>> {
+    if (!apiBaseUrl) throw new Error('当前为离线体验，账号与内容服务尚未连接。');
+    const method = options.method || 'GET';
+    const headers: Record<string, string> = { 'Content-Type': 'application/json; charset=UTF-8' };
+    const token = localStorage.getItem('token');
+    const refreshToken = localStorage.getItem('refreshToken');
+    if (token) headers.token = token;
+    if (refreshToken) headers.refreshToken = refreshToken;
+    const requestUrl = new URL(apiBaseUrl + (options.url || ''), location.origin);
+    if (method === 'GET' && options.data) {
+      Object.entries(options.data).forEach(([key, value]) => {
+        if (value !== undefined && value !== null) requestUrl.searchParams.set(key, String(value));
+      });
+    }
+    const response = await fetch(requestUrl, {
+      method,
+      headers,
+      body: method === 'GET' || !options.data ? undefined : JSON.stringify(options.data),
+      signal: AbortSignal.timeout(30000),
+    });
+    const pickTraceId = (...candidates: Array<string | null | undefined>) => {
+      for (const candidate of candidates) {
+        const token = candidate?.split(',')[0]?.trim();
+        if (token && /^[a-f0-9]{32}$/i.test(token)) return token;
+      }
+      return null;
+    };
+    const withTrace = (message: string, traceId?: string | null) => traceId
+      ? `${message}（追溯号：${traceId}）` : message;
+    const result = await response.json().catch(() => null) as RequestResponse<T> | null;
+    const traceId = pickTraceId(response.headers.get('X-Trace-Id'), result?.traceId);
+    if (!response.ok) throw new Error(withTrace(`请求未完成（HTTP ${response.status}），请稍后重试。`, traceId));
+    if (!result) throw new Error(withTrace('服务返回格式异常，请稍后重试。', traceId));
+    if (result.code !== 200) throw new Error(withTrace(result.message || '请求未完成，请稍后重试。', traceId));
+    return result;
+  }
+
+  get<T>(options: RequestOptions) { return this.api<T>({ ...options, method: 'GET' }); }
+  post<T>(options: RequestOptions) { return this.api<T>({ ...options, method: 'POST' }); }
+  put<T>(options: RequestOptions) { return this.api<T>({ ...options, method: 'PUT' }); }
+  delete<T>(options: RequestOptions) { return this.api<T>({ ...options, method: 'DELETE' }); }
+}

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.huzhongiui.mapper.PersonMapper">
+    <resultMap id="personMap" type="com.huzhongiui.entity.Person">
+        <result column="user_name" property="userName"></result>
+        <result column="login_no" property="loginNo"></result>
+        <result column="sex" property="sex"></result>
+        <result column="phone_number" property="phoneNumber"></result>
+        <result column="address" property="address"></result>
+        <result column="house_number" property="houseNumber"></result>
+        <result column="ID_card" property="IDCard"></result>
+        <result column="id" property="id"></result>
+    </resultMap>
+
+    <insert id="insert" parameterType="com.huzhongiui.entity.Person" keyProperty="id" keyColumn="id" useGeneratedKeys="true">
+        insert into sys_person(user_name, login_no, phone_number, sex, card, address, house_number)
+        values (#{userName}, #{loginNo}, #{phoneNumber}, #{sex}, #{card}, #{address}, #{houseNumber})
+    </insert>
+    <insert id="insertBatch" parameterType="com.huzhongiui.entity.Person" keyProperty="id" keyColumn="id" useGeneratedKeys="true">
+        insert into sys_person(user_name, login_no, phone_number, sex, card, address, house_number)
+        values
+               <foreach collection="list" separator="," item="item" >
+                   (#{item.userName}, #{item.loginNo}, #{item.phoneNumber}, #{item.sex}, #{item.card}, #{item.address}, #{item.houseNumber})
+               </foreach>
+    </insert>
+    <insert id="insertPhoneKeyworkds">
+        insert into sys_person_phone_encrypt (person_id, phone_key) value(#{personId},#{phoneKey})
+    </insert>
+    <insert id="insertPhoneKeyworkdsBatch">
+        insert into sys_person_phone_encrypt (person_id, phone_key) value
+        <foreach collection="list"  item="item" separator=",">
+            (#{item.personId},#{item.phoneKey})
+        </foreach>
+    </insert>
+    <select id="selectById" resultMap="personMap">
+        select *
+        from sys_person
+        where id = #{id}
+    </select>
+    <select id="queryList" resultMap="personMap">
+        select * from sys_person order by id desc limit 10
+    </select>
+    <select id="queryByPhoneEncrypt" resultMap="personMap">
+        select * from sys_person where id in (select person_id from sys_person_phone_encrypt where phone_key like concat('%',#{phoneVal},'%'))
+    </select>
+</mapper>

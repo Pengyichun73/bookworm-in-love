@@ -1,0 +1,54 @@
+server:
+  port: 8521   # account微服务的端口
+
+spring:
+  # MySQL
+  datasource:
+    type: com.zaxxer.hikari.HikariDataSource   # 数据源连接池（最快）
+    driver-class-name: com.mysql.cj.jdbc.Driver   # 指定数据库的驱动
+    url: jdbc:mysql://192.168.37.130:3307/tingshu_account?serverTimezone=UTC&characterEncoding=utf8&useUnicode=true&useSSL=true
+    username: root
+    password: root
+
+  #Redis的配置
+  data:
+    redis:
+      host: 192.168.37.130
+      port: 6379
+      password: 123456
+      database: 0
+
+  # RabbitMQ
+  rabbitmq:
+    host: 192.168.37.130
+    port: 5672
+    username: guest
+    password: guest
+    publisher-confirm-type: CORRELATED  # 发布确认模式
+    publisher-returns: true  # 确保消息返回
+    listener:
+      simple:
+        acknowledge-mode: manual #默认情况下消息消费者是自动确认消息的，如果要手动确认消息则需要修改确认模式为manual
+        prefetch: 1 # 在prefetch=1的情况下，消费者在确认当前消息之前不会收到新的消息  在多个消费者下也不会将多个未确认的消息同时发送给同一个消费者。
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+
+seata:
+  application-id: ${spring.application.name}
+  registry:
+    type: nacos # 使用nacos作为注册中心
+    nacos:
+      server-addr: 192.168.37.130:8848 # nacos服务地址
+      group: DEFAULT_GROUP # 默认服务分组
+      namespace: "" # 默认命名空间
+      cluster: default
+  config:
+    # 指定nacos作为配置中心
+    type: nacos
+    nacos:
+      server-addr: 192.168.37.130:8848
+      namespace: ""
+      group: DEFAULT_GROUP
+      data-id: seataServer.properties

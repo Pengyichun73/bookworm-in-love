@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8"/>
+    <title>主页</title>
+    <script type="text/javascript" src="https://code.jquery.com/jquery-3.1.1.min.js"></script>
+</head>
+<body>
+<div>
+    <table id="personList" style="table-layout:fixed;word-break:break-all;">
+        <tr>
+            <td>登陆名</td>
+            <td>姓名</td>
+            <td>性别</td>
+            <td>手机号码</td>
+            <td>身份证号</td>
+            <td>地址</td>
+            <td>门牌号</td>
+        </tr>
+
+    </table>
+
+</div>
+</body>
+<script type="text/javascript">
+    jQuery.ajax({
+        url: 'http://localhost:8080/person/list',
+        method: 'get',
+        success: function (res) {
+            console.log(res)
+            res.forEach(function (item) {
+                jQuery('#personList').append('<tr>')
+                    .append('<td>' + item.loginNo + '</td>')
+                    .append('<td>' + item.sex + '</td>')
+                    .append('<td>' + item.phoneNumber + '</td>')
+                    .append('<td>' + item.idcard + '</td>')
+                    .append('<td>' + item.address + '</td>')
+                    .append('<td>' + item.houseNumber + '</td>')
+                    .append('</tr>')
+            })
+        }
+    })
+</script>
+</html>

@@ -1,0 +1,26 @@
+<configuration>
+    <statusListener class="ch.qos.logback.core.status.OnErrorConsoleStatusListener"/>
+    <springProperty scope="context" name="SERVICE" source="spring.application.name" defaultValue="unknown"/>
+    <property name="LOG_DIR" value="${TRACE_LOG_DIR:-./logs}/${SERVICE}"/>
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="com.peng.tingshu.common.trace.TraceJsonEncoder"><service>${SERVICE}</service></encoder>
+    </appender>
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/app.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/app.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>100MB</maxFileSize><maxHistory>7</maxHistory><cleanHistoryOnStart>true</cleanHistoryOnStart>
+        </rollingPolicy>
+        <encoder class="com.peng.tingshu.common.trace.TraceJsonEncoder"><service>${SERVICE}</service></encoder>
+    </appender>
+    <appender name="AUDIT" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/audit.log</file><immediateFlush>true</immediateFlush>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/audit.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize><maxHistory>180</maxHistory><cleanHistoryOnStart>true</cleanHistoryOnStart>
+        </rollingPolicy>
+        <encoder class="com.peng.tingshu.common.trace.TraceJsonEncoder"><service>${SERVICE}</service><category>audit</category></encoder>
+    </appender>
+    <logger name="bookworm.audit" level="INFO" additivity="false"><appender-ref ref="AUDIT"/></logger>
+    <root level="INFO"><appender-ref ref="CONSOLE"/><appender-ref ref="FILE"/></root>
+</configuration>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+
+<mapper namespace="com.peng.tingshu.album.mapper.TrackStatMapper">
+
+<!--    int updateTrackNumByType(@Param("trackId") Long trackId, @Param("statType")String statType, @Param("count")Integer count);-->
+    <update id="updateTrackNumByType">
+        update track_stat
+        set stat_num = stat_num + #{count}
+        where track_id = #{trackId} and stat_type = #{statType}
+    </update>
+
+<!--    TrackStatVo getTrackStatVo(@Param("trackId")Long trackId);-->
+    <select id="getTrackStatVo" resultType="com.peng.tingshu.vo.album.TrackStatVo">
+        select
+            MAX(IF(stat_type = '0701', stat_num, 0)) as PlayStatNum,
+            MAX(IF(stat_type = '0702', stat_num, 0)) as collectStatNum,
+            MAX(IF(stat_type = '0703', stat_num, 0)) as PraiseStatNum,
+            MAX(IF(stat_type = '0704', stat_num, 0)) as commentStatNum
+        FROM track_stat
+        where track_id = #{trackId}
+        GROUP BY track_id
+    </select>
+</mapper>
+

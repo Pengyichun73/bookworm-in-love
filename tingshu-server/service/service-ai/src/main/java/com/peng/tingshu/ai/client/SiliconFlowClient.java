@@ -1,0 +1,150 @@
+package com.peng.tingshu.ai.client;
+
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONArray;
+import com.alibaba.fastjson.JSONObject;
+import com.peng.tingshu.ai.config.AiProperties;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+/**
+ * 硅基流动 Embedding / Rerank 客户端，使用 JDK HttpClient，避免新增 SDK 依赖。
+ */
+@Slf4j
+@Component
+public class SiliconFlowClient {
+
+    private final AiProperties properties;
+    private final HttpClient httpClient;
+
+    public SiliconFlowClient(AiProperties properties) {
+        this.properties = properties;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+    }
+
+    public boolean isEmbeddingConfigured() {
+        return properties.isEmbeddingConfigured();
+    }
+
+    public boolean isRerankConfigured() {
+        return properties.isRerankConfigured();
+    }
+
+    public List<float[]> embed(List<String> texts) {
+        if (!isEmbeddingConfigured() || texts == null || texts.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        AiProperties.Embedding config = properties.getEmbedding();
+        JSONObject body = new JSONObject();
+        body.put("model", config.getModel());
+        body.put("input", texts);
+        body.put("dimensions", config.getDimensions());
+        body.put("encoding_format", "float");
+
+        JSONObject response = post(config.getBaseUrl() + "/embeddings", config.getApiKey(), body, config.getTimeoutSeconds());
+        List<float[]> vectors = new ArrayList<>();
+        JSONArray data = response == null ? null : response.getJSONArray("data");
+        if (data == null) {
+            return vectors;
+        }
+        for (int i = 0; i < data.size(); i++) {
+            JSONArray embedding = data.getJSONObject(i).getJSONArray("embedding");
+            float[] vector = new float[embedding.size()];
+            for (int j = 0; j < embedding.size(); j++) {
+                vector[j] = embedding.getFloatValue(j);
+            }
+            vectors.add(vector);
+        }
+        return vectors;
+    }
+
+    public float[] embedOne(String text) {
+        List<float[]> vectors = embed(List.of(text));
+        return vectors.isEmpty() ? null : vectors.get(0);
+    }
+
+    public List<ScoredChunk> rerank(String query, List<ChunkCandidate> candidates) {
+        if (!isRerankConfigured() || candidates == null || candidates.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        AiProperties.Rerank config = properties.getRerank();
+        JSONObject body = new JSONObject();
+        body.put("model", config.getModel());
+        body.put("query", query);
+        JSONArray documents = new JSONArray();
+        candidates.forEach(candidate -> documents.add(candidate.getContent()));
+        body.put("documents", documents);
+        body.put("top_n", Math.min(config.getTopN(), candidates.size()));
+        body.put("return_documents", false);
+
+        JSONObject response = post(config.getBaseUrl() + "/rerank", config.getApiKey(), body, config.getTimeoutSeconds());
+        JSONArray results = response == null ? null : response.getJSONArray("results");
+        if (results == null) {
+            return new ArrayList<>();
+        }
+
+        List<ScoredChunk> scored = new ArrayList<>();
+        for (int i = 0; i < results.size(); i++) {
+            JSONObject item = results.getJSONObject(i);
+            int index = item.getIntValue("index");
+            if (index < 0 || index >= candidates.size()) {
+                continue;
+            }
+            ChunkCandidate candidate = candidates.get(index);
+            scored.add(new ScoredChunk(candidate, item.getDoubleValue("relevance_score")));
+        }
+        scored.sort(Comparator.comparingDouble(ScoredChunk::getScore).reversed());
+        return scored;
+    }
+
+    private JSONObject post(String url, String apiKey, JSONObject body, Integer timeoutSeconds) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(timeoutSeconds == null ? 20 : timeoutSeconds))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + apiKey)
+                    .POST(HttpRequest.BodyPublishers.ofString(body.toJSONString(), StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() / 100 != 2) {
+                log.warn("硅基流动请求失败, status={}, url={}", response.statusCode(), url);
+                return null;
+            }
+            return JSON.parseObject(response.body());
+        } catch (Exception e) {
+            log.warn("硅基流动请求异常, url={}", url, e);
+            return null;
+        }
+    }
+
+    @lombok.Getter
+    @lombok.AllArgsConstructor
+    public static class ChunkCandidate {
+        private final Long chunkId;
+        private final String content;
+        private final String title;
+        private final Double vectorScore;
+    }
+
+    @lombok.Getter
+    @lombok.AllArgsConstructor
+    public static class ScoredChunk {
+        private final ChunkCandidate candidate;
+        private final double score;
+    }
+}

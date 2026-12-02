@@ -1,0 +1,247 @@
+# 定义服务
+services:
+  mysql-master:  # 容器的名字
+    image: mysql:8.0.30
+    container_name: tinshu-mysql
+    ports: #端口映射
+      - "3307:3306"
+    volumes: # 卷挂载
+      - mysql-master-data:/var/lib/mysql
+      - mysql-master-logs:/var/log/mysql
+      - mysql-master-conf:/etc/mysql/conf.d
+    restart: always  # 开机自启动
+    networks:   
+      - ts_net  # 自定义的网络名字
+    environment:   #环境变量
+      - MYSQL_ROOT_PASSWORD=root  
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -proot --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  redis:
+    image: redis:7.0.10
+    container_name: tinshu-redis
+    ports:
+      - "6379:6379"
+    networks:
+      - ts_net
+    restart: always
+    volumes:
+      - redis-data:/data
+      - ./redis.conf:/etc/redis/conf/redis.conf:ro
+    command: redis-server /etc/redis/conf/redis.conf
+  
+  elasticsearch: # 容器的名字
+    image: elasticsearch:8.5.0
+    container_name: tinshu-elasticsearch
+    ports:
+      - "9200:9200"   #客户端和服务端通信端口  
+      - "9300:9300"   #es集群内部数据同步端口
+    networks:
+      - ts_net
+    restart: always
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+      - es-conf:/usr/share/elasticsearch/config
+      - /mydata/es/plugins:/usr/share/elasticsearch/plugins   #  es未来用到的插件目录页挂载到宿主机管理的卷中
+    environment: 
+      - discovery.type=single-node   # es用单机模式启动
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g  # 给es分配内存大小（-Xms:调整堆的初始大小   -Xmx（调整堆的最大大小））
+      - bootstrap.memory_lock=true  #禁用es使用swap交换分区，提高es的性能
+      - xpack.security.enabled=false # 禁用es的安全功能    es不会执行用户身份验证
+      - xpack.security.enrollment.enabled=false # 禁用 es的安全证书认证功能。通过此功能，节点之间的数据交互不需要相互认证。
+      - xpack.security.http.ssl.enabled=false # 禁用了通过 HTTPS 加密来保护 客户端可以使用http和es通信
+      - xpack.security.transport.ssl.enabled=false # 禁用了节点之间的传输层加密 
+      - network.host=0.0.0.0  # 此设置允许任何机器的ip地址与es连接
+    ulimits:  # 对es进程资源限制
+      nproc: 2000  # nproc限制es创建的进程数 如果文件描述符的数量不足，es 的性能可能会受到影响，因为需要频繁地打开和关闭文件
+      nofile: # 限制es进程可以打开的最大文件描述符数量
+        soft: 65535 # 限制硬连接（最大上限）
+        hard: 65535 # 限制软连接 (最小上限)
+      memlock:
+        soft: -1 #防止Elasticsearch进程的内存被交换到磁盘(降低性能)
+        hard: -1 #防止Elasticsearch进程的内存被交换到磁盘(降低性能)
+
+  kibana: #  未来连接es的客户端  
+    image: kibana:8.5.0
+    container_name: tinshu-kibana
+    ports:
+      - "5601:5601"  
+    networks:
+      - ts_net
+    restart: always
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.5.0
+    container_name: tinshu-logstash
+    profiles: ["observability"]
+    restart: unless-stopped
+    networks:
+      - ts_net
+    depends_on:
+      - elasticsearch
+    environment:
+      LS_JAVA_OPTS: "-Xms256m -Xmx512m"
+      XPACK_MONITORING_ENABLED: "false"
+      PIPELINE_ECS_COMPATIBILITY: disabled
+      PIPELINE_WORKERS: "1"
+      QUEUE_TYPE: persisted
+      QUEUE_MAX_BYTES: 256mb
+    volumes:
+      - ./observability/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+      - ${TRACE_HOST_LOG_DIR:-./logs}:/logs:ro
+      - logstash-data:/usr/share/logstash/data
+
+  mongodb:
+    image: mongo:4.2.5
+    container_name: tinshu-mongodb
+    restart: always
+    ports:
+     - "27017:27017"
+    volumes:
+      - /mydata/mongodb:/data/db
+    networks:
+      - ts_net
+
+  qdrant:
+    image: qdrant/qdrant:v1.9.0
+    container_name: tinshu-qdrant
+    restart: always
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    networks:
+      - ts_net
+
+  seata-server:
+    image: seataio/seata-server:1.7.1
+    container_name: tinshu-seata
+    restart: always
+    ports:
+      - "8091:8091"
+      - "7091:7091"
+    networks:
+      - ts_net
+    depends_on:
+      mysql-master:
+        condition: service_healthy
+      nacos:
+        condition: service_started
+    environment:
+      SEATA_PORT: "8091"
+      SEATA_IP: seata-server
+      SEATA_REGISTRY_TYPE: nacos
+      SEATA_REGISTRY_NACOS_SERVER_ADDR: nacos:8848
+      SEATA_REGISTRY_NACOS_GROUP: DEFAULT_GROUP
+      SEATA_REGISTRY_NACOS_NAMESPACE: ""
+      SEATA_CONFIG_TYPE: nacos
+      SEATA_CONFIG_NACOS_SERVER_ADDR: nacos:8848
+      SEATA_CONFIG_NACOS_DATA_ID: seataServer.properties
+      SEATA_CONFIG_NACOS_GROUP: DEFAULT_GROUP
+      SEATA_CONFIG_NACOS_NAMESPACE: ""
+
+  rabbitmq:
+    image: rabbitmq:3.12.0-management
+    container_name: tinshu-rabbitmq
+    restart: always
+    ports:
+     - "5672:5672"  # 客户端和服务端通信端口
+     - "15672:15672" # rabbitmq控制台访问的端口
+    networks:
+      - ts_net
+    volumes:
+      - ./rabbitmq_delayed_message_exchange-3.12.0.ez:/opt/rabbitmq/plugins/rabbitmq_delayed_message_exchange-3.12.0.ez:ro
+    environment:
+      - RABBITMQ_PLUGINS_DIR=/opt/rabbitmq/plugins
+    command: ["sh", "-c", "rabbitmq-plugins enable --offline rabbitmq_delayed_message_exchange && exec rabbitmq-server"]
+       
+    
+  nacos:
+    image: nacos/nacos-server:v2.1.1
+    container_name: tinshu-nacos
+    ports:
+      - "7848:7848" # 7848 (Nacos集群之间通过http协议同步数据以及集群中选主节点使用的端口)
+      - "8848:8848" # 8848(客户端通过http协议和服务端通信端口)
+      - "9848:9848" # 9848 (客户端通过grpc协议和服务端通信端口)
+      - "9849:9849" # 9849 (Nacos集群之间通过grpc协议同步数据以及集群中选主节点使用的端口)
+    networks:
+      - ts_net
+    restart: always
+    depends_on:
+      mysql-master:
+        condition: service_healthy
+    environment:  
+      - MODE=standalone  # nacos单机启动
+      - SPRING_DATASOURCE_PLATFORM=mysql
+      - MYSQL_SERVICE_HOST=mysql-master
+      - MYSQL_SERVICE_PORT=3306
+      - MYSQL_SERVICE_DB_NAME=nacos_config  # 数据库的名字
+      - MYSQL_SERVICE_USER=root
+      - MYSQL_SERVICE_PASSWORD=root   # connectTimeout(客户端连接超时)  socketTimeout(套接字超时时间)  autoReconnect(客户端和服务端自动重连)  useSSL(关闭身份验证机制) allowPublicKeyRetrieval(允许客户端从服务端获取公钥)
+      - MYSQL_SERVICE_DB_PARAM=characterEncoding=utf8&connectTimeout=1000&socketTimeout=5000&autoReconnect=true&useSSL=false&allowPublicKeyRetrieval=true
+      - JVM_XMS=256m  
+      - JVM_XMX=256m  
+      - NACOS_AUTH_ENABLE=false
+    volumes:
+      - nacos-conf:/home/nacos/conf
+
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: tinshu-minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    networks:
+      - ts_net
+    restart: always
+    volumes:
+      - minio-data:/data
+      - minio-conf:/root/.minio
+      - /etc/localtime:/etc/localtime:ro   # 让minio容器的时间合并宿主机的时间做同步
+    environment:
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=minioadmin
+    command: server  --console-address ":9001" /data
+
+  nginx:
+    image: nginx:latest
+    container_name: tinshu-nginx
+    ports:
+      - "80:80"
+    networks:
+      - ts_net
+    restart: always
+    volumes:
+      - nginx-data:/usr/share/nginx/html
+      - nginx-conf:/etc/nginx
+
+      
+# 定义卷
+volumes:
+  mysql-master-data:
+  mysql-master-logs:
+  mysql-master-conf:
+  redis-data:
+  es-data:
+  es-conf:
+  minio-data:
+  minio-conf:
+  nginx-data:
+  nginx-conf:
+  nacos-conf:
+  qdrant-data:
+  logstash-data:
+  
+# 定义网络  
+networks:
+  ts_net:  
+    driver: bridge
+      
+

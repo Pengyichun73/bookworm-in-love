@@ -1,0 +1,554 @@
+package com.peng.tingshu.search.service.impl;
+
+import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch.core.SearchResponse;
+import co.elastic.clients.elasticsearch.core.search.Hit;
+import com.alibaba.fastjson.JSONObject;
+import com.google.common.collect.Lists;
+import com.peng.tingshu.album.client.AlbumInfoFeignClient;
+import com.peng.tingshu.common.constant.RedisConstant;
+import com.peng.tingshu.common.execption.GuiguException;
+import com.peng.tingshu.common.result.Result;
+import com.peng.tingshu.common.util.PinYinUtils;
+import com.peng.tingshu.model.album.AlbumInfo;
+import com.peng.tingshu.model.album.BaseCategoryView;
+import com.peng.tingshu.model.search.AlbumInfoIndex;
+import com.peng.tingshu.model.search.AttributeValueIndex;
+import com.peng.tingshu.model.search.SuggestIndex;
+import com.peng.tingshu.search.executor.ExpireThreadExecutor;
+import com.peng.tingshu.search.factory.ScheduleTaskThreadPoolFactory;
+import com.peng.tingshu.search.repository.AlbumInfoIndexRepository;
+import com.peng.tingshu.search.repository.SuggestIndexRepository;
+import com.peng.tingshu.search.runnable.RebuildBloomFilterRunnable;
+import com.peng.tingshu.search.service.ItemService;
+import com.peng.tingshu.user.client.UserInfoFeignClient;
+import com.peng.tingshu.vo.album.AlbumStatVo;
+import com.peng.tingshu.vo.search.AlbumInfoIndexVo;
+import com.peng.tingshu.vo.user.UserInfoVo;
+import jakarta.annotation.PostConstruct;
+import lombok.SneakyThrows;
+import lombok.extern.slf4j.Slf4j;
+import org.jetbrains.annotations.NotNull;
+import org.redisson.api.RBloomFilter;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
+import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.elasticsearch.core.suggest.Completion;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.stereotype.Service;
+import org.springframework.util.Assert;
+import org.springframework.util.CollectionUtils;
+import org.springframework.util.StringUtils;
+
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+
+@Slf4j
+@Service
+@SuppressWarnings({"unchecked", "rawtypes"})
+public class ItemServiceImpl implements ItemService {
+
+    @Autowired
+    private AlbumInfoIndexRepository albumInfoIndexRepository;
+    @Autowired
+    private SuggestIndexRepository suggestIndexRepository;
+    @Autowired
+    private ThreadPoolExecutor threadPoolExecutor;
+    @Autowired
+    private StringRedisTemplate redisTemplate;
+    @Autowired
+    private ItemServiceImpl itemServiceImpl;
+    @Autowired
+    private ExecutorService executorService;
+
+    @Autowired
+    private AlbumInfoFeignClient albumInfoFeignClient;
+    @Autowired
+    private UserInfoFeignClient userInfoFeignClient;
+    @Autowired
+    private ElasticsearchClient elasticsearchClient;
+    @Autowired
+    private RedissonClient redissonClient;
+
+    @Autowired
+    private RBloomFilter<Long> bloomFilter;
+
+    // 定义一个本地Map缓存
+    Map<Long, Map<String, Object>> localCache = new HashMap<>();
+    // 创建线程池
+    ThreadLocal<String> reentrantLockTokenThreadLocal = new ThreadLocal<>();
+
+    @PostConstruct   // 启动布隆过滤器的重建方法启动
+    public void initRebuildBloomFilter() {
+        // 单线程调度
+//        Executors.newSingleThreadScheduledExecutor().scheduleWithFixedDelay(
+//                new RebuildBloomFilterRunnable(redissonClient, redisTemplate, itemServiceImpl),
+//                0,
+//                7,
+//                TimeUnit.DAYS
+//        );
+
+        //利用自定义的线程工厂调度任务
+        ScheduleTaskThreadPoolFactory instance = ScheduleTaskThreadPoolFactory.getINSTANCE();
+        Long taskFirstTime = instance.diffTime(System.currentTimeMillis());
+        instance.execute(
+                new RebuildBloomFilterRunnable(redissonClient, redisTemplate, itemServiceImpl),
+                taskFirstTime,
+                TimeUnit.MILLISECONDS
+        );
+    }
+
+    /**
+     * 异步：线程池：（countdownlatch使用）第一次259ms   后面的平均在30ms作用
+     *
+     * @param albumId
+     */
+    @SneakyThrows
+    @Override
+    public void albumOnSale(Long albumId) {
+
+        // 一共四个线程干活，当4个线程干完后进行save操作
+        // countDownLatch.countDown(); 线程完成减一, countDownLatch.await(); 等待线程完成
+        CountDownLatch countDownLatch = new CountDownLatch(4);
+
+        // 1.创建一个文档对象
+        AlbumInfoIndex albumInfoIndex = new AlbumInfoIndex();
+        Long startTime = System.currentTimeMillis();
+
+        Future<Long> future = executorService.submit(new Callable<Long>() {
+            @Override
+            public Long call() throws Exception {
+                // 2.1 远程查询专辑基本信息
+                Result<AlbumInfo> albumInfoResult = albumInfoFeignClient.getAlbumInfoAndAttrValue(albumId);
+                AlbumInfo albumInfoData = albumInfoResult.getData();
+                if (albumInfoData == null) {
+                    throw new GuiguException(201, "远程调用专辑微服务获取专辑信息失败");
+                }
+                BeanUtils.copyProperties(albumInfoData, albumInfoIndex);
+                albumInfoIndex.setCreateTime(new Date());
+                List<AttributeValueIndex> attributeValueIndexs = albumInfoData.getAlbumAttributeValueVoList().stream().map(albumAttributeValue -> {
+                    AttributeValueIndex attributeValueIndex = new AttributeValueIndex();
+                    attributeValueIndex.setAttributeId(albumAttributeValue.getAttributeId());
+                    attributeValueIndex.setValueId(albumAttributeValue.getValueId());
+                    return attributeValueIndex;
+                }).collect(Collectors.toList());
+                albumInfoIndex.setAttributeValueIndexList(Lists.newArrayList(attributeValueIndexs));   // 专辑的标签
+
+                countDownLatch.countDown();
+
+                return albumInfoData.getUserId();
+            }
+        });
+
+        executorService.execute(new Runnable() {
+            // 2.2 远程查询主播信息
+            @Override
+            public void run() {
+                Long userId = null;
+                try {
+                    userId = future.get(); //获取future线程返回值
+                    Result<UserInfoVo> userInfoVoResult = userInfoFeignClient.getUserInfo(userId);
+                    UserInfoVo userInfoVoData = userInfoVoResult.getData();
+                    Assert.notNull(userInfoVoData, "远程调用用户微服务获取用户信息失败");
+                    albumInfoIndex.setAnnouncerName(userInfoVoData.getNickname()); // 专辑对应的主播名字
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                } finally {
+                    countDownLatch.countDown();
+                }
+            }
+        });
+
+        executorService.execute(new Runnable() {
+            // 2.3 远程查询分类信息
+            @Override
+            public void run() {
+                Result<BaseCategoryView> baseCategoryViewResult = albumInfoFeignClient.getAlbumCategory(albumId);
+                BaseCategoryView baseCategoryViewData = baseCategoryViewResult.getData();
+                Assert.notNull(baseCategoryViewData, "远程调用专辑微服务获取分类信息失败");
+                albumInfoIndex.setCategory1Id(baseCategoryViewData.getCategory1Id()); // 专辑一级分类id
+                albumInfoIndex.setCategory2Id(baseCategoryViewData.getCategory2Id()); // 专辑二级分类id
+                albumInfoIndex.setCategory3Id(baseCategoryViewData.getCategory3Id()); // 专辑二级分类id
+
+                countDownLatch.countDown();
+            }
+        });
+
+        executorService.execute(new Runnable() {
+            // 2.4 远程查询统计信息
+            @Override
+            public void run() {
+                Result<AlbumStatVo> albumStatVoResult = albumInfoFeignClient.getAlbumStat(albumId);
+                AlbumStatVo albumStatVoData = albumStatVoResult.getData();
+                if (albumStatVoData == null) {
+                    throw new GuiguException(201, "远程调用专辑微服务获取专辑统计信息失败");
+                }
+                albumInfoIndex.setPlayStatNum(albumStatVoData.getPlayStatNum());  // 专辑的播放量
+                albumInfoIndex.setSubscribeStatNum(albumStatVoData.getSubscribeStatNum()); // 专辑的订阅量
+                albumInfoIndex.setBuyStatNum(albumStatVoData.getBuyStatNum()); // 专辑的购买量
+                albumInfoIndex.setCommentStatNum(albumStatVoData.getCommentStatNum()); // 专辑的评论数
+                Double hotScore = new Random().nextDouble(); // 测试环境用
+                albumInfoIndex.setHotScore(hotScore); // 专辑热度值
+
+                countDownLatch.countDown();
+            }
+        });
+
+        countDownLatch.await();
+
+        // 3.将文档对象存储到es中
+        Long endTime = System.currentTimeMillis();
+        log.info("专辑:{}上架到es耗时：{}ms", albumId, endTime - startTime);
+        albumInfoIndexRepository.save(albumInfoIndex);
+
+        // 像suggestInfo索引库中保存数据
+        SuggestIndex suggestIndex = new SuggestIndex();
+        suggestIndex.setId(albumInfoIndex.getId().toString());
+        suggestIndex.setTitle(albumInfoIndex.getAlbumTitle());
+        // 专辑标题：我喜欢纯音乐
+        suggestIndex.setKeyword(new Completion(new String[]{albumInfoIndex.getAlbumTitle()}));  // 我喜欢纯音乐
+        suggestIndex.setKeywordPinyin(new Completion(new String[]{PinYinUtils.toHanyuPinyin(albumInfoIndex.getAlbumTitle())}));  //  woxihuhancunyinyue
+        suggestIndex.setKeywordSequence(new Completion(new String[]{PinYinUtils.getFirstLetter(albumInfoIndex.getAlbumTitle())})); // wxhcyy
+        suggestIndexRepository.save(suggestIndex);
+    }
+
+    @Override
+    public void albumOffSale(Long albumId) {
+        try {
+            albumInfoIndexRepository.deleteById(albumId);
+            log.info("专辑下架成功");
+        } catch (Exception e) {
+            log.error("专辑下架失败");
+        }
+    }
+
+    @Override
+    public void batchAlbumOffSale() {
+        try {
+            albumInfoIndexRepository.deleteAll();
+            log.info("专辑批量下架成功");
+        } catch (Exception e) {
+            log.error("专辑批量下架失败");
+        }
+    }
+
+    @Override
+    public Map<String, Object> getAlbumInfo(Long albumId) {
+//        return getDistroCacheAndLockFinallyRedisVersion(albumId);
+//         return getDistroCacheAndLockFinallyRedissonVersion1(albumId);
+         return getAlbumInfoFromDb(albumId);
+    }
+
+     /*
+         正确流程应该是：
+         1. 加锁(setIfAbsent with token)
+         2. 启动续期线程
+         3. 执行业务
+         4. 停止续期
+         5. 删除锁(验证token)
+     */
+    private Map getDistroCacheAndLockFinallyRedisVersion(Long albumId) {
+
+        boolean contains = bloomFilter.contains(albumId);
+        if(!contains) {
+            log.info("布隆过滤器中没有该数据");
+            return null;
+        }
+
+        // 1.定义变量
+        String cacheKey = RedisConstant.CACHE_INFO_PREFIX + albumId;
+        String lockKey = RedisConstant.ALBUM_LOCK_SUFFIX + albumId;
+        String token = "";
+        Boolean acquireLockFlag = false;
+
+        // 2.查询分布式缓存
+        String resultFromCache = redisTemplate.opsForValue().get(cacheKey);
+
+        // 3.判断缓存是否存在
+        if(!StringUtils.isEmpty(resultFromCache)) {
+            return JSONObject.parseObject(resultFromCache, Map.class);
+        }
+
+        // 4.缓存未命中，准备查询数据库
+        // 4.1 从ThreadLocal中获取token(判断是否是递归进来的)
+        String s = reentrantLockTokenThreadLocal.get();
+        // 4.2 如果是递归进来的线程
+        if(!StringUtils.isEmpty(s)) {
+            token = s;
+            acquireLockFlag = true;
+        } else {
+            // 4.3 第一次进来
+            token = UUID.randomUUID().toString().replace("-", "");
+            // 4.4 加分布式锁
+            // 服务端给锁一个过期时间  避免死锁发生
+            acquireLockFlag = redisTemplate.opsForValue().setIfAbsent(lockKey, token, 30, TimeUnit.SECONDS);
+        }
+
+        // 5.加分布式锁成功
+        if(acquireLockFlag) {
+            // 利用多线程开始进行锁续期，防止锁自动过期而不是我对它进行删除
+            ExpireThreadExecutor expireThreadExecutor = new ExpireThreadExecutor(redisTemplate, albumId);
+            expireThreadExecutor.renewal(30L, TimeUnit.SECONDS);
+
+            Map<String, Object> albumInfoFromDb;
+            try {
+                long ttl = 0L;
+                // 5.1 从数据库查询数据
+                albumInfoFromDb = getAlbumInfoFromDb(albumId);
+                if (!albumInfoFromDb.isEmpty()) {
+                    // 如果获取数据成功--->给该数据在redis中存储一个较长的时间
+                    // 这个数据是存在的，提供一个时间较长的缓存
+                    ttl = 60 * 60 * 24 * 7L;
+                } else {
+                    // 如果获取数据失败--->给该数据在redis中存储一个较短的时间
+                    // 这个数据是不存在的，预防缓存穿透为缓存提供一个时间较短的空值
+                    ttl = 60 * 60 * 2;
+                }
+                // 5.2 将查询到的数据存储到redis中
+                redisTemplate.opsForValue().set(cacheKey, JSONObject.toJSONString(albumInfoFromDb), ttl, TimeUnit.SECONDS);
+            } finally {
+                // 5.3 释放锁
+                // 判断是不是自己加的锁，是自己加的锁才删除。否则不能删除
+                String luaScript = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+                Long execute = redisTemplate.execute(new DefaultRedisScript<Long>(luaScript, Long.class), Arrays.asList(lockKey), token);
+                if(execute == 0 ) {
+                    log.error("释放锁失败");
+                } else {
+                    log.info("释放锁成功");
+                }
+
+                // 5.4 从ThreadLocal移除token令牌
+                reentrantLockTokenThreadLocal.remove();
+
+                // 5.5 结束续费任务
+                expireThreadExecutor.cancelRenewal();
+            }
+            // 5.6 返回数据给前端
+            return albumInfoFromDb;
+        } else {
+            // 6.加分布式锁失败，没抢到锁
+            // 6.1.等同步时间
+            try {
+                Thread.sleep(200);// 一定要压测得到准确值
+            } catch (InterruptedException e) {
+                throw new RuntimeException(e);
+            }
+
+            // 6.2 查询缓存--正常99%的情况下200ms之后的缓存一定是有数据。所以直接返回出去即可
+            String firstCacheStr = redisTemplate.opsForValue().get(cacheKey);
+            if (!StringUtils.isEmpty(firstCacheStr)) {
+                return JSONObject.parseObject(firstCacheStr, Map.class);
+            }
+
+            // 6.3 解决1%极端情况（抢到锁的线程在将数据库中的数据同步到缓存的时候出现了问题，导致缓存没有）
+            while (true) {  // 通过监控工具排查定位cpu飙升原因  // 兜底---自旋就是while[自旋+可重复入]
+                // 6.4查询缓存的作用：主要是为了解决，递归进去的线程将数据同步到缓存之后，其它线程还要抢锁。
+                String doubleCacheStr = redisTemplate.opsForValue().get(cacheKey);
+                // 6.5 如果有，要在while..true抢锁的线程不用在抢锁。直接将递归进去的线程放到缓存中的数据返回即可。
+                if (!StringUtils.isEmpty(doubleCacheStr)) {
+                    return JSONObject.parseObject(doubleCacheStr);
+                }
+                // 6.6 抢锁
+                Boolean acquireLock = redisTemplate.opsForValue().setIfAbsent(lockKey, token, 30, TimeUnit.SECONDS);
+                if (acquireLock) {
+                    reentrantLockTokenThreadLocal.set(token); //将该线程加锁的令牌存放到ThreadLocal.主要解决递归进去的线程不在加锁。【保证可重入锁】
+                    break; // 退出循环
+                }
+            }
+
+            // 7.重新递归进去查询数据库
+            return getDistroCacheAndLockFinallyRedisVersion(albumId);
+        }
+    }
+    @SneakyThrows
+    private Map getDistroCacheAndLockFinallyRedissonVersion1(Long albumId) {
+        // 1.定义缓存key
+        String cacheKey = RedisConstant.CACHE_INFO_PREFIX + albumId;
+        String lockKey = RedisConstant.ALBUM_LOCK_SUFFIX + albumId;
+        long ttl = 0L;
+
+        // 2.查询分布式布隆过滤器
+        boolean contains = bloomFilter.contains(albumId);
+        if(!contains) {
+            log.info("当前布隆过滤器中没有该数据");
+            return null;
+        }
+        // 3.查询缓存
+        String jsonStrFromRedis = redisTemplate.opsForValue().get(cacheKey);
+
+        // 3.1 缓存命中
+        if(!StringUtils.isEmpty(jsonStrFromRedis)) {
+            return JSONObject.parseObject(jsonStrFromRedis, Map.class);
+        }
+        // 3.2 缓存未命中 查询数据库
+        // 3.2.1 添加分布式锁
+        RLock lock = redissonClient.getLock(lockKey);
+        boolean accquireLockFlag = lock.tryLock(); // 非堵塞 还能续期
+        if (accquireLockFlag) {
+            try {
+                // 3.2.2 回源查询数据
+                Map<String, Object> albumInfoFromDb = getAlbumInfoFromDb(albumId);
+                if (albumInfoFromDb != null) {
+                    // 3.2.3 同步数据到缓存中去
+                    ttl = 60 * 60 * 24 * 7L;
+                } else {
+                    ttl = 60 * 60 * 24L;
+                }
+                // 3.2.3 同步数据到缓存中去
+                redisTemplate.opsForValue().set(cacheKey, JSONObject.toJSONString(albumInfoFromDb), ttl, TimeUnit.SECONDS);
+                return albumInfoFromDb;
+            } finally {
+                lock.unlock(); // 释放锁
+            }
+        } else {
+            // 等同步时间之后 查询缓存即可。
+            Thread.sleep(200);
+            String result = redisTemplate.opsForValue().get(cacheKey);
+            if(!StringUtils.isEmpty(result)) {
+                return JSONObject.parseObject(result, Map.class);
+            }
+            return getAlbumInfoFromDb(albumId);
+        }
+    }
+    @NotNull
+    private Map<String, Object> getAlbumInfoFromDb(Long albumId) {
+        // 1.创建Map对象
+        Map<String, Object> map = new HashMap<>();
+
+        CompletableFuture<Void> albumStatCompletableFuture = CompletableFuture.runAsync(new Runnable() {
+            @Override
+            public void run() {
+                System.out.println("执行查询专辑统计任务用的线程：" + Thread.currentThread().getName());
+                // 1. 专辑的统计信息
+                Result<AlbumStatVo> albumStatResult = albumInfoFeignClient.getAlbumStat(albumId);
+                AlbumStatVo albumStatVoData = albumStatResult.getData();
+                if (albumStatVoData == null) {
+                    throw new GuiguException(201, "远程查询专辑微服务获取专辑统计信息失败");
+                }
+                map.put("albumStatVo", albumStatVoData);
+            }
+        }, threadPoolExecutor);
+
+        CompletableFuture<Void> viewCompletableFuture = CompletableFuture.runAsync(new Runnable() {
+            @Override
+            public void run() {
+                System.out.println("执行查询专辑分类任务用的线程：" + Thread.currentThread().getName());
+                // 2. 专辑的分类（分类的名字）
+                Result<BaseCategoryView> albumCategoryResult = albumInfoFeignClient.getAlbumCategory(albumId);
+                BaseCategoryView baseCategoryViewData = albumCategoryResult.getData();
+                if (baseCategoryViewData == null) {
+                    throw new GuiguException(201, "远程查询专辑微服务获取专辑分类信息失败");
+                }
+                map.put("baseCategoryView", baseCategoryViewData);
+            }
+        }, threadPoolExecutor);
+
+        CompletableFuture<Long> albumInfoCompletableFuture = CompletableFuture.supplyAsync(new Supplier<Long>() {
+            @Override
+            public Long get() {
+                System.out.println("执行查询专辑基本信息任务用的线程：" + Thread.currentThread().getName());
+                // 3. 专辑基本数据
+                Result<AlbumInfo> albumInfoAndAttrValueResult = albumInfoFeignClient.getAlbumInfoAndAttrValue(albumId);
+                AlbumInfo albumInfoData = albumInfoAndAttrValueResult.getData();
+                if (albumInfoData == null) {
+                    throw new GuiguException(201, "远程查询专辑微服务获取专辑基本信息失败");
+                }
+                map.put("albumInfo", albumInfoData);
+
+                return albumInfoData.getUserId();
+            }
+        }, threadPoolExecutor);
+
+        CompletableFuture<Void> userCompletableFuture = albumInfoCompletableFuture.thenAcceptAsync(new Consumer<Long>() {
+            @Override
+            public void accept(Long userId) {
+                System.out.println("执行查询专辑对应主播任务用的线程：" + Thread.currentThread().getName());
+                // 4.查询专辑对应的主播信息
+                Result<UserInfoVo> userInfoResult = userInfoFeignClient.getUserInfo(userId);
+                UserInfoVo userInfoResultData = userInfoResult.getData();
+                if (userInfoResultData == null) {
+                    throw new GuiguException(201, "远程查询专辑微服务获取专辑统计信息失败");
+                }
+                map.put("announcer", userInfoResultData);
+            }
+        }, threadPoolExecutor);
+
+        // 等待所有异步任务完成（专辑统计、分类信息、基本信息和主播信息）
+        CompletableFuture.allOf(albumStatCompletableFuture, viewCompletableFuture, albumInfoCompletableFuture, userCompletableFuture).join();
+        return map;
+    }
+
+    @SneakyThrows
+    @Override
+    public void preRankingToCache() {
+        // 1.查询全平台的一级分类id
+        Result<List<Long>> c1IdsResult = albumInfoFeignClient.getAllCategory1Id();
+        List<Long> c1IdData = c1IdsResult.getData();
+        if (CollectionUtils.isEmpty(c1IdData)) {
+            throw new GuiguException(201, "远程查询专辑微服务获取一级分类id失败");
+        }
+
+        for (Long c1Id : c1IdData) {
+            String[] fiveDimension = {"hotScore", "playStatNum", "subscribeStatNum", "buyStatNum", "commentStatNum"};
+            for (String dimension : fiveDimension) {
+                SearchResponse<AlbumInfoIndex> response = elasticsearchClient.search(
+                        srb -> srb.index("albuminfo")
+                                .query(qb -> qb
+                                        .term(tqb -> tqb
+                                                .field("category1Id").value(c1Id)))
+                                .sort(sob -> sob
+                                        .field(fsb -> fsb
+                                                .field(dimension))).size(10), AlbumInfoIndex.class);
+
+                List<AlbumInfoIndex> albumInfoIndices = new ArrayList<>();
+
+                for (Hit<AlbumInfoIndex> hit : response.hits().hits()) {
+                    AlbumInfoIndex albumInfoIndex = hit.source();
+                    albumInfoIndices.add(albumInfoIndex);
+                }
+
+                // Redis：String  set  zset  hash(大key  小key )  list
+                String bigKey = RedisConstant.RANKING_KEY_PREFIX + c1Id;
+                //.put向redis中 添加/覆盖 数据
+                redisTemplate.opsForHash().put(bigKey, dimension, JSONObject.toJSONString(albumInfoIndices));
+            }
+        }
+    }
+
+    @Override
+    public List<AlbumInfoIndexVo> findRankingList(Long c1Id, String dimension) {
+        String bigKey = RedisConstant.RANKING_KEY_PREFIX + c1Id;
+        String albumInfoIndexList = (String) redisTemplate.opsForHash().get(bigKey, dimension);
+        if(StringUtils.isEmpty(albumInfoIndexList)){
+            throw new GuiguException(201, "排行榜数据不存在");
+        }
+
+        List<AlbumInfoIndex> albumInfoIndices = JSONObject.parseArray(albumInfoIndexList, AlbumInfoIndex.class);
+
+        List<AlbumInfoIndexVo> albumInfoIndexVoList = albumInfoIndices.stream().map(albumInfoIndex -> {
+            AlbumInfoIndexVo albumInfoIndexVo = new AlbumInfoIndexVo();
+            BeanUtils.copyProperties(albumInfoIndex, albumInfoIndexVo);
+            return albumInfoIndexVo;
+        }).collect(Collectors.toList());
+
+        return albumInfoIndexVoList;
+    }
+
+    @Override
+    public List<Long> getAlbumInfoIdList() {
+        Result<List<Long>> albumInfoIdList = albumInfoFeignClient.getAlbumInfoIdList();
+        List<Long> ids = albumInfoIdList.getData();
+        return ids;
+    }
+
+    @Override
+    public Boolean rebuildBloomFilter() {
+        return null;
+    }
+}

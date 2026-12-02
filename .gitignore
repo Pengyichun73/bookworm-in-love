@@ -1,0 +1,61 @@
+# Node / Frontend
+node_modules/
+dist/
+dist-ssr/
+.vite/
+.eslintcache
+.vercel/
+*.tsbuildinfo
+
+# Java / Maven / Gradle
+target/
+!**/src/main/**/target/
+!**/src/test/**/target/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+*.class
+*.jar
+*.war
+*.ear
+!.mvn/wrapper/maven-wrapper.jar
+
+# Logs & Runtime / Temporary
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+/temp/
+frontend/.design/
+/threadlocaldemo/
+
+# Local Environment & Secrets
+.env
+.env.local
+.env.*.local
+*.local
+!.env.example
+*.pem
+*.key
+*.jks
+*.keystore
+*.p12
+*.pfx
+
+# IDE & OS
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.DS_Store
+Thumbs.db
+desktop.ini

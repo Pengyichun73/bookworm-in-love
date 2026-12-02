@@ -1,0 +1,64 @@
+server:
+  port: 8500
+spring:
+  cloud:
+    openfeign: # 解决openfeign的时间
+      client:
+        config:
+          default:
+            connectTimeout: 30000
+            readTimeout: 30000
+            loggerLevel: basic
+    gateway:
+      discovery:
+        locator: # http://localhost:8500/service-user/api/user/userInfo  #自动路由  地址端口:服务id+接口名称 即使不配置静态也可以连接
+          enabled: true  #开启从注册中心动态创建路由的功能，利用微服务名称进行路由
+          lowerCaseServiceId: true  #使用小写服务名称，默认是大写
+      globalcors: #全局跨域的配置
+        cors-configurations:
+          '[/**]':
+            allowedOriginPatterns: "*"
+            # 允许请求中携带的头信息
+            allowedHeaders: "*"
+            exposedHeaders: "X-Trace-Id"
+            # 运行跨域的请求方式
+            allowedMethods: "*"
+            # 跨域检测的有效期,单位s
+            maxAge: 36000
+      routes: # 静态路由（指定的路由规则）规则
+        - id: service-album
+          uri: lb://service-album
+          predicates:
+            - Path=/*/album/**
+        - id: service-user
+          uri: lb://service-user
+          predicates:
+            - Path=/*/user/**
+        - id: service-order
+          uri: lb://service-order
+          predicates:
+            - Path=/*/order/**
+        - id: service-account
+          uri: lb://service-account
+          predicates:
+            - Path=/*/account/**
+        - id: service-dispatch
+          uri: lb://service-dispatch
+          predicates:
+            - Path=/*/dispatch/**
+        - id: service-payment
+          uri: lb://service-payment
+          predicates:
+            - Path=/*/payment/**
+        - id: service-search
+          uri: lb://service-search
+          predicates:
+            - Path=/*/search/**
+        - id: service-live
+          uri: lb://service-live
+          predicates:
+            - Path=/*/live/**
+        - id: service-ai
+          uri: lb://service-ai
+          predicates:
+            - Path=/api/ai/chat,/api/ai/feedback

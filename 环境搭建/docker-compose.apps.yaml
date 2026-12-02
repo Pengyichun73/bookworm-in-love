@@ -1,0 +1,365 @@
+# 整站容器化叠加配置：在基础依赖之上启动网关、业务服务与前端。
+# 用法：docker compose -f tinshu-docker-compose.yaml -f docker-compose.apps.yaml --profile apps up -d --build
+services:
+  server-gateway:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: 环境搭建/Dockerfile.service
+      args:
+        MODULE: server-gateway
+    image: bookworm/server-gateway:local
+    container_name: tinshu-gateway
+    volumes:
+      - ${TRACE_HOST_LOG_DIR:-./logs}/server-gateway:/app/logs/server-gateway
+    restart: unless-stopped
+    networks:
+      - ts_net
+    environment:
+      SPRING_CLOUD_NACOS_SERVER_ADDR: nacos:8848
+      TRACE_LOG_DIR: /app/logs
+    depends_on:
+      nacos:
+        condition: service_started
+    ports:
+      - "8500:8500"
+
+  service-user:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: 环境搭建/Dockerfile.service
+      args:
+        MODULE: service/service-user
+    image: bookworm/service-user:local
+    container_name: tinshu-service-user
+    volumes:
+      - ${TRACE_HOST_LOG_DIR:-./logs}/service-user:/app/logs/service-user
+    restart: unless-stopped
+    networks:
+      - ts_net
+    environment:
+      SPRING_CLOUD_NACOS_SERVER_ADDR: nacos:8848
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-master:3306/tingshu_user?serverTimezone=Asia/Shanghai&characterEncoding=utf8&useUnicode=true&useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: "123456"
+      SPRING_DATA_MONGODB_HOST: mongodb
+      SPRING_DATA_MONGODB_PORT: "27017"
+      SPRING_DATA_MONGODB_DATABASE: tingshu
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      WX_LOGIN_APPID: ${WX_APP_ID:-}
+      WX_LOGIN_APPSECRET: ${WX_APP_SECRET:-}
+    depends_on:
+      mysql-master:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      mongodb:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+
+  service-album:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: 环境搭建/Dockerfile.service
+      args:
+        MODULE: service/service-album
+    image: bookworm/service-album:local
+    container_name: tinshu-service-album
+    volumes:
+      - ${TRACE_HOST_LOG_DIR:-./logs}/service-album:/app/logs/service-album
+    restart: unless-stopped
+    networks:
+      - ts_net
+    environment:
+      SPRING_CLOUD_NACOS_SERVER_ADDR: nacos:8848
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-master:3306/tingshu_album?serverTimezone=Asia/Shanghai&characterEncoding=utf8&useUnicode=true&useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: "123456"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      MINIO_ENDPOINT_URL: http://minio:9000
+      MINIO_ENDPOINTURL: http://minio:9000
+      MINIO_BUCKETNAME: tingshu
+      MINIO_ENABLE: "true"
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-}
+      MINIO_ACCESSKEY: ${MINIO_ACCESS_KEY:-}
+      MINIO_SECRETKEY: ${MINIO_SECRET_KEY:-}
+      VOD_SECRET_ID: ${VOD_SECRET_ID:-}
+      VOD_SECRET_KEY: ${VOD_SECRET_KEY:-}
+    depends_on:
+      mysql-master:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+      minio:
+        condition: service_started
+
+  service-search:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: 环境搭建/Dockerfile.service
+      args:
+        MODULE: service/service-search
+    image: bookworm/service-search:local
+    container_name: tinshu-service-search
+    volumes:
+      - ${TRACE_HOST_LOG_DIR:-./logs}/service-search:/app/logs/service-search
+    restart: unless-stopped
+    networks:
+      - ts_net
+    environment:
+      SPRING_CLOUD_NACOS_SERVER_ADDR: nacos:8848
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: "123456"
+      SPRING_ELASTICSEARCH_URIS: http://elasticsearch:9200
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+    depends_on:
+      redis:
+        condition: service_started
+      elasticsearch:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+
+  service-order:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: 环境搭建/Dockerfile.service
+      args:
+        MODULE: service/service-order
+    image: bookworm/service-order:local
+    container_name: tinshu-service-order
+    volumes:
+      - ${TRACE_HOST_LOG_DIR:-./logs}/service-order:/app/logs/service-order
+    restart: unless-stopped
+    networks:
+      - ts_net
+    environment:
+      SPRING_CLOUD_NACOS_SERVER_ADDR: nacos:8848
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-master:3306/tingshu_order?serverTimezone=Asia/Shanghai&characterEncoding=utf8&useUnicode=true&useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: "123456"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SEATA_REGISTRY_NACOS_SERVER_ADDR: nacos:8848
+      SEATA_CONFIG_NACOS_SERVER_ADDR: nacos:8848
+    depends_on:
+      mysql-master:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+
+  service-account:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: 环境搭建/Dockerfile.service
+      args:
+        MODULE: service/service-account
+    image: bookworm/service-account:local
+    container_name: tinshu-service-account
+    volumes:
+      - ${TRACE_HOST_LOG_DIR:-./logs}/service-account:/app/logs/service-account
+    restart: unless-stopped
+    networks:
+      - ts_net
+    environment:
+      SPRING_CLOUD_NACOS_SERVER_ADDR: nacos:8848
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-master:3306/tingshu_account?serverTimezone=Asia/Shanghai&characterEncoding=utf8&useUnicode=true&useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: "123456"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SEATA_REGISTRY_NACOS_SERVER_ADDR: nacos:8848
+      SEATA_CONFIG_NACOS_SERVER_ADDR: nacos:8848
+    depends_on:
+      mysql-master:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+
+  service-dispatch:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: 环境搭建/Dockerfile.service
+      args:
+        MODULE: service/service-dispatch
+    image: bookworm/service-dispatch:local
+    container_name: tinshu-service-dispatch
+    volumes:
+      - ${TRACE_HOST_LOG_DIR:-./logs}/service-dispatch:/app/logs/service-dispatch
+    restart: unless-stopped
+    networks:
+      - ts_net
+    environment:
+      SPRING_CLOUD_NACOS_SERVER_ADDR: nacos:8848
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-master:3306/tingshu_dispatch?serverTimezone=Asia/Shanghai&characterEncoding=utf8&useUnicode=true&useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: "123456"
+    depends_on:
+      mysql-master:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  service-payment:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: 环境搭建/Dockerfile.service
+      args:
+        MODULE: service/service-payment
+    image: bookworm/service-payment:local
+    container_name: tinshu-service-payment
+    volumes:
+      - ${TRACE_HOST_LOG_DIR:-./logs}/service-payment:/app/logs/service-payment
+    restart: unless-stopped
+    networks:
+      - ts_net
+    environment:
+      SPRING_CLOUD_NACOS_SERVER_ADDR: nacos:8848
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-master:3306/tingshu_payment?serverTimezone=Asia/Shanghai&characterEncoding=utf8&useUnicode=true&useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: "123456"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+    depends_on:
+      mysql-master:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+
+  service-live:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: 环境搭建/Dockerfile.service
+      args:
+        MODULE: service/service-live
+    image: bookworm/service-live:local
+    container_name: tinshu-service-live
+    volumes:
+      - ${TRACE_HOST_LOG_DIR:-./logs}/service-live:/app/logs/service-live
+    restart: unless-stopped
+    networks:
+      - ts_net
+    environment:
+      SPRING_CLOUD_NACOS_SERVER_ADDR: nacos:8848
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-master:3306/tingshu_live?serverTimezone=Asia/Shanghai&characterEncoding=utf8&useUnicode=true&useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: "123456"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      LIVE_SECRET_ID: ${LIVE_SECRET_ID:-}
+      LIVE_SECRET_KEY: ${LIVE_SECRET_KEY:-}
+      LIVE_PUSH_DOMAIN: ${LIVE_PUSH_DOMAIN:-}
+      LIVE_PLAY_DOMAIN: ${LIVE_PLAY_DOMAIN:-}
+      LIVE_PUSH_KEY: ${LIVE_PUSH_KEY:-}
+    depends_on:
+      mysql-master:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+
+  service-ai:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: 环境搭建/Dockerfile.service
+      args:
+        MODULE: service/service-ai
+    image: bookworm/service-ai:local
+    container_name: tinshu-service-ai
+    volumes:
+      - ${TRACE_HOST_LOG_DIR:-./logs}/service-ai:/app/logs/service-ai
+    restart: unless-stopped
+    networks:
+      - ts_net
+    environment:
+      SPRING_CLOUD_NACOS_SERVER_ADDR: nacos:8848
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-master:3306/tingshu_ai?serverTimezone=Asia/Shanghai&characterEncoding=utf8&useUnicode=true&useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: "123456"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      QDRANT_BASE_URL: http://qdrant:6333
+      SILICONFLOW_API_KEY: ${SILICONFLOW_API_KEY:-}
+      AI_CHAT_BASE_URL: ${AI_CHAT_BASE_URL:-http://host.docker.internal:3425/v1}
+      AI_CHAT_MODEL: ${AI_CHAT_MODEL:-auto}
+      AI_CHAT_API_KEY: ${AI_CHAT_API_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      mysql-master:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      qdrant:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+
+  frontend:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: 环境搭建/Dockerfile.frontend
+      args:
+        VITE_API_BASE_URL: ${FRONTEND_API_BASE_URL:-http://localhost:8080}
+        VITE_WEBSOCKET_BASE_URL: ${FRONTEND_WS_BASE_URL:-ws://localhost:8080/api/websocket}
+    image: bookworm/frontend:local
+    container_name: tinshu-frontend
+    restart: unless-stopped
+    networks:
+      - ts_net
+    depends_on:
+      server-gateway:
+        condition: service_started
+      service-live:
+        condition: service_started
+    ports:
+      - "8080:80"

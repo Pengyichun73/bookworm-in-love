@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+
+<mapper namespace="com.peng.tingshu.order.mapper.OrderInfoMapper">
+
+
+<!--    List<Long> getItemTypeTrackIsPadding
+(@Param("userId")Long userId, @Param("itemType") @NotEmpty(message = "付款项目类型不能为空") String itemType);-->
+
+    <select id="getItemTypeTrackIsPadding" resultType="java.lang.Long">
+        select
+            order_detail.item_id
+        from
+            order_info INNER JOIN order_detail ON order_info.id = order_detail.order_id
+        where
+            order_info.user_id = #{userId}
+          and order_info.item_type = #{itemType}
+          and order_info.order_status = '0901'
+    </select>
+
+<!--    Long getItemTypeAlbumAndVipIsPadding
+(@Param("userId")Long userId, @Param("itemType")@NotEmpty(message = "付款项目类型不能为空") String itemType, @Param("itemId")@Positive(message = "付款项目类型Id不能为空") Long itemId);-->
+    <select id="getItemTypeAlbumAndVipIsPadding" resultType="java.lang.Long">
+        select
+            count(*)
+        from
+            order_info inner join order_detail on order_info.id = order_detail.order_id
+        where
+            order_info.user_id = #{userId}
+        and order_info.item_type = #{itemType}
+        and order_info.order_status = '0901'
+        and order_detail.item_id = #{itemId}
+    </select>
+
+<!--    int cancelOrder(String orderNo);-->
+    <update id="cancelOrder">
+        update order_info
+        set order_status = '0903'
+        where order_no = #{orderNo}
+    </update>
+
+<!--    int updateOrderStatus(@Param("userId")Long userId, @Param("orderNo") String orderNo);-->
+    <update id="updateOrderStatus">
+        update order_info
+        set order_status = '0902'
+        where user_id = #{userId} and order_no = #{orderNo} and order_status = '0901'
+    </update>
+</mapper>
+
