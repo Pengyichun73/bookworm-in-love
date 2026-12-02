@@ -116,7 +116,7 @@ onMounted(loadTags);
 
 <style scoped>
 .coordinate-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.push-url { display: flex; align-items: center; gap: 12px; margin: 18px 0 6px; padding: 12px 14px; background: #101719; border: 1px solid #303b40; border-radius: 8px; }
-.push-url code { flex: 1; min-width: 0; font-size: 11px; color: #b9cbbf; word-break: break-all; }
+.push-url { display: flex; align-items: center; gap: 12px; margin: 18px 0 6px; padding: 12px 14px; background: var(--input-bg); border: 1px solid var(--line); border-radius: 8px; }
+.push-url code { flex: 1; min-width: 0; font-size: 11px; color: var(--text); word-break: break-all; }
 @media (max-width: 720px) { .coordinate-row { grid-template-columns: 1fr; } .push-url { flex-direction: column; align-items: stretch; } }
 </style>

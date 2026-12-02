@@ -1,0 +1,36 @@
+:root {
+  color-scheme: dark;
+  --bg: #181818;
+  --side: #121212;
+  --surface: #242424;
+  --raised: #2a2a2a;
+  --hover: #333333;
+  --input-bg: #1f1f1f;
+  --line: #383838;
+  --line-soft: #2e2e2e;
+  --text: #ffffff;
+  --muted: #b3b3b3;
+  --subdued: #9a9a9a;
+  --primary: #1ed760;
+  --primary-hover: #3be477;
+  --on-primary: #121212;
+  --selected-bg: #ffffff;
+  --selected-text: #121212;
+  --accent-soft: rgba(30, 215, 96, 0.16);
+  --accent-line: rgba(30, 215, 96, 0.42);
+  --success-bg: #173a24;
+  --success-text: #b9f4cd;
+  --warning: #ffa42b;
+  --warning-bg: rgba(255, 164, 43, 0.14);
+  --warning-line: rgba(255, 164, 43, 0.36);
+  --danger: #f3727f;
+  --danger-bg: rgba(237, 44, 63, 0.16);
+  --danger-line: rgba(243, 114, 127, 0.38);
+  --live: #ed2c3f;
+  --topbar-bg: rgba(18, 18, 18, 0.92);
+  --player-bg: rgba(24, 24, 24, 0.96);
+  --scrim: rgba(18, 18, 18, 0.72);
+  --shadow: rgba(0, 0, 0, 0.42);
+  --sidebar: 224px;
+  --player: 88px;
+}
