@@ -9,7 +9,7 @@ import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
 
 @AutoConfiguration
-@Import({AuditLogAspect.class, SlowSqlInterceptor.class, ScheduledTraceAspect.class})
+@Import({AuditLogWriter.class, AuditLogAspect.class, SlowSqlInterceptor.class, ScheduledTraceAspect.class})
 public class TraceAutoConfiguration {
     @org.springframework.context.annotation.Configuration(proxyBeanMethods = false)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)

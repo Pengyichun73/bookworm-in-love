@@ -81,6 +81,11 @@ services:
     container_name: tinshu-logstash
     profiles: ["observability"]
     restart: "no"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - ts_net
     depends_on:

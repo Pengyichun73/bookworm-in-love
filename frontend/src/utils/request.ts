@@ -1,5 +1,6 @@
 import { apiBaseUrl, uploadBaseUrl } from '../config';
 import { resolveMediaUrl } from './media';
+import { RequestError } from './errors';
 
 export interface RequestResponse<T = unknown> {
   code: number;
@@ -39,9 +40,9 @@ export default class Service {
       body: method === 'GET' || !options.data ? undefined : multipart ? options.data as FormData : JSON.stringify(options.data),
       signal: AbortSignal.timeout(multipart ? 180000 : 30000),
     });
-    const pickTraceId = (...candidates: Array<string | null | undefined>) => {
+    const pickTraceId = (...candidates: unknown[]) => {
       for (const candidate of candidates) {
-        const token = candidate?.split(',')[0]?.trim();
+        const token = typeof candidate === 'string' ? candidate.split(',')[0]?.trim() : undefined;
         if (token && /^[a-f0-9]{32}$/i.test(token)) return token;
       }
       return null;
@@ -52,9 +53,9 @@ export default class Service {
       typeof value === 'string' && !multipart ? resolveMediaUrl(value) : value,
     ) as RequestResponse<T>).catch(() => null);
     const traceId = pickTraceId(response.headers.get('X-Trace-Id'), result?.traceId);
-    if (!response.ok) throw new Error(withTrace(`请求未完成（HTTP ${response.status}），请稍后重试。`, traceId));
-    if (!result) throw new Error(withTrace('服务返回格式异常，请稍后重试。', traceId));
-    if (result.code !== 200) throw new Error(withTrace(result.message || '请求未完成，请稍后重试。', traceId));
+    if (!response.ok) throw new RequestError(withTrace(`请求未完成（HTTP ${response.status}），请稍后重试。`, traceId), traceId);
+    if (!result) throw new RequestError(withTrace('服务返回格式异常，请稍后重试。', traceId), traceId);
+    if (result.code !== 200) throw new RequestError(withTrace(result.message || '请求未完成，请稍后重试。', traceId), traceId);
     return result;
   }
 

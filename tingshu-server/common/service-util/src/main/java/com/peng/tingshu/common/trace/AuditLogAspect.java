@@ -10,8 +10,6 @@ import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
 import org.springframework.expression.spel.standard.SpelExpressionParser;
 import org.springframework.expression.spel.support.SimpleEvaluationContext;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Map;
 
@@ -19,13 +17,24 @@ import java.util.Map;
 @Order(Ordered.LOWEST_PRECEDENCE - 100)
 public class AuditLogAspect {
     private final Environment environment;
+    private final AuditLogWriter writer;
     private final SpelExpressionParser parser = new SpelExpressionParser();
 
-    public AuditLogAspect(Environment environment) { this.environment = environment; }
+    public AuditLogAspect(Environment environment, AuditLogWriter writer) {
+        this.environment = environment;
+        this.writer = writer;
+    }
 
     @Around("@annotation(audit)")
     public Object record(ProceedingJoinPoint invocation, AuditLog audit) throws Throwable {
-        if (!environment.getProperty("TRACE_AUDIT_ENABLED", Boolean.class, true)) return invocation.proceed();
+        boolean enabled;
+        try {
+            enabled = environment.getProperty("TRACE_AUDIT_ENABLED", Boolean.class, true);
+        } catch (Exception invalidConfiguration) {
+            LoggerFactory.getLogger(AuditLogAspect.class).warn("审计配置无效，本次跳过审计并继续业务");
+            return invocation.proceed();
+        }
+        if (!enabled) return invocation.proceed();
         Object output;
         try {
             output = invocation.proceed();
@@ -35,21 +44,7 @@ public class AuditLogAspect {
         }
         String result = output instanceof Result<?> response && !Integer.valueOf(200).equals(response.getCode())
                 ? "FAILED" : "RETURNED";
-        if (TransactionSynchronizationManager.isActualTransactionActive()
-                && TransactionSynchronizationManager.isSynchronizationActive()) {
-            Map<String, String> context = TraceContext.snapshot();
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCompletion(int status) {
-                    try (TraceContext.Scope ignored = TraceContext.open(context)) {
-                        emit(audit, invocation.getArgs(), output, status == STATUS_COMMITTED ? result : "ROLLED_BACK",
-                                status == STATUS_COMMITTED ? "local_transaction_committed" : "local_transaction_rolled_back");
-                    }
-                }
-            });
-        } else {
-            emit(audit, invocation.getArgs(), output, result, "method_returned_not_proof_of_business_commit");
-        }
+        emit(audit, invocation.getArgs(), output, result, "method_returned_not_proof_of_business_commit");
         return output;
     }
 
@@ -61,8 +56,6 @@ public class AuditLogAspect {
                 Object userId = servlet.getRequest().getAttribute("trace.userId");
                 if (userId != null) context.put("userId", userId.toString());
             }
-            context.put("traceId", TraceContext.normalize(context.get("traceId")));
-            context.put("event", "business_audit");
             context.put("action", audit.action());
             context.put("resourceType", audit.resourceType());
             context.put("resourceId", resourceId(audit.resourceId(), arguments, output));
@@ -72,13 +65,9 @@ public class AuditLogAspect {
             if (amount.matches("[0-9]{1,14}(\\.[0-9]{1,4})?")) context.put("amount", amount);
             String decision = expressionValue(audit.decision(), arguments, output);
             if (decision.equals("true") || decision.equals("false")) context.put("decision", decision);
-            context.put("result", result);
-            context.put("reason", reason);
-            try (TraceContext.Scope ignored = TraceContext.open(context)) {
-                LoggerFactory.getLogger("bookworm.audit").info("业务操作结果");
-            }
+            writer.record(context, result, reason);
         } catch (Exception failure) {
-            LoggerFactory.getLogger("bookworm.audit.failure").warn("审计记录失败 action={}", audit.action());
+            LoggerFactory.getLogger(AuditLogAspect.class).warn("审计字段提取失败，未改变业务执行结果");
         }
     }
 

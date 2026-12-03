@@ -6,6 +6,7 @@ import com.peng.tingshu.album.service.AlbumInfoService;
 import com.peng.tingshu.album.service.ContentPermissionService;
 import com.peng.tingshu.common.login.annotation.TingshuLogin;
 import com.peng.tingshu.common.result.Result;
+import com.peng.tingshu.common.trace.AuditLog;
 import com.peng.tingshu.common.util.AuthContextHolder;
 import com.peng.tingshu.model.album.AlbumInfo;
 import com.peng.tingshu.query.album.AlbumInfoQuery;
@@ -34,6 +35,7 @@ public class AlbumInfoApiController {
     @PostMapping("/saveAlbumInfo")
     @TingshuLogin
     @Operation(summary = "保存专辑信息")
+    @AuditLog(action = "ALBUM_CREATE", resourceType = "album", resourceId = "#result.data")
     public Result saveAlbumInfo(@jakarta.validation.Valid @RequestBody AlbumInfoVo albumInfoVo) {
         return Result.ok(albumInfoService.saveAlbumInfo(albumInfoVo));
     }
@@ -70,6 +72,7 @@ public class AlbumInfoApiController {
     @Operation(summary = "修改专辑信息")
     @TingshuLogin
     @PutMapping("/updateAlbumInfo/{albumId}")
+    @AuditLog(action = "ALBUM_UPDATE", resourceType = "album", resourceId = "#p0")
     public Result updateAlbumInfo(@PathVariable(value = "albumId") Long albumId,
                                   @RequestBody AlbumInfoVo albumInfoVo) {
         albumInfoService.updateAlbumInfo(albumId, albumInfoVo);
@@ -81,6 +84,7 @@ public class AlbumInfoApiController {
     @Operation(summary = "根据专辑id删除专辑")
     @TingshuLogin
     @DeleteMapping("/removeAlbumInfo/{albumId}")
+    @AuditLog(action = "ALBUM_REMOVE", resourceType = "album", resourceId = "#p0")
     public Result removeAlbumInfo(@PathVariable(value = "albumId") Long albumId) {
 
         albumInfoService.removeAlbumInfo(albumId);

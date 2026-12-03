@@ -26,9 +26,11 @@ public class SiliconFlowClient {
 
     private final AiProperties properties;
     private final HttpClient httpClient;
+    private final com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics;
 
-    public SiliconFlowClient(AiProperties properties) {
+    public SiliconFlowClient(AiProperties properties, com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics) {
         this.properties = properties;
+        this.metrics = metrics;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
@@ -60,13 +62,20 @@ public class SiliconFlowClient {
         if (data == null) {
             return vectors;
         }
+        if (data.size() != texts.size()) return List.of();
+        vectors.addAll(java.util.Collections.nCopies(texts.size(), null));
         for (int i = 0; i < data.size(); i++) {
-            JSONArray embedding = data.getJSONObject(i).getJSONArray("embedding");
+            JSONObject item = data.getJSONObject(i);
+            Integer position = item.getInteger("index");
+            JSONArray embedding = item.getJSONArray("embedding");
+            if (position == null || position < 0 || position >= texts.size() || vectors.get(position) != null
+                    || embedding == null || embedding.size() != config.getDimensions()) return List.of();
             float[] vector = new float[embedding.size()];
             for (int j = 0; j < embedding.size(); j++) {
                 vector[j] = embedding.getFloatValue(j);
+                if (!Float.isFinite(vector[j])) return List.of();
             }
-            vectors.add(vector);
+            vectors.set(position, vector);
         }
         return vectors;
     }
@@ -112,6 +121,9 @@ public class SiliconFlowClient {
     }
 
     private JSONObject post(String url, String apiKey, JSONObject body, Integer timeoutSeconds) {
+        String operation = url.endsWith("/embeddings") ? "embedding" : "rerank";
+        metrics.attempted(operation);
+        boolean usageRecorded = false;
         try {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(url))
@@ -125,10 +137,16 @@ public class SiliconFlowClient {
                 log.warn("硅基流动请求失败, status={}, url={}", response.statusCode(), url);
                 return null;
             }
-            return JSON.parseObject(response.body());
+            JSONObject result = JSON.parseObject(response.body());
+            JSONObject usage = result == null ? null : result.getJSONObject("usage");
+            metrics.usage(operation, usage == null ? null : usage.getLong("total_tokens"), 0L);
+            usageRecorded = true;
+            return result;
         } catch (Exception e) {
             log.warn("硅基流动请求异常, url={}", url, e);
             return null;
+        } finally {
+            if (!usageRecorded) metrics.usage(operation, null, null);
         }
     }
 

@@ -14,13 +14,17 @@ export const useLibraryStore = defineStore('library', () => {
   const saved = ref(readLocal<ListeningAlbum[]>('bookworm.saved', []));
   const history = ref(readLocal<ListeningHistory[]>('bookworm.history', []));
   const notice = ref('');
+  const noticeKind = ref<'info' | 'error'>('info');
+  const noticeTraceId = ref('');
   const loginOpen = ref(false);
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function notify(message: string) {
+  function notify(message: string, options: { kind?: 'info' | 'error'; traceId?: string } = {}) {
     notice.value = message;
+    noticeKind.value = options.kind || 'info';
+    noticeTraceId.value = options.traceId && /^[a-f0-9]{32}$/i.test(options.traceId) ? options.traceId.toLowerCase() : '';
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { notice.value = ''; }, 4200);
+    noticeTimer = setTimeout(() => { notice.value = ''; noticeTraceId.value = ''; }, noticeKind.value === 'error' ? 12000 : 4200);
   }
 
   function toggleSaved(album: ListeningAlbum) {
@@ -36,5 +40,5 @@ export const useLibraryStore = defineStore('library', () => {
     saveLocal('bookworm.history', history.value);
   }
 
-  return { saved, history, notice, loginOpen, notify, toggleSaved, remember };
+  return { saved, history, notice, noticeKind, noticeTraceId, loginOpen, notify, toggleSaved, remember };
 });

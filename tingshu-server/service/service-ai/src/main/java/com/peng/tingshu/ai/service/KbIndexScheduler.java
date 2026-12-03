@@ -1,51 +1,55 @@
 package com.peng.tingshu.ai.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.peng.tingshu.ai.model.KbChunk;
-import com.peng.tingshu.ai.mapper.KbChunkMapper;
+import com.peng.tingshu.ai.config.KnowledgeSyncProperties;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Slf4j
 @Component
 public class KbIndexScheduler {
+    private final KnowledgeSyncProperties config;
+    private final KnowledgeScanService scanner;
+    private final KnowledgeIndexWorker worker;
 
-    private final KnowledgeBaseService knowledgeBaseService;
-    private final KbChunkMapper chunkMapper;
-
-    public KbIndexScheduler(KnowledgeBaseService knowledgeBaseService, KbChunkMapper chunkMapper) {
-        this.knowledgeBaseService = knowledgeBaseService;
-        this.chunkMapper = chunkMapper;
+    public KbIndexScheduler(KnowledgeSyncProperties config, KnowledgeScanService scanner, KnowledgeIndexWorker worker) {
+        this.config = config;
+        this.scanner = scanner;
+        this.worker = worker;
     }
 
-    @EventListener(ApplicationReadyEvent.class)
-    public void rebuildOnStartup() {
-        try {
-            Long pending = chunkMapper.selectCount(new LambdaQueryWrapper<KbChunk>()
-                    .in(KbChunk::getEmbeddingStatus, "pending", "failed"));
-            if (pending != null && pending > 0) {
-                log.info("检测到 {} 个待索引知识片段，开始补齐", pending);
-                knowledgeBaseService.indexPendingOnly();
+    @Scheduled(fixedDelayString = "${ai.ingestion.scan-ms:60000}")
+    public void scan() {
+        if (!config.isEnabled()) return;
+        for (String kind : java.util.List.of("faq", "album")) {
+            try {
+                scanner.scan(kind);
+            } catch (Exception failure) {
+                log.warn("知识增量扫描未完成，source={}，原因={}", kind, failure.getClass().getSimpleName());
             }
-        } catch (Exception e) {
-            log.warn("启动时知识库索引重建跳过（数据库或 Qdrant 未就绪）", e);
         }
     }
 
-    @Scheduled(fixedDelay = 300_000L)
-    public void retryFailedChunks() {
+    @Scheduled(fixedDelayString = "${ai.ingestion.worker-ms:5000}")
+    public void process() {
+        if (!config.isEnabled()) return;
         try {
-            Long failed = chunkMapper.selectCount(new LambdaQueryWrapper<KbChunk>()
-                    .eq(KbChunk::getEmbeddingStatus, "failed"));
-            if (failed != null && failed > 0) {
-                log.info("检测到 {} 个失败片段，尝试补齐", failed);
-                knowledgeBaseService.indexPendingOnly();
+            worker.process();
+            worker.cleanup();
+        } catch (Exception failure) {
+            log.warn("知识索引任务暂不可用，原因={}", failure.getClass().getSimpleName());
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${ai.ingestion.reconcile-ms:600000}")
+    public void reconcile() {
+        if (!config.isEnabled()) return;
+        for (String kind : java.util.List.of("faq", "album")) {
+            try {
+                scanner.reconcile(kind);
+            } catch (Exception failure) {
+                log.warn("知识来源对账未完成，source={}，原因={}", kind, failure.getClass().getSimpleName());
             }
-        } catch (Exception e) {
-            log.debug("知识库重试任务跳过", e);
         }
     }
 }

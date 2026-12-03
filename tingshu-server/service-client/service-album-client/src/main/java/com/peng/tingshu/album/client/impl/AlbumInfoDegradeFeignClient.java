@@ -16,6 +16,20 @@ import java.util.List;
 @Component
 public class AlbumInfoDegradeFeignClient implements AlbumInfoFeignClient {
     @Override
+    public Result<com.peng.tingshu.vo.album.KnowledgeSourcePage> knowledgeChanges(String afterTime, long afterId, String upperTime, int limit) {
+        return Result.fail();
+    }
+
+    @Override
+    public Result<com.peng.tingshu.vo.album.KnowledgeSourceSnapshot> knowledgeSnapshot(Long id) {
+        return Result.fail();
+    }
+
+    @Override
+    public Result<List<com.peng.tingshu.vo.album.KnowledgeSourceSnapshot>> knowledgeSnapshots(List<Long> ids) {
+        return Result.fail();
+    }
+    @Override
     public Result<Long> recordPurchase(com.peng.tingshu.vo.user.UserPaidRecordVo record) {
         return Result.fail();
     }

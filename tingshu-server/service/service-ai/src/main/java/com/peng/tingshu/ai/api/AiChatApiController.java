@@ -18,9 +18,11 @@ import org.springframework.web.bind.annotation.*;
 public class AiChatApiController {
 
     private final AiChatService aiChatService;
+    private final com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics;
 
-    public AiChatApiController(AiChatService aiChatService) {
+    public AiChatApiController(AiChatService aiChatService, com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics) {
         this.aiChatService = aiChatService;
+        this.metrics = metrics;
     }
 
     @PostMapping("/chat")
@@ -31,6 +33,14 @@ public class AiChatApiController {
         if (ip == null || ip.isBlank()) {
             ip = servletRequest.getRemoteAddr();
         }
-        return Result.ok(aiChatService.chat(request, AuthContextHolder.getUserId(), ip));
+        long start = System.nanoTime();
+        metrics.beginRequest();
+        ChatResponse response = null;
+        try {
+            response = aiChatService.chat(request, AuthContextHolder.getUserId(), ip);
+            return Result.ok(response);
+        } finally {
+            metrics.saveRequest(response, (System.nanoTime() - start) / 1_000_000, metrics.endRequest());
+        }
     }
 }

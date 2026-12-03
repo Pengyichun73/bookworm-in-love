@@ -46,7 +46,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({IllegalArgumentException.class})
     @ResponseBody
     public Result llegalArgumentException(Exception e) {
-        log.error("触发异常拦截: " + e.getMessage(), e);
+        log.warn("请求参数无效");
         return Result.build(null, ResultCodeEnum.ARGUMENT_VALID_ERROR);
     }
 
@@ -57,8 +57,8 @@ public class GlobalExceptionHandler {
         BindingResult result = exception.getBindingResult();
         Map<String, Object> errorMap = new HashMap<>();
         List<FieldError> fieldErrors = result.getFieldErrors();
+        log.warn("参数绑定校验未通过，字段数={}", fieldErrors.size());
         fieldErrors.forEach(error -> {
-            log.error("field: " + error.getField() + ", msg:" + error.getDefaultMessage());
             errorMap.put(error.getField(), error.getDefaultMessage());
         });
         return Result.build(errorMap, ResultCodeEnum.ARGUMENT_VALID_ERROR);
@@ -70,8 +70,8 @@ public class GlobalExceptionHandler {
         BindingResult result = exception.getBindingResult();
         Map<String, Object> errorMap = new HashMap<>();
         List<FieldError> fieldErrors = result.getFieldErrors();
+        log.warn("请求参数校验未通过，字段数={}", fieldErrors.size());
         fieldErrors.forEach(error -> {
-            log.error("field: " + error.getField() + ", msg:" + error.getDefaultMessage());
             errorMap.put(error.getField(), error.getDefaultMessage());
         });
         return Result.build(errorMap, ResultCodeEnum.ARGUMENT_VALID_ERROR);

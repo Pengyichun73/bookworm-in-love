@@ -43,6 +43,17 @@ function openAccountEntry() {
     void router.push({ path: '/login', query: route.path === '/login' || route.path === '/register' ? {} : { redirect: route.fullPath } });
   }
 }
+
+async function copyNoticeTrace() {
+  const traceId = library.noticeTraceId;
+  if (!traceId) return;
+  try {
+    await navigator.clipboard.writeText(traceId);
+    if (library.noticeTraceId === traceId) library.notify('追溯号已复制');
+  } catch {
+    library.notify('复制失败，请手动选择追溯号复制。', { kind: 'error', traceId });
+  }
+}
 </script>
 
 <template>
@@ -76,7 +87,13 @@ function openAccountEntry() {
   <PlayerBar />
   <AiSupportDrawer />
   <nav class="mobile-navigation" aria-label="移动端导航"><RouterLink v-for="item in mobileNavigation" :key="item.to" :to="item.to" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span></RouterLink></nav>
-  <Transition name="toast"><div v-if="library.notice" class="toast-message" role="status"><AppIcon name="Check" :size="17" />{{ library.notice }}</div></Transition>
+  <Transition name="toast">
+    <div v-if="library.notice" class="toast-message" :class="{ 'error-notice': library.noticeKind === 'error' }" :role="library.noticeKind === 'error' ? 'alert' : 'status'">
+      <AppIcon :name="library.noticeKind === 'error' ? 'X' : 'Check'" :size="17" />
+      <span>{{ library.notice }}<code v-if="library.noticeTraceId" class="notice-trace">追溯号：{{ library.noticeTraceId }}</code></span>
+      <button v-if="library.noticeTraceId" class="notice-copy" type="button" @click="copyNoticeTrace">复制追溯号</button>
+    </div>
+  </Transition>
 
   <div v-if="library.loginOpen" class="modal-backdrop" @click.self="library.loginOpen = false">
     <section class="account-dialog" role="dialog" aria-modal="true" aria-labelledby="login-title">
@@ -87,3 +104,9 @@ function openAccountEntry() {
     </section>
   </div>
 </template>
+
+<style scoped>
+.error-notice{border-color:var(--muted)}
+.notice-trace{display:block;overflow-wrap:anywhere;font-size:10px;user-select:text}
+.notice-copy{flex-shrink:0;text-decoration:underline;font-size:inherit}
+</style>

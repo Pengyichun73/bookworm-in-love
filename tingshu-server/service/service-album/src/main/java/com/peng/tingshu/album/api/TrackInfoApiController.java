@@ -8,6 +8,7 @@ import com.peng.tingshu.album.service.ContentPermissionService;
 import com.peng.tingshu.model.album.TrackInfo;
 import com.peng.tingshu.common.login.annotation.TingshuLogin;
 import com.peng.tingshu.common.result.Result;
+import com.peng.tingshu.common.trace.AuditLog;
 import com.peng.tingshu.common.util.AuthContextHolder;
 import com.peng.tingshu.query.album.AlbumInfoQuery;
 import com.peng.tingshu.query.album.TrackInfoQuery;
@@ -47,6 +48,7 @@ public class TrackInfoApiController {
 	@PostMapping("/uploadTrack")
 	@TingshuLogin
 	@Operation(summary = "上传声音")
+	@AuditLog(action = "TRACK_UPLOAD", resourceType = "track")
 	public Result uploadTrack(MultipartFile file) {
 		// 文件在vod中的id mediaFileId
 		// 文件在vod中的地址 mediaUrl
@@ -58,6 +60,7 @@ public class TrackInfoApiController {
 	@PostMapping("/saveTrackInfo")
 	@TingshuLogin
 	@Operation(summary = "保存声音")
+	@AuditLog(action = "TRACK_CREATE", resourceType = "track", resourceId = "#result.data")
 	public Result saveTrackInfo(@jakarta.validation.Valid @RequestBody TrackInfoVo trackInfoVo) {
 		return Result.ok(trackInfoService.saveTrackInfo(trackInfoVo));
 	}
@@ -95,6 +98,7 @@ public class TrackInfoApiController {
 	@PutMapping("/updateTrackInfo/{trackId}")
 	@TingshuLogin
 	@Operation(summary = "修改声音")
+	@AuditLog(action = "TRACK_UPDATE", resourceType = "track", resourceId = "#p0")
 	public Result updateTrackInfo(@PathVariable(value = "trackId") Long trackId,
 								  @RequestBody TrackInfoVo trackInfoVo) {
 		trackInfoService.updateTrackInfo(trackId, trackInfoVo);
@@ -105,6 +109,7 @@ public class TrackInfoApiController {
 	@DeleteMapping("/removeTrackInfo/{trackId}")
 	@Operation(summary = "根据声音id删除声音")
 	@TingshuLogin
+	@AuditLog(action = "TRACK_REMOVE", resourceType = "track", resourceId = "#p0")
 	public Result removeTrackInfo(@PathVariable(value = "trackId") Long trackId) {
 		trackInfoService.removeTrackInfo(trackId);
 		return Result.ok();

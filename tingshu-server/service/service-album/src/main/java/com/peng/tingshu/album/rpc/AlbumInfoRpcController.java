@@ -21,6 +21,38 @@ import java.util.List;
 @RequestMapping("/rpc/inner/albuminfo")
 public class AlbumInfoRpcController {
     @Autowired
+    private com.peng.tingshu.album.service.KnowledgeSourceService knowledgeSources;
+    @Autowired
+    private com.peng.tingshu.album.service.KnowledgeOutbox knowledgeOutbox;
+
+    @GetMapping("/knowledge/events")
+    public Result<java.util.Map<String, Object>> knowledgeEvents() {
+        return Result.ok(knowledgeOutbox.status());
+    }
+
+    @PostMapping("/knowledge/events/{id}/retry")
+    public Result<Void> retryKnowledgeEvent(@PathVariable long id) {
+        knowledgeOutbox.retry(id);
+        return Result.ok();
+    }
+
+    @GetMapping("/knowledge/changes")
+    public Result<com.peng.tingshu.vo.album.KnowledgeSourcePage> knowledgeChanges(
+            @RequestParam String afterTime, @RequestParam long afterId,
+            @RequestParam(required = false) String upperTime, @RequestParam(defaultValue = "100") int limit) {
+        return Result.ok(knowledgeSources.changes(afterTime, afterId, upperTime, limit));
+    }
+
+    @GetMapping("/knowledge/{id}")
+    public Result<com.peng.tingshu.vo.album.KnowledgeSourceSnapshot> knowledgeSnapshot(@PathVariable Long id) {
+        return Result.ok(knowledgeSources.snapshot(id));
+    }
+
+    @PostMapping("/knowledge/snapshots")
+    public Result<List<com.peng.tingshu.vo.album.KnowledgeSourceSnapshot>> knowledgeSnapshots(@RequestBody List<Long> ids) {
+        return Result.ok(knowledgeSources.snapshots(ids));
+    }
+    @Autowired
     private com.peng.tingshu.album.service.PurchaseStatisticsService purchaseStatistics;
 
     @PostMapping("/recordPurchase")

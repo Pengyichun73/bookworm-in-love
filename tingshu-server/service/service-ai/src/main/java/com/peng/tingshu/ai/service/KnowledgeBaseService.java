@@ -1,175 +1,207 @@
 package com.peng.tingshu.ai.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.peng.tingshu.ai.client.QdrantClient;
-import com.peng.tingshu.ai.client.SiliconFlowClient;
-import com.peng.tingshu.ai.mapper.KbChunkMapper;
+import com.peng.tingshu.ai.client.SiliconFlowClient.ChunkCandidate;
 import com.peng.tingshu.ai.mapper.KbDocumentMapper;
-import com.peng.tingshu.ai.model.KbChunk;
 import com.peng.tingshu.ai.model.KbDocument;
+import com.peng.tingshu.album.client.AlbumInfoFeignClient;
+import com.peng.tingshu.common.execption.GuiguException;
+import com.peng.tingshu.vo.album.KnowledgeSourceSnapshot;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.util.DigestUtils;
-import org.springframework.util.StringUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Date;
-import java.util.List;
+import java.util.*;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 public class KnowledgeBaseService {
+    private final KnowledgeSyncStore store;
+    private final JdbcTemplate jdbc;
+    private final AlbumInfoFeignClient albums;
+    private final KbDocumentMapper documents;
+    private final TransactionTemplate transactions;
+    private final AiKnowledgeMetrics metrics;
 
-    private static final int MAX_CHUNK_LENGTH = 500;
-    private static final int OVERLAP_LENGTH = 50;
-
-    private final KbDocumentMapper documentMapper;
-    private final KbChunkMapper chunkMapper;
-    private final SiliconFlowClient siliconFlowClient;
-    private final QdrantClient qdrantClient;
-
-    public KnowledgeBaseService(KbDocumentMapper documentMapper,
-                                KbChunkMapper chunkMapper,
-                                SiliconFlowClient siliconFlowClient,
-                                QdrantClient qdrantClient) {
-        this.documentMapper = documentMapper;
-        this.chunkMapper = chunkMapper;
-        this.siliconFlowClient = siliconFlowClient;
-        this.qdrantClient = qdrantClient;
+    public KnowledgeBaseService(KnowledgeSyncStore store, AlbumInfoFeignClient albums, KbDocumentMapper documents,
+                                PlatformTransactionManager manager, AiKnowledgeMetrics metrics) {
+        this.store = store;
+        this.jdbc = store.jdbc();
+        this.albums = albums;
+        this.documents = documents;
+        this.transactions = new TransactionTemplate(manager);
+        this.metrics = metrics;
     }
 
     public KbDocument saveDocument(String title, String category, String content) {
-        KbDocument document = new KbDocument();
-        document.setTitle(title);
-        document.setCategory(category);
-        document.setSourceType("faq");
-        document.setStatus("active");
-        document.setVersion("1");
-        document.setContent(content);
-        document.setCreateTime(new Date());
-        document.setUpdateTime(new Date());
-        document.setIsDeleted(0);
-        documentMapper.insert(document);
-        rebuildDocument(document);
-        return document;
+        validate(title, content);
+        return transactions.execute(status -> {
+            KbDocument document = new KbDocument();
+            document.setTitle(title.trim());
+            document.setCategory(category);
+            document.setContent(content);
+            document.setSourceType("faq");
+            document.setStatus("active");
+            document.setVersion("1");
+            document.setIsDeleted(0);
+            documents.insert(document);
+            stageFaq(document.getId());
+            return documents.selectById(document.getId());
+        });
+    }
+
+    public void updateDocument(long id, String title, String category, String content, boolean active) {
+        validate(title, content);
+        transactions.executeWithoutResult(status -> {
+            if (jdbc.update("UPDATE ai_kb_document SET title=?,category=?,content=?,status=?,version=CAST(version AS UNSIGNED)+1,update_time=CURRENT_TIMESTAMP WHERE id=? AND source_type='faq' AND is_deleted=0",
+                    title.trim(), category, content, active ? "active" : "inactive", id) != 1) throw new GuiguException(404, "FAQ文档不存在");
+            stageFaq(id);
+        });
+    }
+
+    public void deleteDocument(long id) {
+        transactions.executeWithoutResult(status -> {
+            if (jdbc.update("UPDATE ai_kb_document SET is_deleted=1,status='inactive',update_time=CURRENT_TIMESTAMP WHERE id=? AND source_type='faq'", id) != 1) throw new GuiguException(404, "FAQ文档不存在");
+            stageFaq(id);
+        });
+    }
+
+    public void stageFaq(long id) {
+        transactions.executeWithoutResult(status -> {
+            List<Map<String, Object>> rows = jdbc.queryForList("SELECT id,title,content,status,is_deleted,DATE_FORMAT(update_time,'%Y-%m-%d %H:%i:%s.%f') AS changed FROM ai_kb_document WHERE id=? AND source_type='faq' FOR UPDATE", id);
+            if (rows.isEmpty()) {
+                String now = jdbc.queryForObject("SELECT DATE_FORMAT(CURRENT_TIMESTAMP(6),'%Y-%m-%d %H:%i:%s.%f')", String.class);
+                store.stage("faq", new KnowledgeSourceSnapshot(id, "已移除FAQ", "", now, false));
+                return;
+            }
+            Map<String, Object> row = rows.get(0);
+            boolean eligible = "active".equals(row.get("status")) && ((Number) row.get("is_deleted")).intValue() == 0;
+            String outcome = store.stage("faq", new KnowledgeSourceSnapshot(id, (String) row.get("title"), eligible ? (String) row.get("content") : "", (String) row.get("changed"), eligible));
+            metrics.add("sync." + outcome, 1);
+        });
+    }
+
+    public KnowledgeSourceSnapshot album(long id) {
+        var result = albums.knowledgeSnapshot(id);
+        if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null) throw new IllegalStateException("Album knowledge source unavailable");
+        return result.getData();
+    }
+
+    public void stageAlbum(long id) {
+        stageAlbumSnapshot(album(id));
+    }
+
+    public void stageAlbumSnapshot(KnowledgeSourceSnapshot source) {
+        String outcome = store.stage("album", source);
+        metrics.add("sync." + outcome, 1);
     }
 
     public void rebuildAll() {
-        List<KbDocument> documents = documentMapper.selectList(new LambdaQueryWrapper<KbDocument>()
-                .eq(KbDocument::getIsDeleted, 0));
-        documents.forEach(this::rebuildDocument);
-    }
-
-    /**
-     * 只补索引 pending/failed 的切片，启动时使用，避免重复调用嵌入 API。
-     */
-    public void indexPendingOnly() {
-        List<KbDocument> documents = documentMapper.selectList(new LambdaQueryWrapper<KbDocument>()
-                .eq(KbDocument::getIsDeleted, 0));
-        for (KbDocument document : documents) {
-            Long pending = chunkMapper.selectCount(new LambdaQueryWrapper<KbChunk>()
-                    .eq(KbChunk::getDocumentId, document.getId())
-                    .in(KbChunk::getEmbeddingStatus, "pending", "failed"));
-            if (pending != null && pending > 0) {
-                indexPendingChunks(document);
-            }
-        }
-    }
-
-    public void rebuildDocument(KbDocument document) {
-        chunkMapper.delete(new LambdaQueryWrapper<KbChunk>().eq(KbChunk::getDocumentId, document.getId()));
-
-        List<String> segments = split(document.getContent());
-        for (int i = 0; i < segments.size(); i++) {
-            String segment = segments.get(i);
-            KbChunk chunk = new KbChunk();
-            chunk.setDocumentId(document.getId());
-            chunk.setChunkNo(i);
-            chunk.setContent(segment);
-            chunk.setTokenCount(segment.length());
-            chunk.setContentHash(DigestUtils.md5DigestAsHex(segment.getBytes(StandardCharsets.UTF_8)));
-            chunk.setEmbeddingStatus("pending");
-            chunkMapper.insert(chunk);
-        }
-        indexPendingChunks(document);
-    }
-
-    public void indexPendingChunks(KbDocument document) {
-        if (!siliconFlowClient.isEmbeddingConfigured() || !qdrantClient.isAvailable()) {
-            return;
-        }
-        List<KbChunk> chunks = chunkMapper.selectList(new LambdaQueryWrapper<KbChunk>()
-                .eq(KbChunk::getDocumentId, document.getId())
-                .in(KbChunk::getEmbeddingStatus, "pending", "failed"));
-        if (chunks.isEmpty()) {
-            return;
-        }
-
-        List<String> texts = chunks.stream().map(KbChunk::getContent).toList();
-        List<float[]> vectors = siliconFlowClient.embed(texts);
-        for (int i = 0; i < chunks.size(); i++) {
-            KbChunk chunk = chunks.get(i);
-            if (i >= vectors.size() || vectors.get(i) == null) {
-                chunk.setEmbeddingStatus("failed");
-                chunkMapper.updateById(chunk);
-                continue;
-            }
-            com.alibaba.fastjson.JSONObject payload = new com.alibaba.fastjson.JSONObject();
-            payload.put("chunkId", chunk.getId());
-            payload.put("documentId", document.getId());
-            payload.put("title", document.getTitle());
-            payload.put("content", chunk.getContent());
-            qdrantClient.upsert(chunk.getId(), vectors.get(i), payload);
-            chunk.setEmbeddingStatus("indexed");
-            chunk.setQdrantPointId(String.valueOf(chunk.getId()));
-            chunkMapper.updateById(chunk);
-        }
-    }
-
-    public List<KbChunk> keywordSearch(String question, int limit) {
-        if (!StringUtils.hasText(question)) {
-            return new ArrayList<>();
-        }
-        return chunkMapper.selectList(new LambdaQueryWrapper<KbChunk>()
-                .like(KbChunk::getContent, question)
-                .last("limit " + limit));
+        transactions.executeWithoutResult(status -> {
+            for (String kind : List.of("faq", "album")) jdbc.update("INSERT IGNORE INTO ai_kb_scan_cursor(source_kind) VALUES (?)", kind);
+            var cursors = jdbc.queryForList("SELECT lease_until>CURRENT_TIMESTAMP(6) AS running FROM ai_kb_scan_cursor WHERE source_kind IN ('faq','album') FOR UPDATE");
+            if (cursors.stream().anyMatch(row -> row.get("running") != null && ((Number) row.get("running")).intValue() == 1)) throw new GuiguException(409, "扫描正在执行，请稍后再请求重建");
+            jdbc.update("UPDATE ai_kb_scan_cursor SET cursor_time='1970-01-01',cursor_id=0,upper_time=NULL WHERE source_kind IN ('faq','album')");
+        });
     }
 
     public List<KbDocument> listDocuments() {
-        return documentMapper.selectList(new LambdaQueryWrapper<KbDocument>()
-                .eq(KbDocument::getIsDeleted, 0)
-                .orderByDesc(KbDocument::getId));
+        return documents.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<KbDocument>()
+                .eq(KbDocument::getIsDeleted, 0).eq(KbDocument::getSourceType, "faq").orderByDesc(KbDocument::getId).last("LIMIT 200"));
     }
 
-    /**
-     * 按 Markdown 标题递归切分，单块不超过 500 字，相邻块重叠 50 字。
-     */
-    List<String> split(String content) {
-        List<String> chunks = new ArrayList<>();
-        if (!StringUtils.hasText(content)) {
-            return chunks;
+    public List<ChunkCandidate> vectorCandidates(List<QdrantClient.Hit> hits) {
+        if (hits.isEmpty()) return List.of();
+        Map<Long, QdrantClient.Hit> ids = hits.stream().filter(hit -> hit.getChunkId() != null)
+                .collect(Collectors.toMap(QdrantClient.Hit::getChunkId, hit -> hit, (first, second) -> first));
+        if (ids.isEmpty()) return List.of();
+        List<Map<String, Object>> rows = jdbc.queryForList(baseQuery(true) + " AND c.id IN (" + String.join(",", Collections.nCopies(ids.size(), "?")) + ")", ids.keySet().toArray());
+        return currentCandidates(rows, ids);
+    }
+
+    public List<ChunkCandidate> keywordCandidates(String question, int limit) {
+        if (question == null || question.isBlank()) return List.of();
+        Set<String> terms = new LinkedHashSet<>();
+        for (String term : question.split("[\\s，。？！,?!]+")) if (!term.isBlank() && terms.size() < 8) terms.add(term.substring(0, Math.min(80, term.length())));
+        for (String term : List.of("会员", "订单", "支付", "专辑", "订阅", "声音", "余额", "登录")) if (question.contains(term) && terms.size() < 8) terms.add(term);
+        if (terms.isEmpty()) return List.of();
+        List<Object> args = new ArrayList<>();
+        List<String> clauses = new ArrayList<>();
+        for (String term : terms) {
+            clauses.add("c.content LIKE ? ESCAPE '='");
+            args.add("%" + term.replace("=", "==").replace("%", "=%").replace("_", "=_") + "%");
         }
-        String[] sections = content.split("(?m)(?=^#{1,3}\\s)");
-        for (String section : sections) {
-            String trimmed = section.trim();
-            if (trimmed.isEmpty()) {
-                continue;
+        args.add(Math.min(100, Math.max(1, limit)));
+        return currentCandidates(jdbc.queryForList(baseQuery(false) + " AND (" + String.join(" OR ", clauses) + ") ORDER BY r.id DESC,c.chunk_no LIMIT ?", args.toArray()), null);
+    }
+
+    public Set<Long> currentIds(List<ChunkCandidate> candidates) {
+        if (candidates.isEmpty()) return Set.of();
+        List<Long> ids = candidates.stream().map(ChunkCandidate::getChunkId).distinct().toList();
+        List<Map<String, Object>> rows = jdbc.queryForList(baseQuery(false) + " AND c.id IN (" + String.join(",", Collections.nCopies(ids.size(), "?")) + ")", ids.toArray());
+        return currentCandidates(rows, null).stream().map(ChunkCandidate::getChunkId).collect(Collectors.toSet());
+    }
+
+    private String baseQuery(boolean vectors) {
+        return "SELECT c.*,r.title,r.source_kind,r.source_id,r.content_hash AS document_hash FROM ai_kb_revision_chunk c JOIN ai_kb_revision r ON r.id=c.revision_id JOIN ai_kb_source_state s ON s.source_kind=r.source_kind AND s.source_id=r.source_id WHERE s.withdrawn=0 AND r.withdrawn=0 AND "
+                + (vectors ? "s.active_revision=r.id AND r.state='active'" : "s.desired_revision=r.id AND r.state IN ('pending','working','active','dead')");
+    }
+
+    private List<ChunkCandidate> currentCandidates(List<Map<String, Object>> rows, Map<Long, QdrantClient.Hit> hits) {
+        Map<String, KnowledgeSourceSnapshot> sources = new HashMap<>();
+        Set<String> failed = new HashSet<>();
+        List<Long> albumIds = rows.stream().filter(row -> "album".equals(row.get("source_kind"))).map(row -> ((Number) row.get("source_id")).longValue()).distinct().toList();
+        if (!albumIds.isEmpty()) {
+            try {
+                var result = albums.knowledgeSnapshots(albumIds);
+                if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null) throw new IllegalStateException("Album knowledge source unavailable");
+                for (var source : result.getData()) sources.put("album:" + source.id(), source);
+                for (Long id : albumIds) sources.putIfAbsent("album:" + id, null);
+            } catch (RuntimeException failure) {
+                albumIds.forEach(id -> failed.add("album:" + id));
+                metrics.add("retrieval.source_unavailable", albumIds.size());
             }
-            if (trimmed.length() <= MAX_CHUNK_LENGTH) {
-                chunks.add(trimmed);
-                continue;
-            }
-            int start = 0;
-            while (start < trimmed.length()) {
-                int end = Math.min(start + MAX_CHUNK_LENGTH, trimmed.length());
-                chunks.add(trimmed.substring(start, end));
-                if (end == trimmed.length()) {
-                    break;
+        }
+        List<ChunkCandidate> result = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            long id = ((Number) row.get("id")).longValue();
+            QdrantClient.Hit hit = hits == null ? null : hits.get(id);
+            if (hits != null && (hit == null || !Objects.equals(hit.getPointId(), row.get("point_id")))) continue;
+            String kind = (String) row.get("source_kind");
+            long sourceId = ((Number) row.get("source_id")).longValue();
+            String key = kind + ":" + sourceId;
+            if (failed.contains(key)) continue;
+            try {
+                if (!sources.containsKey(key) && !failed.contains(key)) {
+                    sources.put(key, faqSnapshot(sourceId));
                 }
-                start = Math.max(end - OVERLAP_LENGTH, start + 1);
+                KnowledgeSourceSnapshot source = sources.get(key);
+                if (source == null || !source.eligible() || !KnowledgeText.fingerprint(source.title(), source.content(), true).equals(row.get("document_hash"))) {
+                    metrics.add("retrieval.stale_rejected", 1);
+                    continue;
+                }
+                result.add(new ChunkCandidate(id, (String) row.get("content"), source.title(), hit == null ? 0.0 : hit.getScore()));
+            } catch (RuntimeException failure) {
+                failed.add(key);
+                metrics.add("retrieval.source_unavailable", 1);
             }
         }
-        return chunks;
+        if (hits != null) metrics.add("retrieval.inactive_rejected", Math.max(0, hits.size() - rows.size()));
+        metrics.add(hits == null ? "retrieval.keyword_candidates" : "retrieval.vector_candidates", hits == null ? rows.size() : hits.size());
+        return result;
+    }
+
+    private KnowledgeSourceSnapshot faqSnapshot(long id) {
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT title,content,status,is_deleted FROM ai_kb_document WHERE id=? AND source_type='faq'", id);
+        if (rows.isEmpty()) return null;
+        var row = rows.get(0);
+        return new KnowledgeSourceSnapshot(id, (String) row.get("title"), (String) row.get("content"), "", "active".equals(row.get("status")) && ((Number) row.get("is_deleted")).intValue() == 0);
+    }
+
+    private void validate(String title, String content) {
+        if (title == null || title.isBlank() || title.length() > 200 || content == null || content.isBlank() || content.length() > 100_000) throw new GuiguException(400, "FAQ标题或正文长度无效");
     }
 }

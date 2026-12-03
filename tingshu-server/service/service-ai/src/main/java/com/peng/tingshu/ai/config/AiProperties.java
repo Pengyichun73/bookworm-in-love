@@ -63,6 +63,7 @@ public class AiProperties {
 
     @Data
     public static class Qdrant {
+        private String apiKey;
         private String baseUrl;
         private String collection = "bookworm_faq";
         private Integer vectorSize = 1024;

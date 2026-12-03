@@ -17,9 +17,14 @@ import java.util.Map;
 public class AiKnowledgeApiController {
 
     private final KnowledgeBaseService knowledgeBaseService;
+    private final com.peng.tingshu.ai.service.KnowledgeSyncStore store;
+    private final com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics;
 
-    public AiKnowledgeApiController(KnowledgeBaseService knowledgeBaseService) {
+    public AiKnowledgeApiController(KnowledgeBaseService knowledgeBaseService, com.peng.tingshu.ai.service.KnowledgeSyncStore store,
+                                     com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics) {
         this.knowledgeBaseService = knowledgeBaseService;
+        this.store = store;
+        this.metrics = metrics;
     }
 
     @GetMapping("/documents")
@@ -37,8 +42,44 @@ public class AiKnowledgeApiController {
 
     @PostMapping("/rebuild")
     @Operation(summary = "重建全部向量索引")
-    public Result<Void> rebuild() {
+    public Result<Void> rebuild(@RequestParam(defaultValue = "false") boolean restoreVectors) {
         knowledgeBaseService.rebuildAll();
+        if (restoreVectors) store.rebuildVectors();
+        return Result.ok();
+    }
+
+    @PutMapping("/documents/{id}")
+    public Result<Void> update(@PathVariable long id, @RequestBody Map<String, String> body) {
+        knowledgeBaseService.updateDocument(id, body.get("title"), body.get("category"), body.get("content"), !"inactive".equals(body.get("status")));
+        return Result.ok();
+    }
+
+    @DeleteMapping("/documents/{id}")
+    public Result<Void> delete(@PathVariable long id) {
+        knowledgeBaseService.deleteDocument(id);
+        return Result.ok();
+    }
+
+    @GetMapping("/metrics")
+    public Result<Map<String, Object>> metrics() {
+        return Result.ok(metrics.snapshot());
+    }
+
+    @PostMapping("/revisions/{id}/retry")
+    public Result<Void> retry(@PathVariable long id) {
+        store.retry(id);
+        return Result.ok();
+    }
+
+    @PostMapping("/sources/album/{id}/refresh")
+    public Result<Void> refreshAlbum(@PathVariable long id) {
+        knowledgeBaseService.stageAlbum(id);
+        return Result.ok();
+    }
+
+    @PostMapping("/sources/faq/{id}/cleanup/retry")
+    public Result<Void> retryLegacyCleanup(@PathVariable long id) {
+        store.retryLegacy(id);
         return Result.ok();
     }
 }

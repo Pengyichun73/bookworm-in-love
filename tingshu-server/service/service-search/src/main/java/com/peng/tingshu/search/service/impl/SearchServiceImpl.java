@@ -112,7 +112,7 @@ public class SearchServiceImpl implements SearchService {
                         .size(6))));
 
         SearchRequest searchRequest = builder.build();
-        System.out.println("频道页的 dsl:" + searchRequest.toString());
+        log.debug("频道页查询已构建");
 
         return searchRequest;
     }
@@ -306,7 +306,7 @@ public class SearchServiceImpl implements SearchService {
 
         // 4.返回SearchRequest对象
         SearchRequest searchRequest = searchBuilder.build();
-        System.out.println("搜索的dsl语句：" + searchRequest.toString());
+        log.debug("专辑搜索查询已构建");
         return searchRequest;
     }
     private AlbumSearchResponseVo parseSearchData(SearchResponse<AlbumInfoIndex> response) {
@@ -389,7 +389,7 @@ public class SearchServiceImpl implements SearchService {
 
         SearchRequest searchRequest = searchRequestBuilder.index("suggestinfo").suggest(suggester).build();
 
-        System.out.println("提示词的dsl:" + searchRequest.toString());
+        log.debug("搜索建议查询已构建");
 
         return searchRequest;
 

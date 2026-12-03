@@ -418,7 +418,7 @@ public class ItemServiceImpl implements ItemService {
         CompletableFuture<Void> albumStatCompletableFuture = CompletableFuture.runAsync(new Runnable() {
             @Override
             public void run() {
-                System.out.println("执行查询专辑统计任务用的线程：" + Thread.currentThread().getName());
+                log.debug("开始查询专辑统计");
                 // 1. 专辑的统计信息
                 Result<AlbumStatVo> albumStatResult = albumInfoFeignClient.getAlbumStat(albumId);
                 AlbumStatVo albumStatVoData = albumStatResult.getData();
@@ -432,7 +432,7 @@ public class ItemServiceImpl implements ItemService {
         CompletableFuture<Void> viewCompletableFuture = CompletableFuture.runAsync(new Runnable() {
             @Override
             public void run() {
-                System.out.println("执行查询专辑分类任务用的线程：" + Thread.currentThread().getName());
+                log.debug("开始查询专辑分类");
                 // 2. 专辑的分类（分类的名字）
                 Result<BaseCategoryView> albumCategoryResult = albumInfoFeignClient.getAlbumCategory(albumId);
                 BaseCategoryView baseCategoryViewData = albumCategoryResult.getData();
@@ -446,7 +446,7 @@ public class ItemServiceImpl implements ItemService {
         CompletableFuture<Long> albumInfoCompletableFuture = CompletableFuture.supplyAsync(new Supplier<Long>() {
             @Override
             public Long get() {
-                System.out.println("执行查询专辑基本信息任务用的线程：" + Thread.currentThread().getName());
+                log.debug("开始查询专辑基本信息");
                 // 3. 专辑基本数据
                 Result<AlbumInfo> albumInfoAndAttrValueResult = albumInfoFeignClient.getAlbumInfoAndAttrValue(albumId);
                 AlbumInfo albumInfoData = albumInfoAndAttrValueResult.getData();
@@ -462,7 +462,7 @@ public class ItemServiceImpl implements ItemService {
         CompletableFuture<Void> userCompletableFuture = albumInfoCompletableFuture.thenAcceptAsync(new Consumer<Long>() {
             @Override
             public void accept(Long userId) {
-                System.out.println("执行查询专辑对应主播任务用的线程：" + Thread.currentThread().getName());
+                log.debug("开始查询专辑主播信息");
                 // 4.查询专辑对应的主播信息
                 UserInfoVo userInfoResultData = findCreator(userId);
                 if (userInfoResultData != null) {

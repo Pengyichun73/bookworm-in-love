@@ -9,7 +9,10 @@
         <file>${LOG_DIR}/app.log</file>
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/app.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
-            <maxFileSize>100MB</maxFileSize><maxHistory>7</maxHistory><cleanHistoryOnStart>true</cleanHistoryOnStart>
+            <maxFileSize>${TRACE_APP_MAX_FILE_SIZE:-20MB}</maxFileSize>
+            <maxHistory>${TRACE_APP_MAX_HISTORY:-7}</maxHistory>
+            <totalSizeCap>${TRACE_APP_TOTAL_SIZE_CAP:-300MB}</totalSizeCap>
+            <cleanHistoryOnStart>true</cleanHistoryOnStart>
         </rollingPolicy>
         <encoder class="com.peng.tingshu.common.trace.TraceJsonEncoder"><service>${SERVICE}</service></encoder>
     </appender>
@@ -17,7 +20,10 @@
         <file>${LOG_DIR}/audit.log</file><immediateFlush>true</immediateFlush>
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/audit.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
-            <maxFileSize>50MB</maxFileSize><maxHistory>180</maxHistory><cleanHistoryOnStart>true</cleanHistoryOnStart>
+            <maxFileSize>${TRACE_AUDIT_MAX_FILE_SIZE:-10MB}</maxFileSize>
+            <maxHistory>${TRACE_AUDIT_MAX_HISTORY:-180}</maxHistory>
+            <totalSizeCap>${TRACE_AUDIT_TOTAL_SIZE_CAP:-100MB}</totalSizeCap>
+            <cleanHistoryOnStart>true</cleanHistoryOnStart>
         </rollingPolicy>
         <encoder class="com.peng.tingshu.common.trace.TraceJsonEncoder"><service>${SERVICE}</service><category>audit</category></encoder>
     </appender>

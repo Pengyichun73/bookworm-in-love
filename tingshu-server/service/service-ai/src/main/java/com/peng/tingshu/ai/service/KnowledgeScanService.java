@@ -1,0 +1,91 @@
+package com.peng.tingshu.ai.service;
+
+import com.peng.tingshu.ai.config.KnowledgeSyncProperties;
+import com.peng.tingshu.album.client.AlbumInfoFeignClient;
+import com.peng.tingshu.vo.album.KnowledgeSourcePage;
+import com.peng.tingshu.vo.album.KnowledgeSourceSnapshot;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+@Service
+public class KnowledgeScanService {
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS");
+    private final JdbcTemplate jdbc;
+    private final KnowledgeSyncProperties config;
+    private final KnowledgeBaseService knowledge;
+    private final AlbumInfoFeignClient albums;
+
+    public KnowledgeScanService(KnowledgeSyncStore store, KnowledgeSyncProperties config, KnowledgeBaseService knowledge, AlbumInfoFeignClient albums) {
+        this.jdbc = store.jdbc();
+        this.config = config;
+        this.knowledge = knowledge;
+        this.albums = albums;
+    }
+
+    public void scan(String kind) {
+        String token = UUID.randomUUID().toString();
+        jdbc.update("INSERT IGNORE INTO ai_kb_scan_cursor(source_kind) VALUES (?)", kind);
+        if (jdbc.update("UPDATE ai_kb_scan_cursor SET lease_token=?,lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE source_kind=? AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP(6))", token, config.getLeaseSeconds(), kind) != 1) return;
+        try {
+            int limit = Math.min(500, Math.max(1, config.getBatchSize()));
+            for (int pageNo = 0; pageNo < Math.min(100, Math.max(1, config.getPagesPerRun())); pageNo++) {
+                Map<String, Object> cursor = jdbc.queryForMap("SELECT DATE_FORMAT(cursor_time,'%Y-%m-%d %H:%i:%s.%f') AS after_time,cursor_id,DATE_FORMAT(upper_time,'%Y-%m-%d %H:%i:%s.%f') AS upper_time FROM ai_kb_scan_cursor WHERE source_kind=? AND lease_token=?", kind, token);
+                KnowledgeSourcePage page = "faq".equals(kind) ? faqPage(cursor, limit) : albumPage(cursor, limit);
+                for (KnowledgeSourceSnapshot source : page.records()) {
+                    if (jdbc.update("UPDATE ai_kb_scan_cursor SET lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE source_kind=? AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)", config.getLeaseSeconds(), kind, token) != 1) throw new IllegalStateException("Knowledge scan lease lost");
+                    if ("faq".equals(kind)) knowledge.stageFaq(source.id());
+                    else knowledge.stageAlbumSnapshot(source);
+                }
+                boolean finished = page.records().size() < limit;
+                KnowledgeSourceSnapshot last = page.records().isEmpty() ? null : page.records().get(page.records().size() - 1);
+                String next = finished ? LocalDateTime.parse(page.upperTime(), TIME).minusSeconds(Math.max(5, config.getLookbackSeconds())).format(TIME) : last.updatedAt();
+                long nextId = finished ? 0 : last.id();
+                if (jdbc.update("UPDATE ai_kb_scan_cursor SET cursor_time=?,cursor_id=?,upper_time=? WHERE source_kind=? AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)", next, nextId, finished ? null : page.upperTime(), kind, token) != 1) throw new IllegalStateException("Knowledge scan checkpoint lease lost");
+                if (finished) return;
+            }
+        } finally {
+            jdbc.update("UPDATE ai_kb_scan_cursor SET lease_until=NULL WHERE source_kind=? AND lease_token=?", kind, token);
+        }
+    }
+
+    private KnowledgeSourcePage faqPage(Map<String, Object> cursor, int limit) {
+        String upper = (String) cursor.get("upper_time");
+        if (upper == null) upper = jdbc.queryForObject("SELECT DATE_FORMAT(TIMESTAMPADD(SECOND,-5,CURRENT_TIMESTAMP(6)),'%Y-%m-%d %H:%i:%s.%f')", String.class);
+        List<KnowledgeSourceSnapshot> rows = jdbc.query("SELECT id,DATE_FORMAT(update_time,'%Y-%m-%d %H:%i:%s.%f') AS changed FROM ai_kb_document WHERE source_type='faq' AND (update_time>? OR (update_time=? AND id>?)) AND update_time<=? ORDER BY update_time,id LIMIT ?",
+                (row, index) -> new KnowledgeSourceSnapshot(row.getLong("id"), "", "", row.getString("changed"), false), cursor.get("after_time"), cursor.get("after_time"), cursor.get("cursor_id"), upper, limit);
+        return new KnowledgeSourcePage(upper, rows);
+    }
+
+    public void reconcile(String kind) {
+        String cursorKind = "check-" + kind;
+        String token = UUID.randomUUID().toString();
+        jdbc.update("INSERT IGNORE INTO ai_kb_scan_cursor(source_kind) VALUES (?)", cursorKind);
+        if (jdbc.update("UPDATE ai_kb_scan_cursor SET lease_token=?,lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE source_kind=? AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP(6))", token, config.getLeaseSeconds(), cursorKind) != 1) return;
+        try {
+            Long after = jdbc.queryForObject("SELECT cursor_id FROM ai_kb_scan_cursor WHERE source_kind=?", Long.class, cursorKind);
+            List<Long> ids = jdbc.queryForList("SELECT source_id FROM ai_kb_source_state WHERE source_kind=? AND source_id>? ORDER BY source_id LIMIT 100", Long.class, kind, after);
+            if ("faq".equals(kind)) {
+                for (Long id : ids) knowledge.stageFaq(id);
+            } else if (!ids.isEmpty()) {
+                var result = albums.knowledgeSnapshots(ids);
+                if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null) throw new IllegalStateException("Album reconciliation source unavailable");
+                for (var source : result.getData()) knowledge.stageAlbumSnapshot(source);
+            }
+            jdbc.update("UPDATE ai_kb_scan_cursor SET cursor_id=? WHERE source_kind=? AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)", ids.size() < 100 ? 0 : ids.get(ids.size() - 1), cursorKind, token);
+        } finally {
+            jdbc.update("UPDATE ai_kb_scan_cursor SET lease_until=NULL WHERE source_kind=? AND lease_token=?", cursorKind, token);
+        }
+    }
+
+    private KnowledgeSourcePage albumPage(Map<String, Object> cursor, int limit) {
+        var result = albums.knowledgeChanges((String) cursor.get("after_time"), ((Number) cursor.get("cursor_id")).longValue(), (String) cursor.get("upper_time"), limit);
+        if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null) throw new IllegalStateException("Album change feed unavailable");
+        return result.getData();
+    }
+}

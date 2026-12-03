@@ -25,6 +25,18 @@ import java.util.List;
  */
 @FeignClient(value = "service-album", fallback = AlbumInfoDegradeFeignClient.class, path = "/rpc/inner/albuminfo")
 public interface AlbumInfoFeignClient {
+    @GetMapping("/knowledge/changes")
+    Result<com.peng.tingshu.vo.album.KnowledgeSourcePage> knowledgeChanges(
+            @org.springframework.web.bind.annotation.RequestParam("afterTime") String afterTime,
+            @org.springframework.web.bind.annotation.RequestParam("afterId") long afterId,
+            @org.springframework.web.bind.annotation.RequestParam(value = "upperTime", required = false) String upperTime,
+            @org.springframework.web.bind.annotation.RequestParam("limit") int limit);
+
+    @GetMapping("/knowledge/{id}")
+    Result<com.peng.tingshu.vo.album.KnowledgeSourceSnapshot> knowledgeSnapshot(@PathVariable("id") Long id);
+
+    @PostMapping("/knowledge/snapshots")
+    Result<List<com.peng.tingshu.vo.album.KnowledgeSourceSnapshot>> knowledgeSnapshots(@RequestBody List<Long> ids);
     @PostMapping("/recordPurchase")
     Result<Long> recordPurchase(@RequestBody com.peng.tingshu.vo.user.UserPaidRecordVo record);
 

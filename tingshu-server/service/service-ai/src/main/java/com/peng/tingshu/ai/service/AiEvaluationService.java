@@ -14,6 +14,7 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 金标集评估：结果只做留档与告警，不阻断发布。
@@ -25,13 +26,15 @@ public class AiEvaluationService {
     private final AiChatService aiChatService;
     private final AiEvalRunMapper runMapper;
     private final AiEvalCaseResultMapper caseResultMapper;
+    private final AiKnowledgeMetrics metrics;
 
     public AiEvaluationService(AiChatService aiChatService,
                                AiEvalRunMapper runMapper,
-                               AiEvalCaseResultMapper caseResultMapper) {
+                               AiEvalCaseResultMapper caseResultMapper, AiKnowledgeMetrics metrics) {
         this.aiChatService = aiChatService;
         this.runMapper = runMapper;
         this.caseResultMapper = caseResultMapper;
+        this.metrics = metrics;
     }
 
     public AiEvalRun run(String datasetVersion, List<EvaluationCase> cases) {
@@ -42,13 +45,24 @@ public class AiEvaluationService {
         int hallucinations = 0;
         int toolSuccess = 0;
         int refusalCorrect = 0;
+        long reportedTokens = 0;
+        boolean tokensComplete = true;
 
         for (EvaluationCase item : cases) {
             ChatRequest request = new ChatRequest();
             request.setSessionId("eval-" + item.getCaseId());
             request.setQuestion(item.getQuestion());
 
-            ChatResponse response = aiChatService.chat(request, item.getUserId(), "eval");
+            metrics.beginRequest();
+            ChatResponse response;
+            Map<String, Object> usage;
+            try {
+                response = aiChatService.chat(request, item.getUserId(), "eval");
+            } finally {
+                usage = metrics.endRequest();
+            }
+            reportedTokens += ((Number) usage.get("reportedTokens")).longValue();
+            tokensComplete &= Boolean.TRUE.equals(usage.get("usageComplete"));
             boolean hit = response.getCitations() != null && !response.getCitations().isEmpty();
             boolean answerHit = coversExpectedPoints(response.getAnswer(), item.getExpectedPoints());
             boolean hallucination = containsUngroundedNumbers(response.getAnswer(), response);
@@ -87,7 +101,7 @@ public class AiEvaluationService {
         latencies.sort(Long::compareTo);
         run.setP50LatencyMs(percentile(latencies, 50));
         run.setP95LatencyMs(percentile(latencies, 95));
-        run.setAvgTokens(BigDecimal.ZERO);
+        run.setAvgTokens(tokensComplete && !cases.isEmpty() ? BigDecimal.valueOf(reportedTokens).divide(BigDecimal.valueOf(cases.size()), 2, RoundingMode.HALF_UP) : null);
         run.setCreateTime(new Date());
         runMapper.insert(run);
 

@@ -43,7 +43,7 @@ public class Jsons {
             String resultStr = objectMapper.writeValueAsString(content);
             return resultStr;
         } catch (JsonProcessingException e) {
-            logger.error("对象：{}序列化成字符串失败，原因是{}", content, e.getMessage());
+            logger.error("缓存序列化失败，异常类型={}", e.getClass().getSimpleName());
             throw new GuiguException(201, "数据在转换期间出现了序列化异常");
         }
     }
@@ -57,7 +57,7 @@ public class Jsons {
             T t = objectMapper.readValue(content, tClass);
             return t;
         } catch (JsonProcessingException e) {
-            logger.error("字符串：{}反序列化成对象失败，原因是{}", content, e.getOriginalMessage());
+            logger.error("缓存反序列化失败，异常类型={}", e.getClass().getSimpleName());
             throw new GuiguException(201, "数据在转换期间出现了序列化异常");
         }
     }
@@ -71,7 +71,7 @@ public class Jsons {
             T t = objectMapper.readValue(content, tClass);
             return t;
         } catch (JsonProcessingException e) {
-            logger.error("字符串：{}反序列化成对象失败，原因是{}", content, e.getOriginalMessage());
+            logger.error("缓存反序列化失败，异常类型={}", e.getClass().getSimpleName());
             throw new GuiguException(201, "数据在转换期间出现了序列化异常");
         }
     }

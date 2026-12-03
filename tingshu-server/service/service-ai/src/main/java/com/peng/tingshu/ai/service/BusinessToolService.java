@@ -64,7 +64,8 @@ public class BusinessToolService {
                 return null;
             }
             UserInfoVo user = result.getData();
-            if (user.getIsVip() != null && user.getIsVip() == 1) {
+            if (Integer.valueOf(1).equals(user.getIsVip()) && user.getVipExpireTime() != null
+                    && user.getVipExpireTime().after(new java.util.Date())) {
                 return "当前是会员，到期时间 " + user.getVipExpireTime() + "。";
             }
             return "当前不是会员。";
@@ -94,13 +95,12 @@ public class BusinessToolService {
 
     public String getAlbumBrief(Long albumId) {
         try {
-            Result<AlbumInfo> result = albumInfoFeignClient.getAlbumInfoAndAttrValue(albumId);
-            if (result == null || result.getData() == null) {
+            var result = albumInfoFeignClient.knowledgeSnapshot(albumId);
+            if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null || !result.getData().eligible()) {
                 return null;
             }
-            AlbumInfo album = result.getData();
-            return String.format("《%s》，共 %s 集，简介：%s",
-                    album.getAlbumTitle(), album.getIncludeTrackCount(), album.getAlbumIntro());
+            var album = result.getData();
+            return String.format("《%s》，简介：%s", album.title(), album.content());
         } catch (Exception e) {
             log.warn("查询专辑简介失败, albumId={}", albumId, e);
             return null;

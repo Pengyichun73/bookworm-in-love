@@ -40,17 +40,19 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
     private StringRedisTemplate redisTemplate;
 	@Autowired
 	private RechargeInfoMapper rechargeInfoMapper;
+	@Autowired
+	private com.peng.tingshu.common.trace.AuditLogWriter auditLogWriter;
 
 	@Override
 	public BigDecimal getAvailableAmount(Long userId) {
 		LambdaQueryWrapper<UserAccount> wrapper = new LambdaQueryWrapper<>();
 		wrapper.eq(UserAccount::getUserId, userId);
 		UserAccount userAccount = userAccountMapper.selectOne(wrapper);
-		return userAccount.getAvailableAmount();
-	}
 		if (userAccount == null) {
 			throw new GuiguException(503, "账户尚未初始化，请稍后重试");
 		}
+		return userAccount.getAvailableAmount();
+	}
 
 	// 场景：本质 1号用户 锁50元     数据库 1:50
 	// SQL1：检查余额
@@ -152,7 +154,6 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
 	}
 
 	@Override
-	@com.peng.tingshu.common.trace.AuditLog(action = "BALANCE_LEDGER_WRITE", resourceType = "order", resourceId = "#p3", actorId = "#p0", amount = "#p1")
 	public void log(Long userId, BigDecimal amount, String content, String orderNo, String tradeType) {
 
 		UserAccountDetail userAccountDetail = new UserAccountDetail();
@@ -161,7 +162,17 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
 		userAccountDetail.setTradeType(tradeType);
 		userAccountDetail.setAmount(amount);
 		userAccountDetail.setOrderNo(orderNo);
-		userAccountDetailMapper.insert(userAccountDetail);
+		java.util.Map<String, String> auditFields = java.util.Map.of("action", "BALANCE_LEDGER_WRITE", "resourceType", "order",
+				"resourceId", orderNo == null ? "" : orderNo,
+				"userId", userId == null ? "" : userId.toString(),
+				"amount", amount == null ? "" : amount.toPlainString());
+		try {
+			userAccountDetailMapper.insert(userAccountDetail);
+		} catch (RuntimeException failure) {
+			auditLogWriter.record(auditFields, "FAILED", failure.getClass().getSimpleName());
+			throw failure;
+		}
+		auditLogWriter.record(auditFields, "RETURNED", "ledger_insert_returned_not_proof_of_business_commit");
 	}
 
 	@Override

@@ -9,6 +9,7 @@ import org.springframework.http.MediaType;
 import java.io.IOException;
 
 public class ResponseUtil {
+    private static final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(ResponseUtil.class);
 
     public static void out(HttpServletResponse response, Result r) {
         ObjectMapper mapper = new ObjectMapper();
@@ -17,7 +18,7 @@ public class ResponseUtil {
         try {
             mapper.writeValue(response.getWriter(), r);
         } catch (IOException e) {
-            e.printStackTrace();
+            logger.warn("响应写入失败，异常类型={}", e.getClass().getSimpleName());
         }
     }
 }

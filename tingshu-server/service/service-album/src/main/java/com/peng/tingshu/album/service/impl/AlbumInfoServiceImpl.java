@@ -60,6 +60,8 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 
 	@Autowired
 	private ContentPermissionService contentPermissionService;
+	@Autowired
+	private com.peng.tingshu.album.service.KnowledgeOutbox knowledgeOutbox;
 	@Override
 	@Transactional(rollbackFor = Exception.class)
 	public Long saveAlbumInfo(AlbumInfoVo albumInfoVo) {
@@ -121,6 +123,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 			rabbitService.sendMessage(MqConst.EXCHANGE_ALBUM, MqConst.ROUTING_ALBUM_UPPER, albumInfo.getId().toString());
 			log.info("专辑微服务发送消息到专辑上架队列成功");
 		}
+		knowledgeOutbox.enqueue(albumInfo.getId());
 		return albumInfo.getId();
 	}
 
@@ -239,6 +242,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 			log.info("专辑微服务发送消息到专辑下架队列成功");
 		}
 
+		knowledgeOutbox.enqueue(albumId);
 		// 方案二 先更新数据库  在cdc中删除缓存+消息队列重试机制 --选择的方案
 
 	}
@@ -269,6 +273,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 		// 4.将专辑从es中删除
 		rabbitService.sendMessage(MqConst.EXCHANGE_ALBUM, MqConst.ROUTING_ALBUM_LOWER, albumId.toString());
 		log.info("专辑微服务发送下架专辑消息到专辑上架队列成功");
+		knowledgeOutbox.enqueue(albumId);
 	}
 
 	@Override
@@ -303,6 +308,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 		int size = limit == null || limit <= 0 ? 5 : Math.min(limit, 20);
 		return albumInfoMapper.selectList(new LambdaQueryWrapper<AlbumInfo>()
 				.like(AlbumInfo::getAlbumTitle, keyword)
+				.eq(AlbumInfo::getIsOpen, "1")
 				.eq(AlbumInfo::getStatus, "0301")
 				.orderByDesc(AlbumInfo::getCreateTime)
 				.last("limit " + size));

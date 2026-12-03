@@ -54,7 +54,7 @@ public class RetrievalService {
                     .toList();
         }
 
-        boolean needHyde = shouldUseHyde(scored, config);
+        boolean needHyde = "vector".equals(mode) && siliconFlowClient.isEmbeddingConfigured() && shouldUseHyde(scored, config);
         boolean hydeUsed = false;
         if (needHyde && config.getHydeMaxCalls() != null && config.getHydeMaxCalls() > 0) {
             String hypothetical = generateHypotheticalAnswer(question);
@@ -70,6 +70,13 @@ public class RetrievalService {
         }
 
         List<SiliconFlowClient.ScoredChunk> top = dynamicTopK(scored, config);
+        try {
+            var current = knowledgeBaseService.currentIds(top.stream().map(SiliconFlowClient.ScoredChunk::getCandidate).toList());
+            top = top.stream().filter(item -> current.contains(item.getCandidate().getChunkId())).toList();
+        } catch (RuntimeException failure) {
+            log.warn("知识引用校验不可用，本次不返回知识片段");
+            top = List.of();
+        }
         return new RetrievalResult(top, mode, hydeUsed);
     }
 
@@ -82,25 +89,21 @@ public class RetrievalService {
             return new ArrayList<>();
         }
         List<QdrantClient.Hit> hits = qdrantClient.search(vector, limit);
-        List<SiliconFlowClient.ChunkCandidate> candidates = new ArrayList<>();
-        for (QdrantClient.Hit hit : hits) {
-            if (hit.getChunkId() == null || hit.getContent() == null) {
-                continue;
-            }
-            candidates.add(new SiliconFlowClient.ChunkCandidate(
-                    hit.getChunkId(), hit.getContent(), hit.getTitle(), hit.getScore()));
+        try {
+            return knowledgeBaseService.vectorCandidates(hits);
+        } catch (RuntimeException failure) {
+            log.warn("知识有效版本读取不可用，降级检索");
+            return List.of();
         }
-        return candidates;
     }
 
     private List<SiliconFlowClient.ChunkCandidate> keywordRecall(String question, int limit) {
-        List<KbChunk> chunks = knowledgeBaseService.keywordSearch(question, limit);
-        List<SiliconFlowClient.ChunkCandidate> candidates = new ArrayList<>();
-        for (KbChunk chunk : chunks) {
-            candidates.add(new SiliconFlowClient.ChunkCandidate(
-                    chunk.getId(), chunk.getContent(), null, 0.5));
+        try {
+            return knowledgeBaseService.keywordCandidates(question, limit);
+        } catch (RuntimeException failure) {
+            log.warn("关键词知识库不可用，本次仅使用实时业务工具");
+            return List.of();
         }
-        return candidates;
     }
 
     private List<SiliconFlowClient.ScoredChunk> rerank(String question,

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.peng.tingshu.album.service.CommentService;
 import com.peng.tingshu.common.login.annotation.TingshuLogin;
 import com.peng.tingshu.common.result.Result;
+import com.peng.tingshu.common.trace.AuditLog;
 import com.peng.tingshu.model.comment.Comment;
 import com.peng.tingshu.vo.comment.CommentVo;
 import io.swagger.v3.oas.annotations.Operation;
@@ -49,6 +50,7 @@ public class CommentApiController {
     @PostMapping("/save")
     @TingshuLogin
     @Operation(summary = "发布评论或回复")
+    @AuditLog(action = "COMMENT_CREATE", resourceType = "comment", resourceId = "#result.data.id")
     public Result<Comment> save(@Valid @RequestBody CommentVo commentVo) {
         return Result.ok(commentService.save(commentVo));
     }
@@ -71,6 +73,7 @@ public class CommentApiController {
     @GetMapping("/remove/{albumId}/{commentId}")
     @TingshuLogin
     @Operation(summary = "删除本人评论，兼容旧客户端")
+    @AuditLog(action = "COMMENT_REMOVE", resourceType = "comment", resourceId = "#p1")
     public Result<Void> removeLegacy(@PathVariable Long albumId, @PathVariable String commentId) {
         commentService.remove(albumId, commentId);
         return Result.ok();
@@ -79,6 +82,7 @@ public class CommentApiController {
     @DeleteMapping("/remove/{albumId}/{commentId}")
     @TingshuLogin
     @Operation(summary = "删除本人评论并保留回复占位")
+    @AuditLog(action = "COMMENT_REMOVE", resourceType = "comment", resourceId = "#p1")
     public Result<Void> remove(@PathVariable Long albumId, @PathVariable String commentId) {
         commentService.remove(albumId, commentId);
         return Result.ok();

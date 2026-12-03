@@ -56,6 +56,8 @@ services:
       XPACK_MONITORING_ENABLED: "false"
       PIPELINE_ECS_COMPATIBILITY: disabled
       PIPELINE_WORKERS: "1"
+      QUEUE_TYPE: persisted
+      QUEUE_MAX_BYTES: 256mb
     depends_on: [elasticsearch]
     volumes:
       - ../observability/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro

@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.peng.tingshu.ai.config.AiProperties;
+import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -16,137 +17,122 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
-/**
- * Qdrant REST 客户端（/collections、/points/upsert、/points/search）。
- */
 @Slf4j
 @Component
 public class QdrantClient {
-
+    public static final String PIPELINE = "bookworm-kb-v2";
     private final AiProperties properties;
-    private final HttpClient httpClient;
-    private volatile boolean collectionReady = false;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private volatile boolean collectionReady;
 
     public QdrantClient(AiProperties properties) {
         this.properties = properties;
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     }
 
     public boolean isAvailable() {
-        return properties.getQdrant() != null && properties.getQdrant().getBaseUrl() != null;
+        return properties.getQdrant() != null && properties.getQdrant().getBaseUrl() != null
+                && !properties.getQdrant().getBaseUrl().isBlank();
     }
 
-    public void ensureCollection() {
-        if (collectionReady || !isAvailable()) {
-            return;
-        }
-        AiProperties.Qdrant config = properties.getQdrant();
-        try {
-            HttpResponse<String> exists = send(HttpRequest.newBuilder()
-                    .uri(URI.create(config.getBaseUrl() + "/collections/" + config.getCollection()))
-                    .timeout(Duration.ofSeconds(config.getTimeoutSeconds()))
-                    .GET());
-            if (exists.statusCode() / 100 == 2) {
-                collectionReady = true;
-                return;
+    public synchronized void ensureCollection() {
+        if (collectionReady) return;
+        if (!isAvailable()) throw new IllegalStateException("Qdrant is not configured");
+        var config = properties.getQdrant();
+        HttpResponse<String> exists = send("GET", "", null);
+        if (exists.statusCode() == 404) {
+            checked(send("PUT", "", JSON.toJSONString(Map.of("vectors", Map.of("size", config.getVectorSize(), "distance", "Cosine")))));
+        } else {
+            JSONObject result = checked(exists).getJSONObject("result");
+            JSONObject vectors = result.getJSONObject("config").getJSONObject("params").getJSONObject("vectors");
+            if (!Integer.valueOf(config.getVectorSize()).equals(vectors.getInteger("size")) || !"Cosine".equals(vectors.getString("distance"))) {
+                throw new IllegalStateException("Qdrant collection dimensions or distance mismatch");
             }
-            JSONObject vectorParams = new JSONObject();
-            vectorParams.put("size", config.getVectorSize());
-            vectorParams.put("distance", "Cosine");
-            JSONObject vectors = new JSONObject();
-            vectors.put("vectors", vectorParams);
-
-            JSONObject body = new JSONObject();
-            body.put("vectors", vectorParams);
-            send(HttpRequest.newBuilder()
-                    .uri(URI.create(config.getBaseUrl() + "/collections/" + config.getCollection()))
-                    .timeout(Duration.ofSeconds(config.getTimeoutSeconds()))
-                    .header("Content-Type", "application/json")
-                    .PUT(HttpRequest.BodyPublishers.ofString(body.toJSONString(), StandardCharsets.UTF_8)));
-            collectionReady = true;
-        } catch (Exception e) {
-            log.warn("Qdrant 集合初始化失败", e);
         }
+        collectionReady = true;
     }
 
-    public void upsert(Long pointId, float[] vector, JSONObject payload) {
-        if (!isAvailable()) {
-            return;
-        }
+    public void upsert(String pointId, float[] vector, JSONObject payload) {
         ensureCollection();
-        AiProperties.Qdrant config = properties.getQdrant();
-        JSONObject point = new JSONObject();
-        point.put("id", pointId);
-        point.put("vector", vector);
-        point.put("payload", payload);
-        JSONArray points = new JSONArray();
-        points.add(point);
-        JSONObject body = new JSONObject();
-        body.put("points", points);
-
-        try {
-            send(HttpRequest.newBuilder()
-                    .uri(URI.create(config.getBaseUrl() + "/collections/" + config.getCollection() + "/points/upsert?wait=true"))
-                    .timeout(Duration.ofSeconds(config.getTimeoutSeconds()))
-                    .header("Content-Type", "application/json")
-                    .PUT(HttpRequest.BodyPublishers.ofString(body.toJSONString(), StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            log.warn("Qdrant 写入失败, pointId={}", pointId, e);
+        if (vector == null || vector.length != properties.getQdrant().getVectorSize()) {
+            throw new IllegalArgumentException("Embedding dimensions mismatch");
         }
+        payload.put("pipeline", PIPELINE);
+        JSONObject result = checked(send("PUT", "/points?wait=true", JSON.toJSONString(Map.of("points", List.of(Map.of("id", pointId, "vector", vector, "payload", payload))))));
+        requireCompleted(result);
+    }
+
+    public void deleteRevision(long revision) {
+        delete(Map.of("must", List.of(match("pipeline", PIPELINE), match("revisionId", revision))));
+    }
+
+    public void deleteLegacyDocument(long documentId) {
+        delete(Map.of("must", List.of(match("documentId", documentId), Map.of("is_empty", Map.of("key", "pipeline")))));
+    }
+
+    private void delete(Map<String, Object> filter) {
+        ensureCollection();
+        requireCompleted(checked(send("POST", "/points/delete?wait=true", JSON.toJSONString(Map.of("filter", filter)))));
     }
 
     public List<Hit> search(float[] vector, int limit) {
-        if (!isAvailable() || vector == null) {
-            return new ArrayList<>();
-        }
-        ensureCollection();
-        AiProperties.Qdrant config = properties.getQdrant();
-        JSONObject body = new JSONObject();
-        body.put("vector", vector);
-        body.put("limit", limit);
-        body.put("with_payload", true);
+        if (!isAvailable() || vector == null) return List.of();
         try {
-            HttpResponse<String> response = send(HttpRequest.newBuilder()
-                    .uri(URI.create(config.getBaseUrl() + "/collections/" + config.getCollection() + "/points/search"))
-                    .timeout(Duration.ofSeconds(config.getTimeoutSeconds()))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body.toJSONString(), StandardCharsets.UTF_8)));
-            if (response.statusCode() / 100 != 2) {
-                return new ArrayList<>();
-            }
-            JSONObject json = JSON.parseObject(response.body());
-            JSONArray result = json.getJSONArray("result");
+            ensureCollection();
+            JSONObject body = checked(send("POST", "/points/search", JSON.toJSONString(Map.of("vector", vector, "limit", limit,
+                    "with_payload", true, "filter", Map.of("must", List.of(match("pipeline", PIPELINE)))))));
+            JSONArray rows = body.getJSONArray("result");
             List<Hit> hits = new ArrayList<>();
-            if (result == null) {
-                return hits;
-            }
-            for (int i = 0; i < result.size(); i++) {
-                JSONObject item = result.getJSONObject(i);
-                JSONObject payload = item.getJSONObject("payload");
-                hits.add(new Hit(
-                        item.getLong("id"),
-                        item.getDoubleValue("score"),
-                        payload == null ? null : payload.getLong("chunkId"),
-                        payload == null ? null : payload.getString("title"),
-                        payload == null ? null : payload.getString("content")
-                ));
+            for (int index = 0; rows != null && index < rows.size(); index++) {
+                JSONObject row = rows.getJSONObject(index);
+                JSONObject payload = row.getJSONObject("payload");
+                if (payload != null) hits.add(new Hit(row.getString("id"), row.getDoubleValue("score"), payload.getLong("chunkId"), payload.getString("title"), payload.getString("content")));
             }
             return hits;
-        } catch (Exception e) {
-            log.warn("Qdrant 检索失败", e);
-            return new ArrayList<>();
+        } catch (RuntimeException failure) {
+            log.warn("Qdrant检索不可用，降级为关键词检索，原因={}", failure.getClass().getSimpleName());
+            return List.of();
         }
     }
 
-    private HttpResponse<String> send(HttpRequest.Builder builder) throws Exception {
-        return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    private Map<String, Object> match(String key, Object value) {
+        return Map.of("key", key, "match", Map.of("value", value));
+    }
+
+    private HttpResponse<String> send(String method, String suffix, String body) {
+        var config = properties.getQdrant();
+        try {
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(config.getBaseUrl().replaceAll("/$", "") + "/collections/" + config.getCollection() + suffix))
+                    .timeout(Duration.ofSeconds(config.getTimeoutSeconds())).header("Content-Type", "application/json");
+            if (config.getApiKey() != null && !config.getApiKey().isBlank()) request.header("api-key", config.getApiKey());
+            return http.send(request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (Exception failure) {
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            collectionReady = false;
+            throw new IllegalStateException("Qdrant transport failure", failure);
+        }
+    }
+
+    private JSONObject checked(HttpResponse<String> response) {
+        if (response.statusCode() / 100 != 2) {
+            collectionReady = false;
+            throw new IllegalStateException("Qdrant HTTP " + response.statusCode());
+        }
+        JSONObject body = JSON.parseObject(response.body());
+        if (body == null || !"ok".equals(body.getString("status"))) throw new IllegalStateException("Qdrant operation rejected");
+        return body;
+    }
+
+    private void requireCompleted(JSONObject body) {
+        JSONObject result = body.getJSONObject("result");
+        if (result == null || !"completed".equals(result.getString("status"))) throw new IllegalStateException("Qdrant write not completed");
     }
 
     @Getter
-    @lombok.AllArgsConstructor
+    @AllArgsConstructor
     public static class Hit {
-        private final Long pointId;
+        private final String pointId;
         private final double score;
         private final Long chunkId;
         private final String title;

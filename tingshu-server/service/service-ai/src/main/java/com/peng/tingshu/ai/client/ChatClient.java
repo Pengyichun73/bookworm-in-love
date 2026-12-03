@@ -24,9 +24,11 @@ public class ChatClient {
 
     private final AiProperties properties;
     private final HttpClient httpClient;
+    private final com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics;
 
-    public ChatClient(AiProperties properties) {
+    public ChatClient(AiProperties properties, com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics) {
         this.properties = properties;
+        this.metrics = metrics;
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     }
 
@@ -51,6 +53,8 @@ public class ChatClient {
         body.put("temperature", 0.2);
         body.put("stream", false);
 
+        metrics.attempted("chat");
+        boolean usageRecorded = false;
         try {
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(config.getBaseUrl() + "/chat/completions"))
@@ -67,6 +71,9 @@ public class ChatClient {
                 return null;
             }
             JSONObject json = JSON.parseObject(response.body());
+            JSONObject usage = json == null ? null : json.getJSONObject("usage");
+            metrics.usage("chat", usage == null ? null : usage.getLong("prompt_tokens"), usage == null ? null : usage.getLong("completion_tokens"));
+            usageRecorded = true;
             JSONArray choices = json.getJSONArray("choices");
             if (choices == null || choices.isEmpty()) {
                 return null;
@@ -76,6 +83,8 @@ public class ChatClient {
         } catch (Exception e) {
             log.warn("模型网关调用失败", e);
             return null;
+        } finally {
+            if (!usageRecorded) metrics.usage("chat", null, null);
         }
     }
 

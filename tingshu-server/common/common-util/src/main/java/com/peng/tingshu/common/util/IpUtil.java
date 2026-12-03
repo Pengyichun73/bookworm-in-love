@@ -11,6 +11,7 @@ import java.net.UnknownHostException;
  * 获取ip地址
  */
 public class IpUtil {
+    private static final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(IpUtil.class);
 
     public static String getIpAddress(HttpServletRequest request) {
         String ipAddress = null;
@@ -30,7 +31,7 @@ public class IpUtil {
                     try {
                         inet = InetAddress.getLocalHost();
                     } catch (UnknownHostException e) {
-                        e.printStackTrace();
+                        logger.warn("本机地址解析失败，异常类型={}", e.getClass().getSimpleName());
                     }
                     ipAddress = inet.getHostAddress();
                 }
