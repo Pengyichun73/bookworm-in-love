@@ -9,6 +9,7 @@ import com.peng.tingshu.album.client.AlbumInfoFeignClient;
 import com.peng.tingshu.common.constant.RedisConstant;
 import com.peng.tingshu.common.execption.GuiguException;
 import com.peng.tingshu.common.result.Result;
+import com.peng.tingshu.common.trace.TraceContext;
 import com.peng.tingshu.common.util.PinYinUtils;
 import com.peng.tingshu.model.album.AlbumInfo;
 import com.peng.tingshu.model.album.BaseCategoryView;
@@ -104,103 +105,83 @@ public class ItemServiceImpl implements ItemService {
         );
     }
 
-    /**
-     * 异步：线程池：（countdownlatch使用）第一次259ms   后面的平均在30ms作用
-     *
-     * @param albumId
-     */
+    @Override
+    @SneakyThrows
+    public void batchAlbumOnSale() {
+        RLock rebuildLock = redissonClient.getLock("search:index:rebuild:lock");
+        if (!rebuildLock.tryLock()) {
+            throw new GuiguException(409, "专辑索引恢复正在执行，请勿重复提交");
+        }
+        ExecutorService workers = Executors.newFixedThreadPool(4,
+                Thread.ofPlatform().name("album-index-", 0).factory());
+        try {
+            List<Long> albumIds = getAlbumInfoIdList();
+            if (albumIds == null) {
+                throw new GuiguException(503, "无法获取专辑列表，请稍后重试");
+            }
+            for (List<Long> batch : Lists.partition(albumIds, 16)) {
+                List<Future<?>> tasks = new ArrayList<>();
+                for (Long albumId : batch) {
+                    tasks.add(workers.submit(TraceContext.wrap(() -> albumOnSale(albumId))));
+                }
+                for (Future<?> task : tasks) {
+                    task.get();
+                }
+            }
+            log.info("专辑索引恢复完成，数量：{}", albumIds.size());
+        } finally {
+            workers.shutdownNow();
+            rebuildLock.unlock();
+        }
+    }
+
     @SneakyThrows
     @Override
     public void albumOnSale(Long albumId) {
-
-        // 一共四个线程干活，当4个线程干完后进行save操作
-        // countDownLatch.countDown(); 线程完成减一, countDownLatch.await(); 等待线程完成
-        CountDownLatch countDownLatch = new CountDownLatch(4);
-
-        // 1.创建一个文档对象
         AlbumInfoIndex albumInfoIndex = new AlbumInfoIndex();
         Long startTime = System.currentTimeMillis();
-
-        Future<Long> future = executorService.submit(new Callable<Long>() {
-            @Override
-            public Long call() throws Exception {
-                // 2.1 远程查询专辑基本信息
-                Result<AlbumInfo> albumInfoResult = albumInfoFeignClient.getAlbumInfoAndAttrValue(albumId);
-                AlbumInfo albumInfoData = albumInfoResult.getData();
-                if (albumInfoData == null) {
-                    throw new GuiguException(201, "远程调用专辑微服务获取专辑信息失败");
-                }
-                BeanUtils.copyProperties(albumInfoData, albumInfoIndex);
-                albumInfoIndex.setCreateTime(new Date());
-                List<AttributeValueIndex> attributeValueIndexs = albumInfoData.getAlbumAttributeValueVoList().stream().map(albumAttributeValue -> {
-                    AttributeValueIndex attributeValueIndex = new AttributeValueIndex();
-                    attributeValueIndex.setAttributeId(albumAttributeValue.getAttributeId());
-                    attributeValueIndex.setValueId(albumAttributeValue.getValueId());
-                    return attributeValueIndex;
-                }).collect(Collectors.toList());
-                albumInfoIndex.setAttributeValueIndexList(Lists.newArrayList(attributeValueIndexs));   // 专辑的标签
-
-                countDownLatch.countDown();
-
-                return albumInfoData.getUserId();
+        CompletableFuture<AlbumInfo> albumTask = CompletableFuture.supplyAsync(() -> {
+            AlbumInfo albumInfo = albumInfoFeignClient.getAlbumInfoAndAttrValue(albumId).getData();
+            Assert.notNull(albumInfo, "远程调用专辑微服务获取专辑信息失败");
+            BeanUtils.copyProperties(albumInfo, albumInfoIndex);
+            albumInfoIndex.setCreateTime(albumInfo.getCreateTime());
+            List<AttributeValueIndex> attributes = new ArrayList<>();
+            if (albumInfo.getAlbumAttributeValueVoList() != null) {
+                albumInfo.getAlbumAttributeValueVoList().forEach(value -> {
+                    AttributeValueIndex attribute = new AttributeValueIndex();
+                    attribute.setAttributeId(value.getAttributeId());
+                    attribute.setValueId(value.getValueId());
+                    attributes.add(attribute);
+                });
             }
-        });
-
-        executorService.execute(new Runnable() {
-            // 2.2 远程查询主播信息
-            @Override
-            public void run() {
-                Long userId = null;
-                try {
-                    userId = future.get(); //获取future线程返回值
-                    Result<UserInfoVo> userInfoVoResult = userInfoFeignClient.getUserInfo(userId);
-                    UserInfoVo userInfoVoData = userInfoVoResult.getData();
-                    Assert.notNull(userInfoVoData, "远程调用用户微服务获取用户信息失败");
-                    albumInfoIndex.setAnnouncerName(userInfoVoData.getNickname()); // 专辑对应的主播名字
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                } finally {
-                    countDownLatch.countDown();
-                }
+            albumInfoIndex.setAttributeValueIndexList(attributes);
+            return albumInfo;
+        }, executorService);
+        CompletableFuture<Void> userTask = albumTask.thenAcceptAsync(albumInfo -> {
+            UserInfoVo creator = findCreator(albumInfo.getUserId());
+            if (creator != null) {
+                albumInfoIndex.setAnnouncerName(creator.getNickname());
+            } else {
+                log.warn("专辑 {} 的创作者资料缺失，索引保留空创作者", albumId);
             }
-        });
-
-        executorService.execute(new Runnable() {
-            // 2.3 远程查询分类信息
-            @Override
-            public void run() {
-                Result<BaseCategoryView> baseCategoryViewResult = albumInfoFeignClient.getAlbumCategory(albumId);
-                BaseCategoryView baseCategoryViewData = baseCategoryViewResult.getData();
-                Assert.notNull(baseCategoryViewData, "远程调用专辑微服务获取分类信息失败");
-                albumInfoIndex.setCategory1Id(baseCategoryViewData.getCategory1Id()); // 专辑一级分类id
-                albumInfoIndex.setCategory2Id(baseCategoryViewData.getCategory2Id()); // 专辑二级分类id
-                albumInfoIndex.setCategory3Id(baseCategoryViewData.getCategory3Id()); // 专辑二级分类id
-
-                countDownLatch.countDown();
-            }
-        });
-
-        executorService.execute(new Runnable() {
-            // 2.4 远程查询统计信息
-            @Override
-            public void run() {
-                Result<AlbumStatVo> albumStatVoResult = albumInfoFeignClient.getAlbumStat(albumId);
-                AlbumStatVo albumStatVoData = albumStatVoResult.getData();
-                if (albumStatVoData == null) {
-                    throw new GuiguException(201, "远程调用专辑微服务获取专辑统计信息失败");
-                }
-                albumInfoIndex.setPlayStatNum(albumStatVoData.getPlayStatNum());  // 专辑的播放量
-                albumInfoIndex.setSubscribeStatNum(albumStatVoData.getSubscribeStatNum()); // 专辑的订阅量
-                albumInfoIndex.setBuyStatNum(albumStatVoData.getBuyStatNum()); // 专辑的购买量
-                albumInfoIndex.setCommentStatNum(albumStatVoData.getCommentStatNum()); // 专辑的评论数
-                Double hotScore = new Random().nextDouble(); // 测试环境用
-                albumInfoIndex.setHotScore(hotScore); // 专辑热度值
-
-                countDownLatch.countDown();
-            }
-        });
-
-        countDownLatch.await();
+        }, executorService);
+        CompletableFuture<Void> categoryTask = CompletableFuture.runAsync(() -> {
+            BaseCategoryView category = albumInfoFeignClient.getAlbumCategory(albumId).getData();
+            Assert.notNull(category, "远程调用专辑微服务获取分类信息失败");
+            albumInfoIndex.setCategory1Id(category.getCategory1Id());
+            albumInfoIndex.setCategory2Id(category.getCategory2Id());
+            albumInfoIndex.setCategory3Id(category.getCategory3Id());
+        }, executorService);
+        CompletableFuture<Void> statisticsTask = CompletableFuture.runAsync(() -> {
+            AlbumStatVo statistics = albumInfoFeignClient.getAlbumStat(albumId).getData();
+            Assert.notNull(statistics, "远程调用专辑微服务获取专辑统计信息失败");
+            albumInfoIndex.setPlayStatNum(statistics.getPlayStatNum());
+            albumInfoIndex.setSubscribeStatNum(statistics.getSubscribeStatNum());
+            albumInfoIndex.setBuyStatNum(statistics.getBuyStatNum());
+            albumInfoIndex.setCommentStatNum(statistics.getCommentStatNum());
+        }, executorService);
+        CompletableFuture.allOf(albumTask, userTask, categoryTask, statisticsTask)
+                .orTimeout(35, TimeUnit.SECONDS).join();
 
         // 3.将文档对象存储到es中
         Long endTime = System.currentTimeMillis();
@@ -470,12 +451,10 @@ public class ItemServiceImpl implements ItemService {
             public void accept(Long userId) {
                 System.out.println("执行查询专辑对应主播任务用的线程：" + Thread.currentThread().getName());
                 // 4.查询专辑对应的主播信息
-                Result<UserInfoVo> userInfoResult = userInfoFeignClient.getUserInfo(userId);
-                UserInfoVo userInfoResultData = userInfoResult.getData();
-                if (userInfoResultData == null) {
-                    throw new GuiguException(201, "远程查询专辑微服务获取专辑统计信息失败");
+                UserInfoVo userInfoResultData = findCreator(userId);
+                if (userInfoResultData != null) {
+                    map.put("announcer", userInfoResultData);
                 }
-                map.put("announcer", userInfoResultData);
             }
         }, threadPoolExecutor);
 
@@ -545,6 +524,17 @@ public class ItemServiceImpl implements ItemService {
         Result<List<Long>> albumInfoIdList = albumInfoFeignClient.getAlbumInfoIdList();
         List<Long> ids = albumInfoIdList.getData();
         return ids;
+    }
+
+    private UserInfoVo findCreator(Long userId) {
+        Result<UserInfoVo> response = userInfoFeignClient.getUserInfo(userId);
+        if (response != null && Integer.valueOf(404).equals(response.getCode())) {
+            return null;
+        }
+        if (response == null || !Integer.valueOf(200).equals(response.getCode())) {
+            throw new GuiguException(503, "创作者资料服务暂不可用");
+        }
+        return response.getData();
     }
 
     @Override

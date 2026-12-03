@@ -55,12 +55,11 @@ public class WxPayServiceImpl implements WxPayService {
 	@Override
 	public Map<String, Object> createJsapi(String wxPayItemType, String orderNo) {
 
+		RSAAutoCertificateConfig config = wxPayV3Config.getConfig();
 		// 0.payment_info表中插入订单支付流水
 		PaymentInfo paymentInfo = paymentInfoService.savePaymentInfo(wxPayItemType, orderNo);
 
 		// 1.构建config对象
-		RSAAutoCertificateConfig config = wxPayV3Config.getConfig();
-
 		// 2.构建service 在利用config对象
 		JsapiServiceExtension service = new JsapiServiceExtension.Builder().config(config).build();
 
@@ -110,6 +109,7 @@ public class WxPayServiceImpl implements WxPayService {
 
 	@Override
 	public Transaction queryPayStatus(String orderNo, Long userId) {
+		RSAAutoCertificateConfig config = wxPayV3Config.getConfig();
 		try {
 			// 1.构建请求对象
 			QueryOrderByOutTradeNoRequest queryRequest = new QueryOrderByOutTradeNoRequest();
@@ -117,7 +117,7 @@ public class WxPayServiceImpl implements WxPayService {
 			queryRequest.setMchid(wxPayV3Config.getMerchantId());
 
 			// 2.构建service 在利用config对象
-			JsapiServiceExtension service = new JsapiServiceExtension.Builder().config(wxPayV3Config.getConfig()).build();
+			JsapiServiceExtension service = new JsapiServiceExtension.Builder().config(config).build();
 
 			// 3.查询该笔订单支付结果
 			Transaction transaction = service.queryOrderByOutTradeNo(queryRequest);

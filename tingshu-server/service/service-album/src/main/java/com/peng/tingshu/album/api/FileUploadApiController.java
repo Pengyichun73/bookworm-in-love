@@ -1,6 +1,7 @@
 package com.peng.tingshu.album.api;
 
 import com.peng.tingshu.common.minio.service.FileUploadService;
+import com.peng.tingshu.common.login.annotation.TingshuLogin;
 import com.peng.tingshu.common.result.Result;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -22,6 +23,7 @@ public class FileUploadApiController {
 
 //    http://localhost:8500/api/album/fileUpload
     @PostMapping("/fileUpload")
+    @TingshuLogin
     @Operation(summary = "文件上传")
     public Result fileUpload(MultipartFile file) {
         // VPNBmOhtQbRp629d4aae872b694bbdc3da9b522ace5d.jpg

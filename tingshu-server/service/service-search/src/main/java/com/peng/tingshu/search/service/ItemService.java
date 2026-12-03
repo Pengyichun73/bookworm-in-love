@@ -15,6 +15,8 @@ public interface ItemService {
      */
     void albumOnSale(Long albumId);
 
+    void batchAlbumOnSale();
+
 
     /**
      * 专辑的下架

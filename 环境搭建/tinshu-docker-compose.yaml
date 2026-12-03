@@ -9,7 +9,7 @@ services:
       - mysql-master-data:/var/lib/mysql
       - mysql-master-logs:/var/log/mysql
       - mysql-master-conf:/etc/mysql/conf.d
-    restart: always  # 开机自启动
+    restart: "no"
     networks:   
       - ts_net  # 自定义的网络名字
     environment:   #环境变量
@@ -28,7 +28,7 @@ services:
       - "6379:6379"
     networks:
       - ts_net
-    restart: always
+    restart: "no"
     volumes:
       - redis-data:/data
       - ./redis.conf:/etc/redis/conf/redis.conf:ro
@@ -42,7 +42,7 @@ services:
       - "9300:9300"   #es集群内部数据同步端口
     networks:
       - ts_net
-    restart: always
+    restart: "no"
     volumes:
       - es-data:/usr/share/elasticsearch/data
       - es-conf:/usr/share/elasticsearch/config
@@ -72,7 +72,7 @@ services:
       - "5601:5601"  
     networks:
       - ts_net
-    restart: always
+    restart: "no"
     environment:
       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
 
@@ -80,7 +80,7 @@ services:
     image: docker.elastic.co/logstash/logstash:8.5.0
     container_name: tinshu-logstash
     profiles: ["observability"]
-    restart: unless-stopped
+    restart: "no"
     networks:
       - ts_net
     depends_on:
@@ -100,7 +100,7 @@ services:
   mongodb:
     image: mongo:4.2.5
     container_name: tinshu-mongodb
-    restart: always
+    restart: "no"
     ports:
      - "27017:27017"
     volumes:
@@ -111,7 +111,7 @@ services:
   qdrant:
     image: qdrant/qdrant:v1.9.0
     container_name: tinshu-qdrant
-    restart: always
+    restart: "no"
     ports:
       - "6333:6333"
       - "6334:6334"
@@ -123,7 +123,7 @@ services:
   seata-server:
     image: seataio/seata-server:1.7.1
     container_name: tinshu-seata
-    restart: always
+    restart: "no"
     ports:
       - "8091:8091"
       - "7091:7091"
@@ -150,7 +150,7 @@ services:
   rabbitmq:
     image: rabbitmq:3.12.0-management
     container_name: tinshu-rabbitmq
-    restart: always
+    restart: "no"
     ports:
      - "5672:5672"  # 客户端和服务端通信端口
      - "15672:15672" # rabbitmq控制台访问的端口
@@ -173,7 +173,7 @@ services:
       - "9849:9849" # 9849 (Nacos集群之间通过grpc协议同步数据以及集群中选主节点使用的端口)
     networks:
       - ts_net
-    restart: always
+    restart: "no"
     depends_on:
       mysql-master:
         condition: service_healthy
@@ -200,7 +200,7 @@ services:
       - "9001:9001"
     networks:
       - ts_net
-    restart: always
+    restart: "no"
     volumes:
       - minio-data:/data
       - minio-conf:/root/.minio
@@ -217,7 +217,7 @@ services:
       - "80:80"
     networks:
       - ts_net
-    restart: always
+    restart: "no"
     volumes:
       - nginx-data:/usr/share/nginx/html
       - nginx-conf:/etc/nginx

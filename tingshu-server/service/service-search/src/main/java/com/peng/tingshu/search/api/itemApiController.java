@@ -55,9 +55,7 @@ public class itemApiController {
 	@PostMapping("/batchAlbumOnSale")
 	@Operation(summary = "专辑的批量上架")
 	public Result batchAlbumOnSale() {
-		for (int i = 1; i <= 1577; i++) {
-			itemService.albumOnSale((long) i);
-		}
+		itemService.batchAlbumOnSale();
 		return Result.ok();
 	}
 

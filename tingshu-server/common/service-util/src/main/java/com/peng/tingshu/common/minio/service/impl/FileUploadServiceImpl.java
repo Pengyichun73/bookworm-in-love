@@ -48,7 +48,7 @@ public class FileUploadServiceImpl implements FileUploadService {
                     .build();
             minioClient.statObject(statObjectArgs);
             // 2. minio有 则直接返回
-            return minioProperties.getEndpointUrl() + "/" + minioProperties.getBucketName() + "/" + objectKey;
+            return minioProperties.getObjectBaseUrl() + "/" + minioProperties.getBucketName() + "/" + objectKey;
         } catch (IOException e) {
             log.error("上传的文件不存在原因：{}", e.getMessage());
             throw new GuiguException(201, "该文件不存在");
@@ -62,12 +62,13 @@ public class FileUploadServiceImpl implements FileUploadService {
                 PutObjectArgs putObjectArgs = putObjectArgsBuilder
                         .bucket(minioProperties.getBucketName())
                         .object(objectKey)
+                        .contentType(file.getContentType() == null ? "application/octet-stream" : file.getContentType())
                         .stream(file.getInputStream(), file.getSize(), -1)
                         .build();
                 minioClient.putObject(putObjectArgs);
                 log.info("上传文件到minio成功");
                 // 5.将图片地址返回
-                return minioProperties.getEndpointUrl() + "/" + minioProperties.getBucketName() + "/" + objectKey;
+                return minioProperties.getObjectBaseUrl() + "/" + minioProperties.getBucketName() + "/" + objectKey;
             } catch (Exception subE) {
                 log.error("上传文件到minio中失败：{}", subE.getMessage());
                 throw new GuiguException(201, "上传文件到minio中失败");

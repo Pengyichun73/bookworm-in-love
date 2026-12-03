@@ -1,0 +1,72 @@
+name: bookworm-local
+
+x-defaults: &defaults
+  restart: "no"
+  networks: [local]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  elasticsearch:
+    <<: *defaults
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.5.0
+    mem_limit: 1536m
+    environment:
+      discovery.type: single-node
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+      xpack.security.enabled: "false"
+      xpack.security.enrollment.enabled: "false"
+    ports: ["127.0.0.1:19200:9200"]
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+      - elasticsearch-plugins:/usr/share/elasticsearch/plugins
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+
+  qdrant:
+    <<: *defaults
+    image: qdrant/qdrant:v1.9.0
+    mem_limit: 512m
+    ports: ["127.0.0.1:16333:6333", "127.0.0.1:16334:6334"]
+    volumes: ["qdrant-data:/qdrant/storage"]
+
+  kibana:
+    <<: *defaults
+    profiles: [observability]
+    image: docker.elastic.co/kibana/kibana:8.5.0
+    mem_limit: 768m
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      NODE_OPTIONS: --max-old-space-size=512
+    ports: ["127.0.0.1:15601:5601"]
+    depends_on: [elasticsearch]
+
+  logstash:
+    <<: *defaults
+    profiles: [observability]
+    image: docker.elastic.co/logstash/logstash:8.5.0
+    mem_limit: 768m
+    environment:
+      LS_JAVA_OPTS: -Xms256m -Xmx384m
+      XPACK_MONITORING_ENABLED: "false"
+      PIPELINE_ECS_COMPATIBILITY: disabled
+      PIPELINE_WORKERS: "1"
+    depends_on: [elasticsearch]
+    volumes:
+      - ../observability/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+      - ${TRACE_HOST_LOG_DIR:-../../tingshu-server/logs}:/logs:ro
+      - logstash-data:/usr/share/logstash/data
+
+networks:
+  local:
+
+volumes:
+  elasticsearch-data:
+  elasticsearch-plugins:
+  qdrant-data:
+  logstash-data:

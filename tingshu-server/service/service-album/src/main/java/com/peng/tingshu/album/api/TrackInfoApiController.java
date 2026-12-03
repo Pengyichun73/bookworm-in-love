@@ -33,6 +33,7 @@ public class TrackInfoApiController {
 	//	http://localhost:8500/api/album/trackInfo/uploadTrack
 	// 将本地的声音存放到腾讯云vod中
 	@PostMapping("/uploadTrack")
+	@TingshuLogin
 	@Operation(summary = "上传声音")
 	public Result uploadTrack(MultipartFile file) {
 		// 文件在vod中的id mediaFileId

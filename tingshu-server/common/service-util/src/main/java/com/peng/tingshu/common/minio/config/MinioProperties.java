@@ -8,7 +8,13 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class MinioProperties {
 
     private String endpointUrl;
+    private String publicBaseUrl;
     private String accessKey;
     private String secretKey;
     private String bucketName;
+
+    public String getObjectBaseUrl() {
+        String baseUrl = publicBaseUrl == null || publicBaseUrl.isBlank() ? endpointUrl : publicBaseUrl;
+        return baseUrl.replaceAll("/+$", "");
+    }
 }

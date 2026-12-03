@@ -44,6 +44,7 @@ mybatis-plus:
 
 wechat:
   v3pay:
+    enabled: ${WX_PAY_ENABLED:false}
     #小程序微信公众平台appId
     appid: ${WX_PAY_APPID:}
     #商户号

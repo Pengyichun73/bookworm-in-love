@@ -154,7 +154,7 @@ public class UserInfoServiceImpl extends ServiceImpl<UserInfoMapper, UserInfo> i
 	public UserInfoVo getUserInfo(Long userId) {
 		UserInfo userInfo = userInfoMapper.selectById(userId);
 		if(userInfo == null){
-			throw new GuiguException(201, "用户不存在");
+			throw new GuiguException(404, "用户不存在");
 		}
 		UserInfoVo userInfoVo = new UserInfoVo();
 		BeanUtils.copyProperties(userInfo, userInfoVo);

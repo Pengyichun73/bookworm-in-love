@@ -1,0 +1,71 @@
+listen-api.takagihub.online {
+    log {
+        output file /data/bookworm-access.jsonl {
+            roll_size 5MiB
+            roll_keep 2
+        }
+        format filter {
+            wrap json
+            fields {
+                request>headers delete
+                request>uri delete
+                resp_headers delete
+            }
+        }
+    }
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy strict-origin-when-cross-origin
+        -Server
+    }
+    request_body {
+        max_size 50MB
+    }
+    route {
+        @internal path /api/search/albumInfo/albumOnSale/* /api/search/albumInfo/albumOffSale/* /api/search/albumInfo/batchAlbumOnSale /api/search/albumInfo/batchAlbumOffSale /api/search/albumInfo/preRankingToCache
+        respond @internal "Not found" 404
+
+        @media {
+            method GET HEAD
+            path /media/tingshu/*
+        }
+        handle @media {
+            uri strip_prefix /media
+            reverse_proxy 127.0.0.1:29100 {
+                header_up -Authorization
+                header_up -Cookie
+                header_up -token
+                header_up -refreshToken
+            }
+        }
+
+        @websocket path_regexp room ^/api/websocket/[0-9]+$
+        handle @websocket {
+            reverse_proxy 127.0.0.1:18581
+        }
+
+        @upload path /api/album/trackInfo/uploadTrack
+        handle @upload {
+            header Cache-Control no-store
+            reverse_proxy 127.0.0.1:18500
+        }
+
+        @api path /api/album/category/* /api/album/fileUpload /api/album/albumInfo/saveAlbumInfo /api/album/albumInfo/updateAlbumInfo/* /api/album/albumInfo/getAlbumInfo/* /api/album/albumInfo/removeAlbumInfo/* /api/album/albumInfo/findUserAlbumPage/* /api/album/albumInfo/findUserAllAlbumList /api/album/trackInfo/getTrackInfo/* /api/album/trackInfo/removeTrackInfo/* /api/album/trackInfo/saveTrackInfo /api/album/trackInfo/updateTrackInfo/* /api/album/trackInfo/findUserTrackPage/* /api/album/trackInfo/findAlbumTrackPage/* /api/album/trackInfo/getTrackStatVo/* /api/album/trackInfo/findUserTrackPaidList/* /api/user/auth/* /api/user/vipServiceConfig/findAll /api/user/userInfo/findUserSubscribePage/* /api/user/userInfo/findUserCollectPage/* /api/user/userInfo/subscribe/* /api/user/userInfo/isSubscribe/* /api/user/userInfo/collect/* /api/user/userInfo/isCollect/* /api/user/userListenProcess/findUserPage/* /api/user/userListenProcess/delete/* /api/user/userListenProcess/getLatelyTrack /api/user/userListenProcess/updateListenProcess /api/user/userListenProcess/getTrackBreakSecond/* /api/order/orderInfo/trade /api/order/orderInfo/submitOrder /api/order/orderInfo/findUserPage/* /api/order/orderInfo/getOrderInfo/* /api/account/userAccount/getAvailableAmount /api/account/userAccount/findUserConsumePage/* /api/account/userAccount/findUserRechargePage/* /api/live/liveRoom/* /api/live/liveTag/findAllLiveTag /api/live/follow/* /api/live/mic/* /api/ai/chat /api/ai/feedback
+        handle @api {
+            header Cache-Control no-store
+            reverse_proxy 127.0.0.1:18500 {
+                flush_interval -1
+            }
+        }
+
+        @search path_regexp search ^/api/search/albumInfo(/[0-9]+|/(channel|channel2|completeSuggest)/[^/]+|/findRankingList/[0-9]+/[^/]+)?$
+        handle @search {
+            header Cache-Control no-store
+            reverse_proxy 127.0.0.1:18500
+        }
+
+        handle {
+            respond "Not found" 404
+        }
+    }
+}

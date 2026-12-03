@@ -1,4 +1,5 @@
 import { apiBaseUrl } from '../config';
+import { resolveMediaUrl } from './media';
 
 export interface RequestResponse<T = unknown> {
   code: number;
@@ -45,7 +46,9 @@ export default class Service {
     };
     const withTrace = (message: string, traceId?: string | null) => traceId
       ? `${message}（追溯号：${traceId}）` : message;
-    const result = await response.json().catch(() => null) as RequestResponse<T> | null;
+    const result = await response.text().then(text => JSON.parse(text, (_key, value: unknown) =>
+      typeof value === 'string' ? resolveMediaUrl(value) : value,
+    ) as RequestResponse<T>).catch(() => null);
     const traceId = pickTraceId(response.headers.get('X-Trace-Id'), result?.traceId);
     if (!response.ok) throw new Error(withTrace(`请求未完成（HTTP ${response.status}），请稍后重试。`, traceId));
     if (!result) throw new Error(withTrace('服务返回格式异常，请稍后重试。', traceId));

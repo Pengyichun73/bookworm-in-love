@@ -5,16 +5,32 @@
 USE `tingshu_live`;
 
 -- 列表按状态与创建时间排序
-ALTER TABLE `live_room`
-    ADD INDEX `idx_status_create_time` (`status` ASC, `create_time` ASC) USING BTREE;
+SET @live_index_sql = IF(
+    EXISTS(SELECT 1 FROM information_schema.statistics
+           WHERE table_schema = DATABASE() AND table_name = 'live_room'
+             AND index_name = 'idx_status_create_time'),
+    'SELECT 1',
+    'ALTER TABLE `live_room` ADD INDEX `idx_status_create_time` (`status`, `create_time`)'
+);
+PREPARE live_index_statement FROM @live_index_sql;
+EXECUTE live_index_statement;
+DEALLOCATE PREPARE live_index_statement;
 
--- 推流流名全局唯一，避免并发建房生成重复流
+-- 已初始化房间的推流流名全局唯一，无状态历史样例不参与约束
 -- 先确认重复数据，预期 0 行；有结果时先人工处理。
 SELECT `stream_name`, COUNT(*) AS `dup_count`
 FROM `live_room`
-WHERE `stream_name` IS NOT NULL AND `stream_name` <> ''
+WHERE `status` IS NOT NULL AND `stream_name` IS NOT NULL AND `stream_name` <> ''
 GROUP BY `stream_name`
 HAVING COUNT(*) > 1;
 
-ALTER TABLE `live_room`
-    ADD UNIQUE INDEX `uniq_stream_name` (`stream_name` ASC) USING BTREE;
+SET @live_index_sql = IF(
+    EXISTS(SELECT 1 FROM information_schema.statistics
+           WHERE table_schema = DATABASE() AND table_name = 'live_room'
+             AND index_name = 'uniq_stream_name'),
+    'SELECT 1',
+    'ALTER TABLE `live_room` ADD UNIQUE INDEX `uniq_stream_name` ((CASE WHEN `status` IS NOT NULL THEN NULLIF(`stream_name`, '''') ELSE NULL END))'
+);
+PREPARE live_index_statement FROM @live_index_sql;
+EXECUTE live_index_statement;
+DEALLOCATE PREPARE live_index_statement;

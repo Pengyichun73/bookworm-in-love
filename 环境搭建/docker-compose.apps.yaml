@@ -12,7 +12,7 @@ services:
     container_name: tinshu-gateway
     volumes:
       - ${TRACE_HOST_LOG_DIR:-./logs}/server-gateway:/app/logs/server-gateway
-    restart: unless-stopped
+    restart: "no"
     networks:
       - ts_net
     environment:
@@ -35,7 +35,7 @@ services:
     container_name: tinshu-service-user
     volumes:
       - ${TRACE_HOST_LOG_DIR:-./logs}/service-user:/app/logs/service-user
-    restart: unless-stopped
+    restart: "no"
     networks:
       - ts_net
     environment:
@@ -79,7 +79,7 @@ services:
     container_name: tinshu-service-album
     volumes:
       - ${TRACE_HOST_LOG_DIR:-./logs}/service-album:/app/logs/service-album
-    restart: unless-stopped
+    restart: "no"
     networks:
       - ts_net
     environment:
@@ -123,7 +123,7 @@ services:
     container_name: tinshu-service-search
     volumes:
       - ${TRACE_HOST_LOG_DIR:-./logs}/service-search:/app/logs/service-search
-    restart: unless-stopped
+    restart: "no"
     networks:
       - ts_net
     environment:
@@ -153,7 +153,7 @@ services:
     container_name: tinshu-service-order
     volumes:
       - ${TRACE_HOST_LOG_DIR:-./logs}/service-order:/app/logs/service-order
-    restart: unless-stopped
+    restart: "no"
     networks:
       - ts_net
     environment:
@@ -187,7 +187,7 @@ services:
     container_name: tinshu-service-account
     volumes:
       - ${TRACE_HOST_LOG_DIR:-./logs}/service-account:/app/logs/service-account
-    restart: unless-stopped
+    restart: "no"
     networks:
       - ts_net
     environment:
@@ -221,7 +221,7 @@ services:
     container_name: tinshu-service-dispatch
     volumes:
       - ${TRACE_HOST_LOG_DIR:-./logs}/service-dispatch:/app/logs/service-dispatch
-    restart: unless-stopped
+    restart: "no"
     networks:
       - ts_net
     environment:
@@ -249,7 +249,7 @@ services:
     container_name: tinshu-service-payment
     volumes:
       - ${TRACE_HOST_LOG_DIR:-./logs}/service-payment:/app/logs/service-payment
-    restart: unless-stopped
+    restart: "no"
     networks:
       - ts_net
     environment:
@@ -281,7 +281,7 @@ services:
     container_name: tinshu-service-live
     volumes:
       - ${TRACE_HOST_LOG_DIR:-./logs}/service-live:/app/logs/service-live
-    restart: unless-stopped
+    restart: "no"
     networks:
       - ts_net
     environment:
@@ -318,7 +318,7 @@ services:
     container_name: tinshu-service-ai
     volumes:
       - ${TRACE_HOST_LOG_DIR:-./logs}/service-ai:/app/logs/service-ai
-    restart: unless-stopped
+    restart: "no"
     networks:
       - ts_net
     environment:
@@ -358,7 +358,7 @@ services:
         VITE_WEBSOCKET_BASE_URL: ${FRONTEND_WS_BASE_URL:-ws://localhost:8080/api/websocket}
     image: bookworm/frontend:local
     container_name: tinshu-frontend
-    restart: unless-stopped
+    restart: "no"
     networks:
       - ts_net
     depends_on:

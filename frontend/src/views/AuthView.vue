@@ -42,7 +42,7 @@ function switchMode(next: 'login' | 'register') {
 async function submitForm() {
   errorMessage.value = '';
   if (isDemoMode) {
-    errorMessage.value = '当前未配置后端接口地址（VITE_API_BASE_URL），离线体验模式下无法注册或登录。';
+    errorMessage.value = '当前页面为离线展示，请在本地开发环境使用注册或登录。';
     return;
   }
   const trimmedAccount = account.value.trim();
@@ -166,7 +166,7 @@ onMounted(() => {
         <h2 id="auth-heading" class="sr-only">{{ mode === 'login' ? '账号登录' : '新用户注册' }}</h2>
 
         <p v-if="isDemoMode" class="soft-note auth-demo-note">
-          当前未配置 <code>VITE_API_BASE_URL</code>，处于离线演示模式。部署或本地启动后端后即可使用注册与登录。
+          当前页面为离线展示。注册、登录和账号管理请在本地开发环境使用。
         </p>
 
         <form class="auth-form" @submit.prevent="submitForm">

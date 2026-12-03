@@ -2,15 +2,18 @@ package com.peng.tingshu.payment.config;
 
 import com.wechat.pay.java.core.RSAAutoCertificateConfig;
 import lombok.Data;
+import com.peng.tingshu.common.execption.GuiguException;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.util.StringUtils;
 
 @Configuration
 @ConfigurationProperties(prefix="wechat.v3pay") //读取节点
 @Data
 public class WxPayV3Config {
 
+    private boolean enabled;
+    private volatile RSAAutoCertificateConfig sdkConfig;
     private String appid;
     /** 商户号 */
     public String merchantId;
@@ -23,14 +26,25 @@ public class WxPayV3Config {
     /** 回调地址 */
     private String notifyUrl;
 
-	@Bean
     public RSAAutoCertificateConfig getConfig(){
-        return new RSAAutoCertificateConfig.Builder()
-                        .merchantId(this.getMerchantId()) // 商户id
-                        .privateKeyFromPath(this.getPrivateKeyPath()) // 商户证书
-                        .merchantSerialNumber(this.getMerchantSerialNumber()) // 商户证书的序列号
-                        .apiV3Key(this.getApiV3key()) // 微信APIV3的密钥
-                        .build();
+        if (!enabled || !StringUtils.hasText(appid) || !StringUtils.hasText(merchantId)
+                || !StringUtils.hasText(privateKeyPath) || !StringUtils.hasText(merchantSerialNumber)
+                || !StringUtils.hasText(apiV3key) || !StringUtils.hasText(notifyUrl)) {
+            throw new GuiguException(503, "微信支付暂未启用或商户配置不完整");
+        }
+        if (sdkConfig == null) {
+            synchronized (this) {
+                if (sdkConfig == null) {
+                    sdkConfig = new RSAAutoCertificateConfig.Builder()
+                            .merchantId(merchantId)
+                            .privateKeyFromPath(privateKeyPath)
+                            .merchantSerialNumber(merchantSerialNumber)
+                            .apiV3Key(apiV3key)
+                            .build();
+                }
+            }
+        }
+        return sdkConfig;
     }
 
 }

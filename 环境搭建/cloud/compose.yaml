@@ -1,0 +1,137 @@
+name: bookworm-middleware
+
+x-defaults: &defaults
+  restart: "no"
+  networks: [middleware]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  mysql:
+    <<: *defaults
+    image: mysql:8.0.30
+    mem_limit: 1024m
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?required}
+      MYSQL_USER: bookworm
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?required}
+      MYSQL_DATABASE: tingshu_user
+      TZ: Asia/Shanghai
+    command: ["--innodb-buffer-pool-size=256M", "--max-connections=150", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    ports: ["127.0.0.1:3307:3306"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  redis:
+    <<: *defaults
+    image: redis:7.0.10
+    mem_limit: 384m
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
+    command: ["sh", "-c", "umask 077; printf 'bind 0.0.0.0\nprotected-mode yes\nappendonly yes\nappendfsync everysec\ndir /data\nmaxmemory 256mb\nmaxmemory-policy noeviction\nrequirepass %s\n' \"$$REDIS_PASSWORD\" >/tmp/bookworm-redis.conf; exec redis-server /tmp/bookworm-redis.conf"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: ["redis-data:/data"]
+
+  mongodb:
+    <<: *defaults
+    image: mongo:4.2.5
+    mem_limit: 512m
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: bookworm
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?required}
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+    ports: ["127.0.0.1:27017:27017"]
+    volumes: ["mongodb-data:/data/db"]
+
+  rabbitmq:
+    <<: *defaults
+    image: rabbitmq:3.12.0-management
+    mem_limit: 512m
+    environment:
+      RABBITMQ_DEFAULT_USER: bookworm
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?required}
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 2:2"
+    ports: ["127.0.0.1:5672:5672", "127.0.0.1:15672:15672"]
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ../rabbitmq_delayed_message_exchange-3.12.0.ez:/opt/rabbitmq/plugins/rabbitmq_delayed_message_exchange-3.12.0.ez:ro
+    command: ["sh", "-c", "rabbitmq-plugins enable --offline rabbitmq_delayed_message_exchange && exec rabbitmq-server"]
+
+  nacos:
+    <<: *defaults
+    image: nacos/nacos-server:v2.1.1
+    mem_limit: 768m
+    environment:
+      MODE: standalone
+      SPRING_DATASOURCE_PLATFORM: mysql
+      MYSQL_SERVICE_HOST: mysql
+      MYSQL_SERVICE_PORT: "3306"
+      MYSQL_SERVICE_DB_NAME: nacos_config
+      MYSQL_SERVICE_USER: bookworm
+      MYSQL_SERVICE_PASSWORD: ${MYSQL_PASSWORD:?required}
+      MYSQL_SERVICE_DB_PARAM: characterEncoding=utf8&connectTimeout=10000&socketTimeout=10000&useSSL=false&allowPublicKeyRetrieval=true
+      JVM_XMS: 256m
+      JVM_XMX: 384m
+      JVM_XMN: 128m
+      NACOS_AUTH_ENABLE: "false"
+    ports: ["127.0.0.1:8848:8848", "127.0.0.1:9848:9848"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    volumes: ["nacos-logs:/home/nacos/logs"]
+
+  minio:
+    <<: *defaults
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    mem_limit: 512m
+    environment:
+      MINIO_ROOT_USER: bookworm
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:?required}
+    command: ["server", "--console-address", ":9001", "/data"]
+    ports: ["127.0.0.1:29100:9000", "127.0.0.1:29101:9001"]
+    volumes: ["minio-data:/data"]
+
+  seata:
+    <<: *defaults
+    image: seataio/seata-server:1.7.1
+    mem_limit: 768m
+    environment:
+      SEATA_IP: 127.0.0.1
+      SEATA_PORT: "8091"
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?required}
+      SEATA_CONSOLE_PASSWORD: ${SEATA_CONSOLE_PASSWORD:?required}
+      SEATA_JWT_SECRET: ${SEATA_JWT_SECRET:?required}
+      JVM_XMS: 128m
+      JVM_XMX: 256m
+      JVM_XSS: 256k
+      JVM_MaxDirectMemorySize: 128m
+      JVM_MaxMetaspaceSize: 192m
+    ports: ["127.0.0.1:8091:8091", "127.0.0.1:7091:7091"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    volumes:
+      - ./seata/application.yml:/seata-server/resources/application.yml:ro
+      - seata-logs:/seata-server/logs
+
+networks:
+  middleware:
+
+volumes:
+  mysql-data:
+  redis-data:
+  mongodb-data:
+  rabbitmq-data:
+  nacos-logs:
+  minio-data:
+  seata-logs:
