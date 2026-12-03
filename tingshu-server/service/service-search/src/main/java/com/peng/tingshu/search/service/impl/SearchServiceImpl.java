@@ -165,6 +165,18 @@ public class SearchServiceImpl implements SearchService {
     @Override
     public AlbumSearchResponseVo search(AlbumIndexQuery albumIndexQuery) {
 
+        if (albumIndexQuery.getPageNo() == null || albumIndexQuery.getPageNo() < 1
+                || albumIndexQuery.getPageSize() == null || albumIndexQuery.getPageSize() < 1
+                || albumIndexQuery.getPageSize() > 100
+                || (long) albumIndexQuery.getPageNo() * albumIndexQuery.getPageSize() > 10000
+                || (StringUtils.hasText(albumIndexQuery.getOrder()) && !albumIndexQuery.getOrder().matches("[123]:(asc|desc)"))) {
+            throw new GuiguException(400, "搜索分页或排序参数无效");
+        }
+        if (albumIndexQuery.getAttributeList() != null && (albumIndexQuery.getAttributeList().size() > 20
+                || albumIndexQuery.getAttributeList().stream().anyMatch(attribute -> attribute == null || !attribute.matches("[0-9]+:[0-9]+")))) {
+            throw new GuiguException(400, "搜索属性格式无效");
+        }
+
         // 1.构建带条件的查询dsl语句
         SearchRequest searchRequest = buildSearchDsl(albumIndexQuery);
 
@@ -196,6 +208,7 @@ public class SearchServiceImpl implements SearchService {
             boolQueryBuilder.should(qb -> qb.match(mqb -> mqb.field("albumTitle").query(keyword)));
             boolQueryBuilder.should(qb -> qb.match(mqb -> mqb.field("albumIntro").query(keyword)));
             boolQueryBuilder.should(qb -> qb.match(mqb -> mqb.field("announcerName").query(keyword)));
+            boolQueryBuilder.minimumShouldMatch("1");
         }
 
         // 3.2 判断分类id
@@ -247,7 +260,7 @@ public class SearchServiceImpl implements SearchService {
         // boolQuery得到Query对象
         Query query = boolQuery._toQuery();
 
-        searchBuilder.index("albuminfo").query(query);
+        searchBuilder.index("albuminfo").query(query).trackTotalHits(total -> total.enabled(true));
 
         //============================基本条件的dsl语句编写完毕===============================
 
@@ -261,7 +274,9 @@ public class SearchServiceImpl implements SearchService {
         String order = albumIndexQuery.getOrder();
 
         // 先按匹配度(_score)降序排序
-        searchBuilder.sort(sob -> sob.score(sfsb -> sfsb.order(SortOrder.Desc)));
+        if (!StringUtils.hasText(order) && StringUtils.hasText(keyword)) {
+            searchBuilder.sort(sob -> sob.score(sfsb -> sfsb.order(SortOrder.Desc)));
+        }
 
         if (!StringUtils.isEmpty(order)) {
             String[] split = order.split(":");
@@ -284,6 +299,7 @@ public class SearchServiceImpl implements SearchService {
         } else {  // 默认热度值降序排序
             searchBuilder.sort(sob -> sob.field(fsb -> fsb.field("hotScore").order(SortOrder.Desc)));
         }
+        searchBuilder.sort(sort -> sort.field(field -> field.field("id").order(SortOrder.Asc)));
 
         // 3.6 组合高亮
         searchBuilder.highlight(hb -> hb.fields("albumTitle", hfb -> hfb.preTags("<font style='color:red'>").postTags("</font>")));

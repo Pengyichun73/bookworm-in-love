@@ -19,6 +19,29 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/inner/searchinfo")
 public class SearchInfoRpcController {
     @Autowired
+    private com.peng.tingshu.album.client.AlbumInfoFeignClient albums;
+    @Autowired
+    private co.elastic.clients.elasticsearch.ElasticsearchClient elasticsearch;
+    @Autowired
+    private org.springframework.data.redis.core.StringRedisTemplate redis;
+
+    @PutMapping("/refreshPurchase/{albumId}")
+    public Result refreshPurchase(@org.springframework.web.bind.annotation.PathVariable Long albumId) throws java.io.IOException {
+        var stats = albums.getAlbumStat(albumId);
+        if (stats == null || !Integer.valueOf(200).equals(stats.getCode()) || stats.getData() == null) {
+            throw new com.peng.tingshu.common.execption.GuiguException(503, "购买统计读取失败");
+        }
+        if (elasticsearch.exists(request -> request.index("albuminfo").id(albumId.toString())).value()) {
+            int count = stats.getData().getBuyStatNum();
+            elasticsearch.update(request -> request.index("albuminfo").id(albumId.toString())
+                    .script(script -> script.inline(inline -> inline.lang("painless")
+                            .source("if (ctx._source.buyStatNum == null || ctx._source.buyStatNum < params.count) { ctx._source.buyStatNum = params.count; }")
+                            .params("count", co.elastic.clients.json.JsonData.of(count)))), Object.class);
+        }
+        redis.delete(com.peng.tingshu.common.constant.RedisConstant.ALBUM_INFO_PREFIX + albumId);
+        return Result.ok();
+    }
+    @Autowired
     private ItemService itemService;
 
     @PutMapping("/preRankingToCache")

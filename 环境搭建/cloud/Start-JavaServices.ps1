@@ -1,6 +1,6 @@
 param(
     [ValidateSet('server-gateway', 'service-user', 'service-album', 'service-search', 'service-order', 'service-account', 'service-dispatch', 'service-payment', 'service-live', 'service-ai')]
-    [string[]]$Services = @('service-user', 'service-album', 'service-account', 'service-search', 'service-order', 'service-payment', 'service-live', 'service-ai', 'service-dispatch', 'server-gateway'),
+    [string[]]$Services = @('service-user', 'service-album', 'service-account', 'service-search', 'service-order', 'service-payment', 'service-ai', 'service-dispatch', 'server-gateway'),
     [ValidateRange(10, 600)]
     [int]$StartupTimeoutSeconds = 90
 )

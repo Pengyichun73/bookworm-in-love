@@ -7,6 +7,10 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class SearchDegradeFeignClient implements SearchFeignClient {
+    @Override
+    public Result refreshPurchase(Long albumId) {
+        return Result.fail();
+    }
 
     @Override
     public Result<Boolean> preRankingToCache() {

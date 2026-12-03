@@ -15,6 +15,10 @@ import java.util.List;
 
 @Component
 public class AlbumInfoDegradeFeignClient implements AlbumInfoFeignClient {
+    @Override
+    public Result<Long> recordPurchase(com.peng.tingshu.vo.user.UserPaidRecordVo record) {
+        return Result.fail();
+    }
 
     @Override
     public Result<AlbumInfo> getAlbumInfoAndAttrValue(Long albumId) {

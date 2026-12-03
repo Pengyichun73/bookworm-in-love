@@ -19,6 +19,14 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/inner/accountinfo")
 public class UserAccountRpcController {
     @Autowired
+    private com.peng.tingshu.account.service.BalancePaymentService balancePayments;
+
+    @PostMapping("/payBalance")
+    public Result payBalance(@RequestBody AccountLockVo request) {
+        balancePayments.pay(request);
+        return Result.ok();
+    }
+    @Autowired
     private UserAccountService userAccountService;
 
     @Autowired

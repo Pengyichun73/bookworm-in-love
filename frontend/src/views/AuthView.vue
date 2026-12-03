@@ -119,7 +119,7 @@ onMounted(() => {
       <div class="auth-editorial">
         <span class="eyebrow">YOUR OWN LISTENING ROOM</span>
         <h1>把喜欢的声音，<br />留在你的书架。</h1>
-        <p class="auth-subtitle">网页端统一账号体系，摆脱小程序依赖，同步你的收藏书架、播放进度、直播互动与客服记录。</p>
+        <p class="auth-subtitle">使用网页账号同步收藏书架、播放进度、内容购买与客服记录。</p>
         <div class="auth-features">
           <article class="auth-feature-row">
             <span class="auth-feature-icon"><AppIcon name="Library" :size="18" /></span>
@@ -129,10 +129,10 @@ onMounted(() => {
             </div>
           </article>
           <article class="auth-feature-row">
-            <span class="auth-feature-icon"><AppIcon name="Radio" :size="18" /></span>
+              <span class="auth-feature-icon"><AppIcon name="Headphones" :size="18" /></span>
             <div>
-              <strong>直播间互动与连麦</strong>
-              <p>支持关注主播、直播间公聊与连麦申请审批。</p>
+                <strong>余额购买与会员收听</strong>
+                <p>专辑、单集与会员购买记录均保存在你的账号中。</p>
             </div>
           </article>
           <article class="auth-feature-row">

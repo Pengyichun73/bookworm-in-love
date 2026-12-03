@@ -5,9 +5,8 @@ import AlbumView from './views/AlbumView.vue';
 import LibraryView from './views/LibraryView.vue';
 import StudioView from './views/StudioView.vue';
 import AccountView from './views/AccountView.vue';
-import LiveListView from './views/LiveListView.vue';
-import LiveRoomView from './views/LiveRoomView.vue';
-import LiveCreateView from './views/LiveCreateView.vue';
+import LiveUnavailableView from './views/LiveUnavailableView.vue';
+import CheckoutView from './views/CheckoutView.vue';
 import AuthView from './views/AuthView.vue';
 import AuthCallbackView from './views/AuthCallbackView.vue';
 
@@ -23,9 +22,8 @@ export default createRouter({
     { path: '/library', component: LibraryView, meta: { title: '我的书架' } },
     { path: '/history', component: LibraryView, meta: { title: '最近收听' } },
     { path: '/studio', component: StudioView, meta: { title: '创作中心' } },
-    { path: '/live', component: LiveListView, meta: { title: '直播电台' } },
-    { path: '/live/create', component: LiveCreateView, meta: { title: '创建直播间' } },
-    { path: '/live/:id', component: LiveRoomView, meta: { title: '直播间' } },
+    { path: '/live/:pathMatch(.*)*', component: LiveUnavailableView, meta: { title: '直播已停用' } },
+    { path: '/checkout', component: CheckoutView, meta: { title: '余额结算' } },
     { path: '/login', component: AuthView, meta: { title: '账号登录' } },
     { path: '/register', component: AuthView, meta: { title: '注册账号' } },
     { path: '/auth/callback', component: AuthCallbackView, meta: { title: '扫码登录验证' } },

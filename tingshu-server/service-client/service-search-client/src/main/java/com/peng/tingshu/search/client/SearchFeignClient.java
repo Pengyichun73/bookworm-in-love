@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.PutMapping;
  */
 @FeignClient(value = "service-search", fallback = SearchDegradeFeignClient.class, path = "/api/inner/searchinfo")
 public interface SearchFeignClient {
+    @PutMapping("/refreshPurchase/{albumId}")
+    Result refreshPurchase(@org.springframework.web.bind.annotation.PathVariable("albumId") Long albumId);
 
     @PutMapping("/preRankingToCache")
     Result<Boolean> preRankingToCache();

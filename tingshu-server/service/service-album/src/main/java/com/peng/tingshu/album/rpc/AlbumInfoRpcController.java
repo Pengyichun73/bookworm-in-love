@@ -20,6 +20,13 @@ import java.util.List;
 @RestController
 @RequestMapping("/rpc/inner/albuminfo")
 public class AlbumInfoRpcController {
+    @Autowired
+    private com.peng.tingshu.album.service.PurchaseStatisticsService purchaseStatistics;
+
+    @PostMapping("/recordPurchase")
+    public Result<Long> recordPurchase(@RequestBody com.peng.tingshu.vo.user.UserPaidRecordVo record) {
+        return Result.ok(purchaseStatistics.record(record));
+    }
 
     @Autowired
     private AlbumInfoService albumInfoService;

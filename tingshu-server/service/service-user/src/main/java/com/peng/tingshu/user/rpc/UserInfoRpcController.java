@@ -20,6 +20,14 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/inner/userinfo")
 public class UserInfoRpcController {
+    @Autowired
+    private com.peng.tingshu.user.service.MqOpsService paidRecords;
+
+    @org.springframework.web.bind.annotation.PostMapping("/fulfillPaidOrder")
+    public Result fulfillPaidOrder(@org.springframework.web.bind.annotation.RequestBody com.peng.tingshu.vo.user.UserPaidRecordVo record) {
+        paidRecords.listenUserPiedRecord(record);
+        return Result.ok();
+    }
 
 
     @Autowired

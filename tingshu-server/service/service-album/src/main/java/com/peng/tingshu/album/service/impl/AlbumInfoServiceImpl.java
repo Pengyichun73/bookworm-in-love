@@ -63,6 +63,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 	@Override
 	@Transactional(rollbackFor = Exception.class)
 	public Long saveAlbumInfo(AlbumInfoVo albumInfoVo) {
+		validatePricing(albumInfoVo);
 		//1.保存专辑的基本信息
 		//入库 tingshu_album(ablum_info 和 album_attribute_value)
 		Long userId = AuthContextHolder.getUserId();
@@ -77,7 +78,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 		String payType = albumInfoVo.getPayType();
 		if(!SystemConstant.ALBUM_PAY_TYPE_FREE.equals(payType)) {
 			//默认设置这个专辑可试听5集
-			albumInfo.setTracksForFree(5);
+			albumInfo.setTracksForFree(albumInfoVo.getTracksForFree() == null ? 5 : Math.max(0, albumInfoVo.getTracksForFree()));
 		}
 
 		int insert = albumInfoMapper.insert(albumInfo);
@@ -145,9 +146,32 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 		return albumInfo;
 	}
 
+	private void validatePricing(AlbumInfoVo request) {
+		if (request.getPayType() == null || !List.of("0101", "0102", "0103").contains(request.getPayType())) {
+			throw new GuiguException(400, "收听方式无效");
+		}
+		if (request.getTracksForFree() != null && request.getTracksForFree() < 0) {
+			throw new GuiguException(400, "试听集数不能为负数");
+		}
+		if (!"0101".equals(request.getPayType())) {
+			if (request.getPriceType() == null || !List.of("0201", "0202").contains(request.getPriceType())
+					|| request.getPrice() == null || request.getPrice().signum() <= 0 || request.getPrice().scale() > 2
+					|| request.getPrice().compareTo(new BigDecimal("9999.99")) > 0) {
+				throw new GuiguException(400, "付费内容价格或计价方式无效");
+			}
+			for (BigDecimal discount : java.util.Arrays.asList(request.getDiscount(), request.getVipDiscount())) {
+				if (discount != null && discount.compareTo(BigDecimal.valueOf(-1)) != 0
+						&& (discount.compareTo(new BigDecimal("0.1")) < 0 || discount.compareTo(BigDecimal.TEN) > 0)) {
+					throw new GuiguException(400, "折扣范围无效");
+				}
+			}
+		}
+	}
+
 	@Transactional(rollbackFor = Exception.class)
 	@Override
 	public void updateAlbumInfo(Long albumId, AlbumInfoVo albumInfoVo) {
+		validatePricing(albumInfoVo);
 		AlbumInfo ownedAlbum = albumInfoMapper.selectById(albumId);
 		if (ownedAlbum == null) { throw new GuiguException(404, "专辑不存在"); }
 		contentPermissionService.requireOwnerOrAdmin(ownedAlbum.getUserId());
@@ -173,7 +197,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 			albumInfo.setDiscount(new BigDecimal("-1.00"));
 			albumInfo.setTracksForFree(0);
 		} else {
-			albumInfo.setTracksForFree(5);
+			albumInfo.setTracksForFree(albumInfoVo.getTracksForFree() == null ? 5 : albumInfoVo.getTracksForFree());
 		}
 		int i = albumInfoMapper.updateById(albumInfo);
 		log.info("修改专辑的基本信息{}", i > 0 ? "success" : "fail");

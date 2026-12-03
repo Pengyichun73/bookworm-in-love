@@ -52,7 +52,7 @@
         FROM `track_info`
         INNER JOIN track_stat
         ON track_info.id=track_stat.track_id
-        WHERE album_id=#{albumId} AND track_info.is_deleted=0
+        WHERE album_id=#{albumId} AND track_info.is_deleted=0 AND track_info.is_open='1'
         GROUP BY track_info.id
         ORDER BY track_info.order_num
     </select>

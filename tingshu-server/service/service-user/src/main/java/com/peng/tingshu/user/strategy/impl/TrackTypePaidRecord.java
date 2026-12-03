@@ -42,8 +42,7 @@ public class TrackTypePaidRecord implements ProcessPaidRecord {
         LambdaQueryWrapper<UserPaidTrack> queryWrapper = new LambdaQueryWrapper<>();
         queryWrapper.eq(UserPaidTrack::getOrderNo, orderNo);
         queryWrapper.eq(UserPaidTrack::getUserId, userId);
-        UserPaidTrack userPaidTrack = userPaidTrackService.getOne(queryWrapper);
-        if (userPaidTrack != null) {
+        if (userPaidTrackService.count(queryWrapper) > 0) {
             log.error("该声音类型的流水已经记录过");
             return;
         }

@@ -21,6 +21,9 @@ import java.util.Map;
  */
 @FeignClient(value = "service-user", fallback = UserInfoDegradeFeignClient.class, path = "/api/inner/userinfo")
 public interface UserInfoFeignClient {
+    @org.springframework.web.bind.annotation.PostMapping("/fulfillPaidOrder")
+    Result fulfillPaidOrder(@org.springframework.web.bind.annotation.RequestBody com.peng.tingshu.vo.user.UserPaidRecordVo record);
+
 
     @GetMapping("/isContentAdmin/{userId}")
     Result<Boolean> isContentAdmin(@PathVariable("userId") Long userId);

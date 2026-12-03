@@ -22,6 +22,14 @@ import java.math.BigDecimal;
 @RequestMapping("api/account/userAccount")
 @SuppressWarnings({"unchecked", "rawtypes"})
 public class UserAccountApiController {
+    @Autowired
+    private com.peng.tingshu.account.service.BalancePaymentService balancePayments;
+
+    @GetMapping("/summary")
+    @TingshuLogin
+    public Result summary() {
+        return Result.ok(balancePayments.summary(AuthContextHolder.getUserId()));
+    }
 
 	@Autowired
 	private UserAccountService userAccountService;

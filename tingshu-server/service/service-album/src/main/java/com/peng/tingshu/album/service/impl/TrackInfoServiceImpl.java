@@ -265,11 +265,20 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		// 3.判断当前买的声音是本集还是其它集
 		if (trackCount == 0) {
 			// 本集
-			result.add(trackInfo);
+			Result<Map<Long, String>> paid = userInfoFeignClient.getUserPaidAlbumTrack(userId, albumId);
+			if (paid == null || paid.getData() == null) {
+				throw new GuiguException(503, "购买权限查询暂不可用");
+			}
+			if (!paid.getData().containsKey(trackId) && "1".equals(trackInfo.getIsOpen())
+					&& trackInfo.getOrderNum() > (albumInfo.getTracksForFree() == null ? 0 : albumInfo.getTracksForFree())) {
+				result.add(trackInfo);
+			}
 		} else {
 			// 其它集
 			LambdaQueryWrapper<TrackInfo> trackWrapper = new LambdaQueryWrapper<>();
 			trackWrapper.eq(TrackInfo::getAlbumId, albumId);
+			trackWrapper.eq(TrackInfo::getIsOpen, "1");
+			trackWrapper.gt(TrackInfo::getOrderNum, albumInfo.getTracksForFree() == null ? 0 : albumInfo.getTracksForFree());
 			// 添加查询条件：筛选出序列号（orderNum）大于当前声音序列号的记录
 			trackWrapper.gt(TrackInfo::getOrderNum, trackInfo.getOrderNum());
 			// 添加排序条件：按照序列号（orderNum）升序排序
@@ -279,6 +288,9 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 
 			// 获取当前用户在此专辑购买了哪些声音
 			Result<Map<Long, String>> userPaidAlbumTrack = userInfoFeignClient.getUserPaidAlbumTrack(userId, albumId);
+			if (userPaidAlbumTrack == null || !Integer.valueOf(200).equals(userPaidAlbumTrack.getCode()) || userPaidAlbumTrack.getData() == null) {
+				throw new GuiguException(503, "购买权限查询暂不可用");
+			}
 			Map<Long, String> data = userPaidAlbumTrack.getData();
 			Set<Long> paidTrackIds = new HashSet<>(data.keySet());
 
@@ -345,20 +357,17 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		Integer tracksForFree = albumInfo.getTracksForFree(); // 免费声音的集数
 		Long userId = AuthContextHolder.getUserId();
 
-		switch(payType){
-			case "0101":
-				result = pageParam;
-				break;
-			case "0102":
-				// 处理 vip免费
-				result = dealAlbumPayTypeVip(albumId, userId, priceType, tracksForFree, pageParam);
-				break;
-			case "0103":
-				// 处理 付费
-				result = dealAlbumPayTypeNeedPay(albumId, userId, priceType, tracksForFree, pageParam);
+		if ("0101".equals(payType) || albumInfo.getUserId().equals(userId)) {
+			return pageParam;
 		}
-
-		return result;
+		if (userId != null) {
+			return "0102".equals(payType)
+					? dealAlbumPayTypeVip(albumId, userId, priceType, tracksForFree == null ? 0 : tracksForFree, pageParam)
+					: getReallyShowAlbumTrackList(albumId, userId, priceType, tracksForFree == null ? 0 : tracksForFree, pageParam);
+		}
+		int freeCount = tracksForFree == null ? 0 : tracksForFree;
+		pageParam.getRecords().forEach(track -> track.setIsShowPaidMark(track.getOrderNum() > freeCount));
+		return pageParam;
 	}
 
 	/**

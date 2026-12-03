@@ -83,7 +83,7 @@ public class VipTypePaidRecord implements ProcessPaidRecord {
             instance.setTime(new Date());
         } else {
             // 是vip(过期了)
-            if (vipExpireTime.before(new Date())) {
+            if (vipExpireTime == null || vipExpireTime.before(new Date())) {
                 instance.setTime(new Date());
             } else {
                 // 是vip(没过期)

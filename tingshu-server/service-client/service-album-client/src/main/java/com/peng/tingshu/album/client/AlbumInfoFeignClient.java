@@ -25,6 +25,8 @@ import java.util.List;
  */
 @FeignClient(value = "service-album", fallback = AlbumInfoDegradeFeignClient.class, path = "/rpc/inner/albuminfo")
 public interface AlbumInfoFeignClient {
+    @PostMapping("/recordPurchase")
+    Result<Long> recordPurchase(@RequestBody com.peng.tingshu.vo.user.UserPaidRecordVo record);
 
     @GetMapping("/getAlbumInfoAndAttrValue/{albumId}")
     Result<AlbumInfo> getAlbumInfoAndAttrValue(@PathVariable(value = "albumId") Long albumId);

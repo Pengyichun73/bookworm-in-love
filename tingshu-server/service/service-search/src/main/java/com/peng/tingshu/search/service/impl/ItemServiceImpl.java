@@ -143,6 +143,9 @@ public class ItemServiceImpl implements ItemService {
         CompletableFuture<AlbumInfo> albumTask = CompletableFuture.supplyAsync(() -> {
             AlbumInfo albumInfo = albumInfoFeignClient.getAlbumInfoAndAttrValue(albumId).getData();
             Assert.notNull(albumInfo, "远程调用专辑微服务获取专辑信息失败");
+            if (!"1".equals(albumInfo.getIsOpen())) {
+                throw new GuiguException(400, "未公开专辑不能上架");
+            }
             BeanUtils.copyProperties(albumInfo, albumInfoIndex);
             albumInfoIndex.setCreateTime(albumInfo.getCreateTime());
             List<AttributeValueIndex> attributes = new ArrayList<>();
@@ -205,9 +208,12 @@ public class ItemServiceImpl implements ItemService {
     public void albumOffSale(Long albumId) {
         try {
             albumInfoIndexRepository.deleteById(albumId);
+            suggestIndexRepository.deleteById(albumId);
+            redisTemplate.delete(RedisConstant.ALBUM_INFO_PREFIX + albumId);
             log.info("专辑下架成功");
         } catch (Exception e) {
             log.error("专辑下架失败");
+            throw new GuiguException(503, "专辑下架失败，请稍后重试");
         }
     }
 
@@ -215,6 +221,7 @@ public class ItemServiceImpl implements ItemService {
     public void batchAlbumOffSale() {
         try {
             albumInfoIndexRepository.deleteAll();
+            suggestIndexRepository.deleteAll();
             log.info("专辑批量下架成功");
         } catch (Exception e) {
             log.error("专辑批量下架失败");

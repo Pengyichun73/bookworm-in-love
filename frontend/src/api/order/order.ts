@@ -1,6 +1,6 @@
 import Service from '../../utils/request'
 import {
-  ConsumeRecordInterface,
+  BalanceSummary, PaidOrder, ConsumeRecordInterface,
   InvestRecordInterface,
   OrderInterface,
   OrderRequestInterface,
@@ -12,6 +12,12 @@ import { PAY_WAY_MAP, WX_ORDER_TYPE_MAP } from "../../utils/constant"
 import { PageResponseInterface } from "../albums/interfaces"
 
 class CateGory extends Service {
+  getBalanceSummary() {
+    return this.get<BalanceSummary>({ url: '/api/account/userAccount/summary' })
+  }
+  getBalanceStatus(orderNo: string | number) {
+    return this.get<SubmitOrderInterface>({ url: `/api/order/orderInfo/balanceStatus/${orderNo}`, loading: false })
+  }
   /**
    * @description: 获取会员收费信息列表
    * @return {*}
@@ -116,7 +122,7 @@ class CateGory extends Service {
    * @param
    */
   queryOrdeList(params:{ page: number, limit: number }) {
-    return this.get({
+    return this.get<PageResponseInterface<PaidOrder[]>>({
       url: `/api/order/orderInfo/findUserPage/${params.page}/${params.limit}`,
       loading:true
     })
@@ -126,7 +132,7 @@ class CateGory extends Service {
    * @param
    */
   queryOrderInfo(orderNo: string) {
-    return this.get({
+    return this.get<PaidOrder>({
       url: `/api/order/orderInfo/getOrderInfo/${orderNo}`,
       loading:true
     })

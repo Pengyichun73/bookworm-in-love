@@ -14,6 +14,7 @@ export interface ListeningChapter {
   title: string;
   duration: number;
   mediaUrl?: string;
+  locked?: boolean;
 }
 
 export const categories = ['全部', '有声小说', '人文历史', '知识成长', '生活方式', '播客电台'];

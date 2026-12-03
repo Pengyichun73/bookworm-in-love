@@ -19,6 +19,9 @@ import org.springframework.web.bind.annotation.RequestBody;
  */
 @FeignClient(value = "service-account", fallback = UserAccountDegradeFeignClient.class, path = "/api/inner/accountinfo")
 public interface UserAccountFeignClient {
+    @PostMapping("/payBalance")
+    Result payBalance(@RequestBody AccountLockVo accountLockVo);
+
     @PostMapping("/checkAndLockAmount")
     Result<AccountLockResultVo> checkAndLockAmount(@RequestBody AccountLockVo accountLockVo);
 

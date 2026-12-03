@@ -48,6 +48,9 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
 		UserAccount userAccount = userAccountMapper.selectOne(wrapper);
 		return userAccount.getAvailableAmount();
 	}
+		if (userAccount == null) {
+			throw new GuiguException(503, "账户尚未初始化，请稍后重试");
+		}
 
 	// 场景：本质 1号用户 锁50元     数据库 1:50
 	// SQL1：检查余额

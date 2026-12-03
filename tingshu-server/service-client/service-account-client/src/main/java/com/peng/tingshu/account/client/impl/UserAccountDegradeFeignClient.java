@@ -10,6 +10,10 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class UserAccountDegradeFeignClient implements UserAccountFeignClient {
+    @Override
+    public Result payBalance(AccountLockVo accountLockVo) {
+        return Result.fail();
+    }
 
     @Override
     public Result<AccountLockResultVo> checkAndLockAmount(AccountLockVo accountLockVo) {

@@ -24,6 +24,14 @@ import java.util.Map;
 @RequestMapping("api/order/orderInfo")
 @SuppressWarnings({"unchecked", "rawtypes"})
 public class OrderInfoApiController {
+    @Autowired
+    private com.peng.tingshu.order.service.BalanceCheckoutService balanceCheckout;
+
+    @GetMapping("/balanceStatus/{orderNo}")
+    @TingshuLogin
+    public Result balanceStatus(@PathVariable String orderNo) {
+        return Result.ok(balanceCheckout.status(orderNo, AuthContextHolder.getUserId()));
+    }
 
 	@Autowired
 	private OrderInfoService orderInfoService;

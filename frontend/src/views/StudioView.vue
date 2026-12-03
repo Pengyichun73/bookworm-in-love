@@ -26,6 +26,10 @@ const coverFile = ref<File | null>(null);
 const audioFile = ref<File | null>(null);
 const coverUrl = ref('');
 const publicAlbum = ref(false);
+const payType = ref('0101');
+const priceType = ref('0202');
+const price = ref(1);
+const tracksForFree = ref(0);
 const selectedAlbumId = ref<number | ''>('');
 const trackTitle = ref('');
 const trackIntro = ref('');
@@ -103,7 +107,8 @@ async function createAlbum() {
     if (!coverUrl.value && coverFile.value) coverUrl.value = (await uploadService.upload<string>('/api/album/fileUpload', coverFile.value)).data;
     const response = await albumsService.addAlbum({
       albumTitle: draft.title.trim(), category3Id: Number(draft.category), albumIntro: draft.intro.trim(),
-      coverUrl: coverUrl.value, isOpen: publicAlbum.value ? '1' : '0', payType: '0101',
+      coverUrl: coverUrl.value, isOpen: publicAlbum.value ? '1' : '0', payType: payType.value,
+      ...(payType.value === '0101' ? {} : { priceType: priceType.value, price: price.value, discount: -1, vipDiscount: -1, tracksForFree: tracksForFree.value }),
       estimatedTrackCount: 1, albumAttributeValueVoList: [],
     });
     selectedAlbumId.value = Number(response.data);
@@ -160,6 +165,8 @@ onMounted(initialize);
         <header><h2>01 · 创建专辑</h2><span>{{ draft.savedAt ? '浏览器草稿已保存' : '从一个想法开始' }}</span></header>
         <label>专辑名称<input v-model="draft.title" required minlength="2" maxlength="100" placeholder="为你的声音专辑起个名字" /></label>
         <label>内容分类<select v-model="draft.category" required :disabled="!canWrite"><option disabled value="">选择实际三级分类</option><option v-for="category in categories" :key="category.id" :value="String(category.id)">{{ category.label }}</option></select></label>
+        <label>收听方式<select v-model="payType" :disabled="!canWrite"><option value="0101">免费</option><option value="0102">VIP 免费</option><option value="0103">付费</option></select></label>
+        <template v-if="payType !== '0101'"><label>计价方式<select v-model="priceType"><option value="0202">整专辑购买</option><option value="0201">按集购买</option></select></label><label>原价（元）<input v-model.number="price" type="number" min="0.01" max="9999.99" step="0.01" required /></label><label>免费试听集数<input v-model.number="tracksForFree" type="number" min="0" step="1" required /></label></template>
         <label>专辑简介<textarea v-model="draft.intro" required maxlength="2000" rows="3" placeholder="介绍这张专辑的内容与听众" /></label>
         <label>专辑封面<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" :disabled="!canWrite || !!busy" @change="selectFile($event, 'cover')" /></label>
         <img v-if="coverUrl" :src="resolveMediaUrl(coverUrl)" alt="已上传封面" class="studio-cover" />
@@ -177,7 +184,7 @@ onMounted(initialize);
       </form>
       <section class="editor-panel"><header><h2>03 · 试听已保存的声音</h2><span>{{ savedTrackId ? `声音编号 ${savedTrackId}` : '选择已保存的声音试听' }}</span></header><button v-for="track in savedTracks" :key="track.id" class="studio-album" type="button" @click="previewTrack(track.id)"><strong>{{ track.title }}</strong><span>点击载入真实音频</span></button><audio v-if="previewUrl" ref="preview" :src="previewUrl" controls preload="metadata" class="studio-audio" @playing="onPreviewPlay" @pause="playing = false" @ended="playing = false" @error="error = '音频暂时无法加载，请检查媒体地址和网络。'"></audio><p v-else class="empty-copy">保存或选择声音后，这里显示真实音频播放器。</p><p v-if="previewUrl" class="soft-note">{{ playing ? '正在播放' : '点击播放器试听。上传成功不代表播放已经验证。' }}</p></section>
     </div>
-    <aside class="album-about"><span class="eyebrow">YOUR OWN LIBRARY</span><h2>我的专辑</h2><p v-if="!ownAlbums.length">{{ canWrite ? '还没有专辑，从左侧创建第一张。' : '登录后读取本人真实专辑。' }}</p><button v-for="album in ownAlbums" :key="album.id" class="studio-album" @click="selectedAlbumId = album.id"><strong>{{ album.title }}</strong><span>{{ album.count }} 个声音 · 选择上传</span></button><div class="about-divider"></div><p>普通用户只能管理自己的专辑与声音。超级管理员权限由服务端校验，注册时不能自行申请。</p><p class="soft-note">本轮仅提供免费内容创作；不模拟审核、收益或付费成功。</p></aside>
+    <aside class="album-about"><span class="eyebrow">YOUR OWN LIBRARY</span><h2>我的专辑</h2><p v-if="!ownAlbums.length">{{ canWrite ? '还没有专辑，从左侧创建第一张。' : '登录后读取本人真实专辑。' }}</p><button v-for="album in ownAlbums" :key="album.id" class="studio-album" @click="selectedAlbumId = album.id"><strong>{{ album.title }}</strong><span>{{ album.count }} 个声音 · 选择上传</span></button><div class="about-divider"></div><p>普通用户只能管理自己的专辑与声音。超级管理员权限由服务端校验，注册时不能自行申请。</p><p class="soft-note">支持免费、VIP 免费与余额购买；不模拟审核或创作收益。</p></aside>
   </div>
 </template>
 

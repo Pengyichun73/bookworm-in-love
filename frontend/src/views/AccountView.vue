@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { order } from '../api';
-import type { VipSettingInterface } from '../api/order/interfaces';
+import type { BalanceSummary, ConsumeRecordInterface, PaidOrder, VipSettingInterface } from '../api/order/interfaces';
 import { isDemoMode } from '../config';
 import { useLibraryStore } from '../stores/library';
 import { usePlayerStore } from '../stores/player';
@@ -16,13 +16,21 @@ const player = usePlayerStore();
 const auth = useAuthStore();
 const plans = ref<VipSettingInterface[]>([]);
 const status = ref('');
+const wallet = ref<BalanceSummary | null>(null);
+const consumes = ref<ConsumeRecordInterface[]>([]);
+const orders = ref<PaidOrder[]>([]);
+const page = ref(1);
+const pages = ref(0);
+const loading = ref(false);
+const money = (value: number) => Number(value).toFixed(2);
+const vipActive = computed(() => Boolean(auth.profile?.isVip && auth.profile?.vipExpireTime && new Date(auth.profile.vipExpireTime).getTime() > Date.now()));
 const profileForm = ref({ nickname: '', avatarUrl: '', intro: '' });
 const passwordForm = ref({ currentPassword: '', newPassword: '', confirmPassword: '' });
 const profileMessage = ref('');
 const passwordMessage = ref('');
 const isSettings = computed(() => route.path === '/settings');
 const title = computed(() => String(route.meta.title || '个人中心'));
-const accountLinks = [{ title: '我的书架', subtitle: '管理收藏与订阅专辑', icon: 'Library', to: '/library' }, { title: '最近收听', subtitle: '从上次停下的位置继续', icon: 'History', to: '/history' }, { title: '我的订单', subtitle: '查看订单与订阅记录', icon: 'BookOpen', to: '/orders' }, { title: '会员中心', subtitle: '查看会员方案说明', icon: 'Headphones', to: '/membership' }, { title: '我的钱包', subtitle: '真实余额与充值待接入', icon: 'User', to: '/wallet' }, { title: '设置', subtitle: '调整网页收听偏好', icon: 'Settings', to: '/settings' }];
+const accountLinks = [{ title: '我的书架', subtitle: '管理收藏与订阅专辑', icon: 'Library', to: '/library' }, { title: '最近收听', subtitle: '从上次停下的位置继续', icon: 'History', to: '/history' }, { title: '我的订单', subtitle: '查看购买与订单记录', icon: 'BookOpen', to: '/orders' }, { title: '会员中心', subtitle: '使用余额开通或续费会员', icon: 'Headphones', to: '/membership' }, { title: '我的钱包', subtitle: '查看真实余额与消费流水', icon: 'User', to: '/wallet' }, { title: '设置', subtitle: '调整网页收听偏好', icon: 'Settings', to: '/settings' }];
 
 watch(() => auth.profile, (current) => {
   if (current) {
@@ -65,14 +73,32 @@ async function handleLogout() {
   void router.push('/login');
 }
 
-watch(() => route.path, async () => {
+async function loadCommerce() {
   plans.value = [];
   status.value = '';
-  if (route.path === '/membership' && !isDemoMode) {
-    try { plans.value = (await order.getVipSettingList()).data; }
-    catch (failure) { status.value = failure instanceof Error ? failure.message : '会员方案暂时无法加载'; }
-  }
+  wallet.value = null; consumes.value = []; orders.value = []; pages.value = 0;
+  if (isDemoMode) return;
+  loading.value = true;
+  try {
+    if (route.path === '/membership' && auth.isAuthenticated) plans.value = (await order.getVipSettingList()).data;
+    if (auth.isAuthenticated && route.path === '/wallet') {
+      const [summary, records] = await Promise.all([order.getBalanceSummary(), order.getConsumeRecordList({ page: page.value, limit: 10 })]);
+      wallet.value = summary.data; consumes.value = records.data.records; pages.value = records.data.pages;
+    }
+    if (auth.isAuthenticated && route.path === '/orders') {
+      const result = await order.queryOrdeList({ page: page.value, limit: 10 });
+      orders.value = result.data.records; pages.value = result.data.pages;
+    }
+  } catch (failure) { status.value = failure instanceof Error ? failure.message : '账户数据暂时无法加载'; }
+  finally { loading.value = false; }
+}
+watch([() => route.path, () => auth.isAuthenticated], () => {
+  page.value = 1; void loadCommerce();
 }, { immediate: true });
+function changePage(next: number) {
+  if (loading.value) return;
+  page.value = next; void loadCommerce();
+}
 </script>
 
 <template>
@@ -86,10 +112,10 @@ watch(() => route.path, async () => {
         <h2>{{ auth.profile?.nickname || '欢迎，听书人' }}</h2>
         <p v-if="auth.isAuthenticated">
           {{ auth.profile?.username || auth.profile?.phoneMasked || `用户 #${auth.profile?.id}` }}
-          <span v-if="auth.profile?.isVip"> · VIP 会员</span>
+          <span v-if="vipActive"> · VIP 会员</span>
           <span v-if="auth.profile?.boundProviders?.length"> · 已绑定 {{ auth.profile.boundProviders.join(' / ') }}</span>
         </p>
-        <p v-else>{{ isDemoMode ? '当前为离线演示，本地书架保存在当前浏览器。' : '登录后可同步书架、直播互动与客服查询。' }}</p>
+        <p v-else>{{ isDemoMode ? '当前为离线演示，本地书架保存在当前浏览器。' : '登录后可同步书架、购买内容与客服查询。' }}</p>
       </div>
       <div class="profile-actions">
         <template v-if="auth.isAuthenticated">
@@ -121,6 +147,24 @@ watch(() => route.path, async () => {
     </div>
     <div class="account-link-grid"><RouterLink v-for="item in accountLinks" :key="item.to" :to="item.to"><AppIcon :name="item.icon" :size="25" /><div><h3>{{ item.title }}</h3><p>{{ item.subtitle }}</p></div><AppIcon name="ChevronRight" :size="17" /></RouterLink></div>
   </template>
-  <template v-else-if="route.path === '/membership'"><section class="membership-banner"><span class="eyebrow">MORE ROOM FOR GOOD STORIES</span><h2>让每一段好声音，<br />都值得期待。</h2><p>会员方案将在内容服务接通后展示。当前不会生成付款二维码或发起真实支付。</p><button class="primary-button" @click="library.notify('支付流程已保留，商户与网页支付尚未配置。')">了解当前支付状态<AppIcon name="ArrowRight" :size="17" /></button></section><p v-if="status" class="error-panel">{{ status }}</p><div v-if="plans.length" class="membership-plans"><article v-for="plan in plans" :key="plan.id"><h3>{{ plan.name }}</h3><strong>¥{{ plan.discountPrice }}</strong><p>{{ plan.intro }}</p><button class="secondary-button" @click="library.notify('当前尚未启用真实支付。')">支付暂未开放</button></article></div></template>
-  <section v-else class="empty-state account-empty"><AppIcon :name="route.path === '/live' ? 'Radio' : route.path === '/wallet' ? 'User' : 'BookOpen'" :size="44" /><h2>{{ route.path === '/orders' ? '你的每一次选择，都值得被认真记录' : route.path === '/wallet' ? '钱包服务尚未连接' : '直播电台正在准备中' }}</h2><p>{{ route.path === '/orders' ? '连接真实账号服务后，这里会显示你的订单，不会使用演示订单代替。' : route.path === '/wallet' ? '当前不显示虚构余额，也不会发起充值。' : '当前工作区尚未提供完整直播服务，页面不模拟开播或实时在线人数。' }}</p><RouterLink class="primary-button" to="/">先去听听好声音<AppIcon name="ArrowRight" :size="17" /></RouterLink></section>
+  <template v-else-if="route.path === '/membership'">
+    <section class="membership-banner"><span class="eyebrow">MORE ROOM FOR GOOD STORIES</span><h2>{{ vipActive ? '继续你的会员时光' : '让每一段好声音，都值得期待。' }}</h2><p v-if="vipActive">会员有效期至 {{ auth.profile?.vipExpireTime }}</p><p>使用账户余额开通或续费。会员免费内容可直接收听，普通付费内容仍需单独购买。</p><p v-if="isDemoMode">当前为离线展示，不能购买。</p><RouterLink v-else-if="!auth.isAuthenticated" class="primary-button" to="/login?redirect=/membership">登录后查看会员方案</RouterLink></section>
+    <p v-if="status" class="error-panel">{{ status }}</p><div v-if="plans.length" class="membership-plans"><article v-for="plan in plans" :key="plan.id"><h3>{{ plan.name }}</h3><strong>¥{{ money(plan.discountPrice) }}</strong><p>{{ plan.serviceMonth }} 个月 · {{ plan.intro }}</p><RouterLink class="secondary-button" :to="{ path: '/checkout', query: { itemType: '1003', itemId: plan.id } }">{{ vipActive ? '余额续费' : '余额开通' }}</RouterLink></article></div>
+  </template>
+  <template v-else>
+    <p v-if="status" class="error-panel" role="alert">{{ status }}</p><p v-if="loading" class="loading-panel">正在加载账户记录…</p>
+    <section v-if="isDemoMode || !auth.isAuthenticated" class="empty-state"><AppIcon name="Lock" :size="36" /><h2>{{ isDemoMode ? '离线展示不读取账户数据' : '请先登录账号' }}</h2><p>余额、订单与消费流水均从当前登录账号读取。</p><RouterLink v-if="!isDemoMode" class="primary-button" to="/login">账号登录</RouterLink></section>
+    <template v-else>
+      <section v-if="wallet" class="settings-panel"><span class="eyebrow">AVAILABLE BALANCE</span><h2>{{ wallet.unlimited ? '超管测试额度 · 不限额' : `¥${money(wallet.availableAmount)}` }}</h2><p v-if="wallet.unlimited">实际余额 ¥{{ money(wallet.availableAmount) }}；使用测试额度购买时仍记录真实金额消费流水。</p><p class="soft-note">本版本不提供外部充值。消费明细保留订单号，可与订单核对。</p></section>
+      <section class="settings-panel"><h2>{{ route.path === '/wallet' ? '消费明细' : '我的订单' }}</h2>
+        <template v-if="route.path === '/wallet'"><article v-for="item in consumes" :key="item.id" class="setting-row commerce-row"><div><strong>{{ item.title }}</strong><p>{{ item.createTime }} · {{ item.orderNo }}</p></div><strong>−¥{{ money(item.amount) }}</strong></article><p v-if="!loading && !consumes.length">暂无消费流水。</p></template>
+        <template v-else><article v-for="item in orders" :key="item.id" class="setting-row commerce-row"><div><strong>{{ item.orderTitle }}</strong><p>{{ item.createTime }} · {{ item.orderStatusName }} · {{ item.payWayName }}</p><p>订单号：{{ item.orderNo }}</p></div><strong>¥{{ money(item.orderAmount) }}</strong></article><p v-if="!loading && !orders.length">暂无订单记录。</p></template>
+        <div v-if="pages > 1" class="profile-actions"><button class="secondary-button" :disabled="loading || page <= 1" @click="changePage(page - 1)">上一页</button><span>{{ page }} / {{ pages }}</span><button class="secondary-button" :disabled="loading || page >= pages" @click="changePage(page + 1)">下一页</button></div>
+      </section>
+    </template>
+  </template>
 </template>
+
+<style scoped>
+.commerce-row{gap:20px}.commerce-row>div{min-width:0}.commerce-row p{overflow-wrap:anywhere}.commerce-row>strong{white-space:nowrap}.membership-plans .secondary-button{display:inline-flex;margin-top:12px}
+</style>

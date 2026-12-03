@@ -25,8 +25,20 @@ public class MqOpsServiceImpl implements MqOpsService {
     @Autowired
     private Map<String, ProcessPaidRecord> diffItemTypeMap;
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
     @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void listenUserPiedRecord(UserPaidRecordVo userPaidRecordVo) {
+
+        if (userPaidRecordVo.getUserId() == null || userPaidRecordVo.getItemIdList() == null
+                || userPaidRecordVo.getItemIdList().isEmpty() || userPaidRecordVo.getOrderNo() == null) {
+            throw new com.peng.tingshu.common.execption.GuiguException(400, "权益记录参数无效");
+        }
+        if (jdbc.queryForList("SELECT id FROM user_info WHERE id=? AND is_deleted=0 FOR UPDATE", userPaidRecordVo.getUserId()).isEmpty()) {
+            throw new com.peng.tingshu.common.execption.GuiguException(404, "用户不存在");
+        }
 
         // 1.获取消息的内容
         // Long userId = userPaidRecordVo.getUserId();
@@ -43,6 +55,9 @@ public class MqOpsServiceImpl implements MqOpsService {
 
         // 根据Map中的key找打对应的处理器
         ProcessPaidRecord processPaidRecord = diffItemTypeMap.get(itemType);
+        if (processPaidRecord == null) {
+            throw new com.peng.tingshu.common.execption.GuiguException(400, "权益类型无效");
+        }
         // 根据找到的具体处理器 调用处理方法
         processPaidRecord.processDiffItemTypePaidRecord(userPaidRecordVo);
     }

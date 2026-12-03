@@ -16,7 +16,7 @@ const content = useContentStore();
 const auth = useAuthStore();
 const query = ref('');
 const searchInput = ref<HTMLInputElement>();
-const navigation = [{ label: '发现', to: '/', icon: 'Compass' }, { label: '分类', to: '/categories', icon: 'LayoutGrid' }, { label: '排行榜', to: '/ranking', icon: 'BarChart3' }, { label: '直播电台', to: '/live', icon: 'Radio' }];
+const navigation = [{ label: '发现', to: '/', icon: 'Compass' }, { label: '分类', to: '/categories', icon: 'LayoutGrid' }, { label: '排行榜', to: '/ranking', icon: 'BarChart3' }];
 const personal = [{ label: '我的书架', to: '/library', icon: 'Library' }, { label: '最近收听', to: '/history', icon: 'History' }, { label: '创作中心', to: '/studio', icon: 'Mic' }];
 const mobileNavigation = [...navigation.slice(0, 2), personal[0], { label: '我的', to: '/profile', icon: 'User' }];
 
@@ -82,7 +82,7 @@ function openAccountEntry() {
     <section class="account-dialog" role="dialog" aria-modal="true" aria-labelledby="login-title">
       <button class="dialog-close icon-button" aria-label="关闭登录提示" @click="library.loginOpen = false"><AppIcon name="X" /></button>
       <span class="brand-mark large"><AppIcon name="Headphones" :size="30" /></span><span class="eyebrow">YOUR OWN LISTENING ROOM</span><h2 id="login-title">把喜欢的声音，<br />留在你的书架。</h2>
-      <p>{{ isDemoMode ? '当前页面为离线展示。注册、登录和个人内容管理请在本地开发环境使用。' : '使用网页账号密码登录或注册，同步你的书架、直播互动与客服记录；支持配置微信/QQ 开放平台扫码。' }}</p>
+      <p>{{ isDemoMode ? '当前页面为离线展示。注册、登录和个人内容管理请在本地开发环境使用。' : '使用网页账号密码登录或注册，同步你的书架、购买记录与客服记录；支持配置微信/QQ 开放平台扫码。' }}</p>
       <button class="primary-button" @click="library.loginOpen = false; router.push('/login')"><AppIcon name="User" :size="18" />前往登录 / 注册</button><small>本地收藏与收听记录在未登录时仅保存在当前浏览器。</small>
     </section>
   </div>

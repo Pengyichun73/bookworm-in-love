@@ -76,10 +76,22 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
     @Autowired
     private List<PayWay> payWayService;
 
+    @Autowired
+    private com.peng.tingshu.order.service.BalanceCheckoutService balanceCheckout;
+
     @Override
     public OrderInfoVo trade(TradeVo tradeVo) {
 
         Long userId = AuthContextHolder.getUserId();
+
+        if (tradeVo.getItemId() == null || tradeVo.getItemId() <= 0
+                || tradeVo.getItemType() == null || !List.of("1001", "1002", "1003").contains(tradeVo.getItemType())) {
+            throw new GuiguException(400, "购买项目无效");
+        }
+        if ("1002".equals(tradeVo.getItemType()) && (tradeVo.getTrackCount() == null
+                || tradeVo.getTrackCount() < 0 || tradeVo.getTrackCount() > 100)) {
+            throw new GuiguException(400, "购买集数必须在0到100之间，0表示本集");
+        }
 
         OrderInfoVo orderInfoVo = new OrderInfoVo();
         // 1. 判断付款的类型 1001-专辑 1002-声音 1003-vip会员
@@ -101,17 +113,8 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
             return orderInfoVo;
         }
 
-        // 签名设置
         orderInfoVo.setTimestamp(System.currentTimeMillis());
-        String sign = SignHelper.getSign(JSONObject.parseObject(JSONObject.toJSONString(orderInfoVo), Map.class));
-        orderInfoVo.setSign(sign);
-
-        // 生成订单防重令牌：将商品列表转为字符串后MD5加密，确保唯一性
-        String representativeToken = MD5.encrypt(new String(productList + ""));
-        // 构建Redis防重键：用户ID + 商品令牌，用于防止重复提交订单
-        String orderRepeatSubmitKey = userId + ":" + representativeToken;  // 有代表性（代表买的商品内容）
-        // 将防重键存入Redis，设置值为"1"（1表示存在，用于后续校验）
-        redisTemplate.opsForValue().set(orderRepeatSubmitKey, "1");
+        balanceCheckout.saveQuote(orderInfoVo, userId);
 
         return orderInfoVo;
 
@@ -164,6 +167,7 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
         if(albumInfoData == null){
             throw new GuiguException(201, "远程调用专辑微服务获取专辑信息失败");
         }
+        requirePurchasable(albumInfoData, "0202");
 
         // 2.2 远程查询用户信息 判断vip用户的折扣力度
         Result<UserInfoVo> userInfo = userInfoFeignClient.getUserInfo(userId);
@@ -175,12 +179,13 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
         BigDecimal discount = new BigDecimal("0.00");
         // vip
         // @Schema(description = "0.1-9.9  不打折 -1")
-        if(isVip == 1){
+        if(Integer.valueOf(1).equals(isVip) && userInfoData.getVipExpireTime() != null
+                && userInfoData.getVipExpireTime().after(new java.util.Date())){
             discount = albumInfoData.getVipDiscount();
         } else{
             discount = albumInfoData.getDiscount();
         }
-        if(discount.intValue() == -1) { // 不打折
+        if(discount == null || discount.intValue() == -1) { // 不打折
             discount = new BigDecimal("10.00");
         }
 
@@ -258,6 +263,10 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
         if (albumInfo == null) {
             throw new GuiguException(201, "该声音对应的专辑不存在");
         }
+        requirePurchasable(albumInfo, "0201");
+        if (!"1".equals(trackInfoResultData.getIsOpen())) {
+            throw new GuiguException(400, "该声音未公开");
+        }
 
         // 1.3 查询指定集数的声音列表
         Result<List<TrackInfo>> trackListByCurrentTrackId = albumInfoFeignClient.getUnPurchasedTrackListByCurrentTrackId(userId, trackId, trackCount);
@@ -279,7 +288,7 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
             orderInfoVo.setPayWay("");
             orderInfoVo.setItemType(tradeVo.getItemType());
             BigDecimal price = albumInfo.getPrice(); // 单集声音的价格
-            BigDecimal originalAmount = trackCount == 0 ? price : price.multiply(new BigDecimal(trackCount));
+            BigDecimal originalAmount = price.multiply(BigDecimal.valueOf(trackIdData.size()));
             orderInfoVo.setOriginalAmount(originalAmount.setScale(2, RoundingMode.HALF_UP));// 原始金额
             orderInfoVo.setDerateAmount(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)); // 优惠金额  (声音没有优惠)
             orderInfoVo.setOrderAmount(originalAmount.setScale(2, RoundingMode.HALF_UP));
@@ -291,7 +300,7 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
                 orderDetailVo.setItemId(trackInfo.getId());
                 orderDetailVo.setItemName(trackInfo.getTrackTitle());
                 orderDetailVo.setItemUrl(trackInfo.getCoverUrl());
-                orderDetailVo.setItemPrice(price.round(new MathContext(2, RoundingMode.HALF_UP)));// 每一集声音价格
+                orderDetailVo.setItemPrice(price.setScale(2, RoundingMode.HALF_UP));
                 orderDetailVos.add(orderDetailVo);
             }
             orderInfoVo.setOrderDetailVoList(orderDetailVos);
@@ -383,82 +392,14 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
     @GlobalTransactional(name="sumbitOrder",rollbackFor=Exception.class)
     @Override
     public Map<String, Object> submitOrder(OrderInfoVo orderInfoVo) {
+        return balanceCheckout.submit(orderInfoVo, AuthContextHolder.getUserId());
+    }
 
-        // think--->1.将前端提交的数据 保存到tingshu_order库下的三种表  2.生成订单编号 3.支付方法的判断【零钱支付 微信支付】  4.将订单编号返回
-
-        // 1.做提交订单的校验
-        // 1.1 基础数据的校验---spring做好了。
-        // 1.2 业务层的校验
-        // a)验证订单信息的完整性
-        // b)验证订单信息的时效性--主要保证订单尽可能小的被篡改的风险
-        // c)重复提交的校验
-        // d)非法请求的校验
-        // e)请求次数限制的校验
-        // e)请求的ip做地域的校验
-        // f)请求ip做黑白名单校验
-        // g)在窗口期做请求速率的限制
-        // .....
-
-        // 1.业务层的校验
-        // 1.1 校验请求的非法性。
-        String tradeNo = orderInfoVo.getTradeNo();
-        if(StringUtils.isEmpty(tradeNo)){
-            throw new GuiguException(201, "非法请求");
+    private void requirePurchasable(AlbumInfo album, String priceType) {
+        if (!"1".equals(album.getIsOpen()) || "0101".equals(album.getPayType())
+                || !priceType.equals(album.getPriceType()) || album.getPrice() == null || album.getPrice().signum() <= 0) {
+            throw new GuiguException(400, "该内容不支持此购买方式");
         }
-        // 1.2 校验订单信息的完整性以及时效性
-        Map signMap = JSONObject.parseObject(JSONObject.toJSONString(orderInfoVo), Map.class);
-        // 之前创建订单的时候设定的支付方式为 ""
-        signMap.put("payWay", "");
-        SignHelper.checkSign(signMap); // 先在做一次新签名---接着获取之前的签名---最后对比这两个签名是否相等，如果相等代表没有被篡改过 如果不相等 一定被篡改过
-
-        // 1.3 订单重复提交的校验（之前创建订单时已经在Redis为当前订单上锁） 
-        //  第一次提交订单之后，未看见后续的动作（1、网络原因 2.接口的并发高，处理慢） 但是你误以为失败或者以为没点上 接着又点击一次。【这就导致了重复提交】
-        //  解决办法：对于同一个请求来说，不管调用多少次，数据都要是一致的,产生的结果是符合预期的。
-        //  接口幂等性保证：方案：各种锁机制（分布式锁 本地锁） MySQL的唯一索引+防重表+本地事务  Redis+Token(最多)
-
-        Long userId = AuthContextHolder.getUserId();
-        List<OrderDetailVo> productList = orderInfoVo.getOrderDetailVoList().stream().collect(Collectors.toList());
-        String representativeToken = MD5.encrypt(new String(productList + ""));
-        String orderRepeatSubmitKey = userId + ":" + representativeToken;
-//        String luaScript = "if redis.call(\"exists\",KEYS[1])\n" + "then\n" + "    return redis.call(\"del\",KEYS[1])\n" + "else\n" + "    return 0\n" + "end";
-//        Long execute = redisTemplate.execute(new DefaultRedisScript<Long>(luaScript, Long.class), Arrays.asList(orderRepeatSubmitKey));
-//        if (execute == 0) {
-//            throw new GuiguException(201, "订单重复提交");
-//        }
-
-        Long increment = redisTemplate.opsForValue().increment(orderRepeatSubmitKey);
-        if (increment > 2) {
-            throw new GuiguException(201, "订单重复提交");
-        }
-
-        // 根据订单编号查询数据库判断订单是否重复了  TODO(查询数据库)
-
-        // 2.生成支付订单编号
-        String orderNo = RandomStringUtils.random(12, true, true);
-
-        // 3 .保存订单信息(核心代码)
-        // 3.判断支付方式
-        // if  else if else...优化  优化方式1：使用swtich case. 优化2：适配器模式
-        String payWay = orderInfoVo.getPayWay();
-//        if ("1101".equals(payWay)) {
-//            // 微信处理逻辑
-//        } else if ("1102".equals(payWay)) {
-//            // 支付宝处理逻辑
-//        } else {
-//            // 零钱支付方式
-//        }
-        // 适配器方式 1101微信 1102支付宝 1103-余额支付
-        for (PayWay way : payWayService) {
-            if (way.isSupport(payWay)) {
-                way.dealPayWay(orderInfoVo, userId, orderNo);
-            }
-        }
-
-        // 5.支付订单编号返回
-        Map<String, Object> map = new HashMap<>();
-        map.put("orderNo", orderNo);
-        redisTemplate.delete(orderRepeatSubmitKey);
-        return map;
     }
 
 
@@ -477,8 +418,6 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
             // 3.保存订单减免【声音不减免  专辑和vip减免】
             saveOrderDerate(orderInfo.getId(), orderInfoVo);
 
-            // 测试seata
-            int i = 1 / 0;
         } catch (Exception e) {
             throw new GuiguException(400, "服务内部解析数据出现了异常");
         }
@@ -494,7 +433,7 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
         orderInfo.setOrderTitle(orderInfoVo.getOrderDetailVoList().get(0).getItemName());
         orderInfo.setOrderNo(orderNo);
         orderInfo.setOrderStatus(SystemConstant.ORDER_STATUS_UNPAID);
-        orderInfo.setOrderAmount(orderInfoVo.getOriginalAmount());
+        orderInfo.setOriginalAmount(orderInfoVo.getOriginalAmount());
         orderInfo.setDerateAmount(orderInfoVo.getDerateAmount());
         orderInfo.setOrderAmount(orderInfoVo.getOrderAmount());
         orderInfo.setItemType(orderInfoVo.getItemType());
@@ -576,6 +515,9 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
         wrapper.eq(OrderInfo::getOrderNo, orderNo);
         wrapper.eq(OrderInfo::getUserId, userId);
         OrderInfo orderInfo = orderInfoMapper.selectOne(wrapper);
+        if (orderInfo == null) {
+            throw new GuiguException(404, "订单不存在");
+        }
 
         // 2.封装订单的详情数据
         List<OrderDetail> orderDetailList = orderDetailMapper.selectList(new LambdaQueryWrapper<OrderDetail>().eq(OrderDetail::getOrderId, orderInfo.getId()));

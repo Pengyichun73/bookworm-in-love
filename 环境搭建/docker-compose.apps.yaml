@@ -273,7 +273,7 @@ services:
         condition: service_started
 
   service-live:
-    profiles: ["apps"]
+    profiles: ["live-legacy"]
     build:
       context: ..
       dockerfile: 环境搭建/Dockerfile.service
@@ -365,8 +365,6 @@ services:
       - ts_net
     depends_on:
       server-gateway:
-        condition: service_started
-      service-live:
         condition: service_started
     ports:
       - "8080:80"

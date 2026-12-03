@@ -52,6 +52,26 @@ export interface OrderDerateInterface {
 // 提交订单响应接口
 export interface SubmitOrderInterface {
   orderNo:string | number;
+  fulfillmentStatus?: 'pending' | 'completed';
+}
+
+export interface BalanceSummary {
+  availableAmount: number;
+  unlimited: boolean;
+}
+
+export interface PaidOrder {
+  id: number;
+  orderNo: string;
+  orderTitle: string;
+  orderAmount: number;
+  originalAmount: number;
+  derateAmount: number;
+  orderStatus: string;
+  orderStatusName: string;
+  payWayName: string;
+  createTime: string;
+  orderDetailList: OrderDetailInterface[];
 }
 // 微信下单需要的数据接口
 export interface WechatPayNeededInterface {
