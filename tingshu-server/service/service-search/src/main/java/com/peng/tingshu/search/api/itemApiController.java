@@ -31,18 +31,36 @@ public class itemApiController {
 	private ItemService itemService;
 	@Autowired
 	private SearchService searchService;
+	@Autowired
+	private com.peng.tingshu.user.client.UserInfoFeignClient userInfoFeignClient;
+	@Autowired
+	private com.peng.tingshu.album.client.AlbumInfoFeignClient albumInfoFeignClient;
+
+	private void requireAdmin() {
+		Result<Boolean> result = userInfoFeignClient.isContentAdmin(com.peng.tingshu.common.util.AuthContextHolder.getUserId());
+		if (result == null || !Integer.valueOf(200).equals(result.getCode())) {
+			throw new com.peng.tingshu.common.execption.GuiguException(503, "权限校验服务暂不可用");
+		}
+		if (!Boolean.TRUE.equals(result.getData())) {
+			throw new com.peng.tingshu.common.execption.GuiguException(403, "需要超级管理员权限");
+		}
+	}
 
 	//专辑的上架（es中）
 	@PostMapping("/albumOnSale/{albumId}")
+	@TingshuLogin
 	@Operation(summary = "专辑上架")
 	public Result albumOnSale(@PathVariable(value = "albumId") Long albumId) {
+		requireAdmin();
 		itemService.albumOnSale(albumId);
 		return Result.ok();
 	}
 
 	@DeleteMapping("/albumOffSale/{albumId}")
+	@TingshuLogin
 	@Operation(summary = "专辑的下架")
 	public Result albumOffSale(@PathVariable(value = "albumId") Long albumId) {
+		requireAdmin();
 		itemService.albumOffSale(albumId);
 		return Result.ok();
 	}
@@ -53,15 +71,19 @@ public class itemApiController {
 	 */
 
 	@PostMapping("/batchAlbumOnSale")
+	@TingshuLogin
 	@Operation(summary = "专辑的批量上架")
 	public Result batchAlbumOnSale() {
+		requireAdmin();
 		itemService.batchAlbumOnSale();
 		return Result.ok();
 	}
 
 	@DeleteMapping("/batchAlbumOffSale")
+	@TingshuLogin
 	@Operation(summary = "专辑批量的下架")
 	public Result batchAlbumOffSale() {
+		requireAdmin();
 		itemService.batchAlbumOffSale();
 		return Result.ok();
 	}
@@ -92,23 +114,30 @@ public class itemApiController {
 
 	// Request URL: http://192.168.200.1:8500/api/search/albumInfo/936
 	@GetMapping("/{albumId}")
+	@TingshuLogin(required = false)
 	@Operation(summary = "根据专辑id查询专辑详情")
-	@PengCacheable(
-			cacheKey = RedisConstant.ALBUM_INFO_PREFIX + "#{#args[0]}",
-			lockKey = RedisConstant.ALBUM_LOCK_SUFFIX + "#{#args[0]}",
-			bloomKey = "#{#args[0]}",
-			enableBloomFilter = true,
-			enableLock = true
-	)
 	public Result getAlbumInfo(@PathVariable(value = "albumId") Long albumId) {
+		Result<com.peng.tingshu.model.album.AlbumInfo> source = albumInfoFeignClient.getAlbumInfoAndAttrValue(albumId);
+		if (source == null || !Integer.valueOf(200).equals(source.getCode()) || source.getData() == null) {
+			throw new com.peng.tingshu.common.execption.GuiguException(404, "专辑不存在");
+		}
+		com.peng.tingshu.model.album.AlbumInfo album = source.getData();
+		if (!"1".equals(album.getIsOpen()) && !java.util.Objects.equals(album.getUserId(), com.peng.tingshu.common.util.AuthContextHolder.getUserId())) {
+			if (com.peng.tingshu.common.util.AuthContextHolder.getUserId() == null) {
+				throw new com.peng.tingshu.common.execption.GuiguException(403, "专辑未公开");
+			}
+			requireAdmin();
+		}
 		Map<String, Object> result = itemService.getAlbumInfo(albumId);
 		return Result.ok(result);
 	}
 
 
 	@PostMapping("/preRankingToCache")
+	@TingshuLogin
 	@Operation(summary = "提前将Es中的排行榜数据缓存到Redis中")
 	public Result preRankingToCache() {
+		requireAdmin();
 		itemService.preRankingToCache();
 		return Result.ok();
 	}

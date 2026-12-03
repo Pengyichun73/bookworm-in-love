@@ -21,6 +21,11 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+        String path = exchange.getRequest().getPath().value();
+        if (path.contains("/inner/") || path.startsWith("/actuator") || path.contains("/actuator/")) {
+            exchange.getResponse().setStatusCode(org.springframework.http.HttpStatus.NOT_FOUND);
+            return exchange.getResponse().setComplete();
+        }
         return chain.filter(exchange);
     }
 

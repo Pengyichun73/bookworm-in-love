@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.peng.tingshu.album.mapper.TrackInfoMapper;
 import com.peng.tingshu.album.service.TrackInfoService;
+import com.peng.tingshu.album.service.ContentPermissionService;
+import com.peng.tingshu.model.album.TrackInfo;
 import com.peng.tingshu.common.login.annotation.TingshuLogin;
 import com.peng.tingshu.common.result.Result;
 import com.peng.tingshu.common.util.AuthContextHolder;
@@ -29,6 +31,16 @@ public class TrackInfoApiController {
 	private TrackInfoService trackInfoService;
     @Autowired
     private TrackInfoMapper trackInfoMapper;
+	@Autowired
+	private ContentPermissionService contentPermissionService;
+	@Autowired
+	private com.peng.tingshu.album.service.PlaybackService playbackService;
+
+	@GetMapping("/play/{trackId}")
+	@TingshuLogin(required = false)
+	public Result<Map<String, Object>> play(@PathVariable Long trackId) {
+		return Result.ok(playbackService.resolve(trackId));
+	}
 
 	//	http://localhost:8500/api/album/trackInfo/uploadTrack
 	// 将本地的声音存放到腾讯云vod中
@@ -46,9 +58,8 @@ public class TrackInfoApiController {
 	@PostMapping("/saveTrackInfo")
 	@TingshuLogin
 	@Operation(summary = "保存声音")
-	public Result saveTrackInfo(@RequestBody TrackInfoVo trackInfoVo) {
-		trackInfoService.saveTrackInfo(trackInfoVo);
-		return Result.ok();
+	public Result saveTrackInfo(@jakarta.validation.Valid @RequestBody TrackInfoVo trackInfoVo) {
+		return Result.ok(trackInfoService.saveTrackInfo(trackInfoVo));
 	}
 
 	//http://localhost:8500/api/album/trackInfo/findUserTrackPage/1/10
@@ -74,7 +85,10 @@ public class TrackInfoApiController {
 	@TingshuLogin
 	@Operation(summary = "根据声音id查询声音对象")
 	public Result getTrackInfo(@PathVariable(value = "trackId") Long trackId) {
-		return Result.ok(trackInfoService.getById(trackId));
+		TrackInfo track = trackInfoService.getById(trackId);
+		if (track == null) { throw new com.peng.tingshu.common.execption.GuiguException(404, "声音不存在"); }
+		contentPermissionService.requireOwnerOrAdmin(track.getUserId());
+		return Result.ok(track);
 	}
 
 	//http://localhost:8500/api/album/trackInfo/updateTrackInfo/51943

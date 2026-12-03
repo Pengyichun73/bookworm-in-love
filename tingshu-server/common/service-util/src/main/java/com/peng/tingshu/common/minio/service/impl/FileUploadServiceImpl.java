@@ -26,6 +26,10 @@ public class FileUploadServiceImpl implements FileUploadService {
 
     @Override
     public String fileUploadService(MultipartFile file) {
+        if (file == null || file.isEmpty() || file.getOriginalFilename() == null
+                || !file.getOriginalFilename().toLowerCase(java.util.Locale.ROOT).matches(".*\\.(png|jpg|jpeg|webp|gif)$")) {
+            throw new GuiguException(400, "请选择 PNG、JPEG、WebP 或 GIF 图片");
+        }
 
         //  byte[] = {'a','b','12','96'}
         //  byte[] = {'a','b','12','96'}
@@ -34,6 +38,11 @@ public class FileUploadServiceImpl implements FileUploadService {
         try {
             //通过bytes数组进行md5加密，获取唯一的图片标识
             byte[] bytes = file.getBytes();
+            boolean webp = bytes.length >= 12 && new String(bytes, 0, 4, java.nio.charset.StandardCharsets.US_ASCII).equals("RIFF")
+                    && new String(bytes, 8, 4, java.nio.charset.StandardCharsets.US_ASCII).equals("WEBP");
+            if (!webp && javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(bytes)) == null) {
+                throw new GuiguException(400, "图片文件内容无效");
+            }
             String fileContent = Base64.getEncoder().encodeToString(bytes);
             String prefix = MD5.encrypt(fileContent);
             //提取后缀名 .jpg .png
@@ -49,6 +58,8 @@ public class FileUploadServiceImpl implements FileUploadService {
             minioClient.statObject(statObjectArgs);
             // 2. minio有 则直接返回
             return minioProperties.getObjectBaseUrl() + "/" + minioProperties.getBucketName() + "/" + objectKey;
+        } catch (GuiguException e) {
+            throw e;
         } catch (IOException e) {
             log.error("上传的文件不存在原因：{}", e.getMessage());
             throw new GuiguException(201, "该文件不存在");

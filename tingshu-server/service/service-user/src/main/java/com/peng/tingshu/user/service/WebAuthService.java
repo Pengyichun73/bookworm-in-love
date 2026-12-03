@@ -10,6 +10,7 @@ import com.peng.tingshu.common.rabbit.service.RabbitService;
 import com.peng.tingshu.model.user.UserInfo;
 import com.peng.tingshu.user.config.properties.WebOAuthProperties;
 import com.peng.tingshu.user.mapper.UserInfoMapper;
+import com.peng.tingshu.user.mapper.WebUserRoleMapper;
 import com.peng.tingshu.user.mapper.UserOAuthBindingMapper;
 import com.peng.tingshu.user.model.UserOAuthBinding;
 import com.peng.tingshu.user.vo.*;
@@ -45,6 +46,7 @@ public class WebAuthService {
     private static final String DEFAULT_AVATAR_URL = "";
 
     private final UserInfoMapper userInfoMapper;
+    private final WebUserRoleMapper roleMapper;
     private final UserOAuthBindingMapper oauthBindingMapper;
     private final PasswordHashService passwordHashService;
     private final StringRedisTemplate redisTemplate;
@@ -55,6 +57,7 @@ public class WebAuthService {
 
     public WebAuthService(
             UserInfoMapper userInfoMapper,
+            WebUserRoleMapper roleMapper,
             UserOAuthBindingMapper oauthBindingMapper,
             PasswordHashService passwordHashService,
             StringRedisTemplate redisTemplate,
@@ -62,6 +65,7 @@ public class WebAuthService {
             RabbitService rabbitService,
             WebOAuthProperties oauthProperties) {
         this.userInfoMapper = userInfoMapper;
+        this.roleMapper = roleMapper;
         this.oauthBindingMapper = oauthBindingMapper;
         this.passwordHashService = passwordHashService;
         this.redisTemplate = redisTemplate;
@@ -147,6 +151,7 @@ public class WebAuthService {
             throw new GuiguException(201, "账号或密码错误");
         }
 
+        requireActive(userInfo);
         redisTemplate.delete(failKey);
         ensureSubject(userInfo);
         String token = issueSession(userInfo);
@@ -172,7 +177,22 @@ public class WebAuthService {
         if (userInfo == null) {
             throw new GuiguException(201, "用户不存在");
         }
+        requireActive(userInfo);
         return toAuthUserVo(userInfo);
+    }
+
+    public void setUserEnabled(Long actorId, Long targetId, boolean enabled) {
+        if (!roleMapper.findRoles(actorId).contains("SUPER_ADMIN")) {
+            throw new GuiguException(403, "需要超级管理员权限");
+        }
+        if (actorId.equals(targetId) && !enabled) {
+            throw new GuiguException(400, "不能停用当前管理员账号");
+        }
+        UserInfo target = userInfoMapper.selectById(targetId);
+        if (target == null) { throw new GuiguException(404, "用户不存在"); }
+        target.setStatus(enabled ? "1" : "0");
+        userInfoMapper.updateById(target);
+        if (!enabled) { logout(targetId, target.getWxOpenId()); }
     }
 
     public AuthUserVo updateProfile(Long userId, String nickname, String avatarUrl, String intro) {
@@ -435,10 +455,12 @@ public class WebAuthService {
     }
 
     private String issueSession(UserInfo userInfo) {
+        requireActive(userInfo);
         String subject = userInfo.getWxOpenId();
         JSONObject claims = new JSONObject();
         claims.put("id", userInfo.getId());
         claims.put("openId", subject);
+        claims.put("jti", UUID.randomUUID().toString());
         Jwt jwt = JwtHelper.encode(JSONObject.toJSONString(claims), rsaSigner);
         String token = jwt.getEncoded();
         redisTemplate.opsForValue().set(RedisConstant.USER_LOGIN_KEY_PREFIX + subject, token, 20, TimeUnit.DAYS);
@@ -477,7 +499,17 @@ public class WebAuthService {
         List<UserOAuthBinding> bindings = oauthBindingMapper.selectList(
                 new LambdaQueryWrapper<UserOAuthBinding>().eq(UserOAuthBinding::getUserId, userInfo.getId()));
         vo.setBoundProviders(bindings.stream().map(UserOAuthBinding::getProvider).distinct().toList());
+        List<String> roles = new ArrayList<>();
+        roles.add("USER");
+        roles.addAll(roleMapper.findRoles(userInfo.getId()));
+        vo.setRoles(roles.stream().distinct().toList());
         return vo;
+    }
+
+    private void requireActive(UserInfo userInfo) {
+        if (!"1".equals(userInfo.getStatus())) {
+            throw new GuiguException(403, "账号已停用");
+        }
     }
 
     private String normalizeProvider(String rawProvider) {

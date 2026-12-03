@@ -10,6 +10,7 @@ import {
   QueryTrackInterface,
   SubscribeAlbumsInterface,
   TrackInfoInterface,
+  TrackInfoListInterface,
   TrackInterface,
   WorksInfoPageInterface,
   ProcessParams
@@ -23,7 +24,7 @@ class CateGory extends Service {
    * @docs http://139.198.163.91:8501/doc.html
    */
   addAlbum(albumInfo: AlbumInfoInterface) {
-    return this.post({
+    return this.post<number>({
       url: `/api/album/albumInfo/saveAlbumInfo`,
       data: albumInfo,
     })
@@ -73,6 +74,12 @@ class CateGory extends Service {
       url: `/api/album/trackInfo/getTrackInfo/${id}`,
     })
   }
+
+  getPlayback(id: number) {
+    return this.get<{ trackId: number; mediaUrl: string; mediaDuration: number }>({
+      url: `/api/album/trackInfo/play/${id}`,
+    })
+  }
   /**
    * @description: 删除声音信息
    * @param {number} id 声音id
@@ -111,7 +118,7 @@ class CateGory extends Service {
    * @return {*}
    */
   addTrackInfo(trackInfo: TrackInfoInterface) {
-    return this.post({
+    return this.post<number>({
       url: `/api/album/trackInfo/saveTrackInfo`,
       data: trackInfo,
     })
@@ -133,7 +140,7 @@ class CateGory extends Service {
    * @return {*}
    */
   getTrackList(trackListInfoPage:WorksInfoPageInterface) {
-    return this.post<PageResponseInterface<AlbumInfoListInterface[]>>({
+    return this.post<PageResponseInterface<TrackInfoListInterface[]>>({
       url: `/api/album/trackInfo/findUserTrackPage/${trackListInfoPage.page}/${trackListInfoPage.limit}`,
       data:trackListInfoPage
     })

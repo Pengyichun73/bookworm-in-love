@@ -93,6 +93,7 @@ services:
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: "5672"
       MINIO_ENDPOINT_URL: http://minio:9000
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI:-mongodb://mongodb:27017/tingshu}
       MINIO_ENDPOINTURL: http://minio:9000
       MINIO_BUCKETNAME: tingshu
       MINIO_ENABLE: "true"
@@ -102,6 +103,7 @@ services:
       MINIO_SECRETKEY: ${MINIO_SECRET_KEY:-}
       VOD_SECRET_ID: ${VOD_SECRET_ID:-}
       VOD_SECRET_KEY: ${VOD_SECRET_KEY:-}
+      VOD_APP_ID: ${VOD_APP_ID:-}
     depends_on:
       mysql-master:
         condition: service_healthy

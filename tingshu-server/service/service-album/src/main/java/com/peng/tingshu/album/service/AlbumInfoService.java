@@ -14,7 +14,7 @@ import java.util.List;
 public interface AlbumInfoService extends IService<AlbumInfo> {
 
 
-    void saveAlbumInfo(AlbumInfoVo albumInfoVo);
+    Long saveAlbumInfo(AlbumInfoVo albumInfoVo);
 
     IPage<AlbumListVo> findUserAlbumPage(IPage<AlbumListVo> pageParam, AlbumInfoQuery albumInfoQuery);
 

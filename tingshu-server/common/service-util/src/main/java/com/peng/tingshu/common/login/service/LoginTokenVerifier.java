@@ -32,8 +32,13 @@ public class LoginTokenVerifier {
             throw new GuiguException(ResultCodeEnum.LOGIN_AUTH);
         }
 
-        Jwt jwt = JwtHelper.decodeAndVerify(token, new RsaVerifier(PublicConstant.PUBLIC_KEY));
-        Map claims = JSONObject.parseObject(jwt.getClaims(), Map.class);
+        Map claims;
+        try {
+            Jwt jwt = JwtHelper.decodeAndVerify(token, new RsaVerifier(PublicConstant.PUBLIC_KEY));
+            claims = JSONObject.parseObject(jwt.getClaims(), Map.class);
+        } catch (RuntimeException exception) {
+            throw new GuiguException(ResultCodeEnum.LOGIN_AUTH);
+        }
         Object id = claims.get("id");
         Object openId = claims.get("openId");
         if (id == null || openId == null) {
@@ -42,11 +47,8 @@ public class LoginTokenVerifier {
 
         String accessTokenKey = RedisConstant.USER_LOGIN_KEY_PREFIX + openId;
         String accessTokenFromRedis = redisTemplate.opsForValue().get(accessTokenKey);
-        String refreshTokenKey = RedisConstant.USER_LOGIN_REFRESH_KEY_PREFIX + openId;
-        String refreshTokenFromRedis = redisTemplate.opsForValue().get(refreshTokenKey);
         boolean accessMatched = !StringUtils.isEmpty(accessTokenFromRedis) && accessTokenFromRedis.equals(token);
-        boolean refreshMatched = !StringUtils.isEmpty(refreshTokenFromRedis) && refreshTokenFromRedis.equals(token);
-        if (!accessMatched && !refreshMatched) {
+        if (!accessMatched) {
             throw new GuiguException(401, "accessToken已过期");
         }
 

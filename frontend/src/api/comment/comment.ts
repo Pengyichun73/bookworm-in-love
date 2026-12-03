@@ -14,12 +14,24 @@ class Comment extends Service {
     })
   }
 
+  getReplies(albumId: number | string, commentId: string, page: number, limit: number) {
+    return this.get<PageResponseInterface<CommentInterface[]>>({
+      url: `/api/comment/replies/${albumId}/${encodeURIComponent(commentId)}/${page}/${limit}`
+    })
+  }
+
   /**
    * @description 点赞与取消点赞评论
    * @param albumId
    * @param commentId
    */
-  praiseComment(albumId: number, commentId: string) {
+  praiseComment(albumId: number, commentId: string, praised?: boolean) {
+    if (praised !== undefined) {
+      return this.put<boolean>({
+        url: `/api/comment/praise/${albumId}/${encodeURIComponent(commentId)}?praised=${praised}`,
+        loading: false,
+      })
+    }
     return this.get({
       url: `/api/comment/praise/${albumId}/${commentId}`,
       loading:false,
@@ -51,8 +63,8 @@ class Comment extends Service {
    * @param commentId
    */
   deleteComment(albumId: number, commentId: string) {
-    return this.get({
-      url: `/api/comment/remove/${albumId}/${commentId}`,
+    return this.delete({
+      url: `/api/comment/remove/${albumId}/${encodeURIComponent(commentId)}`,
     })
   }
 

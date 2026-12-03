@@ -22,6 +22,9 @@ import java.util.Map;
 @FeignClient(value = "service-user", fallback = UserInfoDegradeFeignClient.class, path = "/api/inner/userinfo")
 public interface UserInfoFeignClient {
 
+    @GetMapping("/isContentAdmin/{userId}")
+    Result<Boolean> isContentAdmin(@PathVariable("userId") Long userId);
+
 
     @GetMapping("/getUserInfo/{userId}")
     Result<UserInfoVo> getUserInfo(@PathVariable(value = "userId") Long userId);

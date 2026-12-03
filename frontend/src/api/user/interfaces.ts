@@ -11,6 +11,7 @@ export interface UserInfoInterface {
   vipExpireTime: string;
   hasPassword?: boolean;
   boundProviders?: string[];
+  roles?: string[];
 }
 export interface LoginResponseInterface {
   token: string;

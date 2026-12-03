@@ -3,6 +3,7 @@ package com.peng.tingshu.album.api;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.peng.tingshu.album.service.AlbumInfoService;
+import com.peng.tingshu.album.service.ContentPermissionService;
 import com.peng.tingshu.common.login.annotation.TingshuLogin;
 import com.peng.tingshu.common.result.Result;
 import com.peng.tingshu.common.util.AuthContextHolder;
@@ -26,13 +27,15 @@ public class AlbumInfoApiController {
     @Autowired
     private AlbumInfoService albumInfoService;
 
+    @Autowired
+    private ContentPermissionService contentPermissionService;
+
     //http://localhost:8500/api/album/albumInfo/saveAlbumInfo
     @PostMapping("/saveAlbumInfo")
     @TingshuLogin
     @Operation(summary = "保存专辑信息")
-    public Result saveAlbumInfo(@RequestBody AlbumInfoVo albumInfoVo) {
-        albumInfoService.saveAlbumInfo(albumInfoVo);
-        return Result.ok();
+    public Result saveAlbumInfo(@jakarta.validation.Valid @RequestBody AlbumInfoVo albumInfoVo) {
+        return Result.ok(albumInfoService.saveAlbumInfo(albumInfoVo));
     }
 
     //http://localhost:8500/api/album/albumInfo/findUserAlbumPage/1/10
@@ -59,6 +62,7 @@ public class AlbumInfoApiController {
     @Operation(summary = "根据专辑id查询专辑信息")
     public Result getAlbumInfo(@PathVariable(value="albumId") Long albumId) {
         AlbumInfo albumInfo = albumInfoService.getAlbumInfo(albumId);
+        contentPermissionService.requireOwnerOrAdmin(albumInfo.getUserId());
         return Result.ok(albumInfo);
     }
 

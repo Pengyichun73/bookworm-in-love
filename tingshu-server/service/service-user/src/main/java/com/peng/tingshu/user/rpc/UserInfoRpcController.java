@@ -6,6 +6,7 @@ import com.peng.tingshu.common.result.Result;
 import com.peng.tingshu.model.user.UserInfo;
 import com.peng.tingshu.model.user.VipServiceConfig;
 import com.peng.tingshu.user.service.UserInfoService;
+import com.peng.tingshu.user.mapper.WebUserRoleMapper;
 import com.peng.tingshu.user.service.VipServiceConfigService;
 import com.peng.tingshu.vo.user.UserInfoVo;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +24,14 @@ public class UserInfoRpcController {
 
     @Autowired
     private UserInfoService userInfoService;
+
+    @Autowired
+    private WebUserRoleMapper roleMapper;
+
+    @GetMapping("/isContentAdmin/{userId}")
+    public Result<Boolean> isContentAdmin(@PathVariable Long userId) {
+        return Result.ok(roleMapper.findRoles(userId).contains("SUPER_ADMIN"));
+    }
 
     @Autowired
     private VipServiceConfigService vipServiceConfigService;

@@ -18,12 +18,18 @@ public class UploadFileUtil {
     public static String uploadTempPath(String tempPath, MultipartFile file) {
         if (null == file) return "";
         String date = new DateTime().toString("yyyyMMdd");
-        String filePath = tempPath + File.separator + date;
+        String filePath = new File(tempPath, date).getAbsolutePath();
         File curFlie = new File(filePath);
         if (!curFlie.exists()) {
             curFlie.mkdirs();
         }
-        filePath = filePath + File.separator + file.getOriginalFilename();
+        String original = file.getOriginalFilename();
+        String suffix = original != null && original.lastIndexOf('.') >= 0
+                ? original.substring(original.lastIndexOf('.')).toLowerCase(java.util.Locale.ROOT) : ".tmp";
+        if (!suffix.matches("\\.[a-z0-9]{1,8}")) {
+            throw new IllegalArgumentException("文件扩展名不正确");
+        }
+        filePath = filePath + File.separator + java.util.UUID.randomUUID() + suffix;
         file.transferTo(new File(filePath));
         return filePath;
     }

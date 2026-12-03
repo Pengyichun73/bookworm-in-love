@@ -17,7 +17,7 @@ public interface TrackInfoService extends IService<TrackInfo> {
 
     Map<String, Object> uploadTrack(MultipartFile file);
 
-    void saveTrackInfo(TrackInfoVo trackInfoVo);
+    Long saveTrackInfo(TrackInfoVo trackInfoVo);
 
     IPage<TrackListVo> findUserTrackPage(IPage<TrackListVo> pageParam, TrackInfoQuery trackInfoQuery);
 

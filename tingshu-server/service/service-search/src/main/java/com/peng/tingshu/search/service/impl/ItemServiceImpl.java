@@ -187,6 +187,8 @@ public class ItemServiceImpl implements ItemService {
         Long endTime = System.currentTimeMillis();
         log.info("专辑:{}上架到es耗时：{}ms", albumId, endTime - startTime);
         albumInfoIndexRepository.save(albumInfoIndex);
+        bloomFilter.add(albumId);
+        redisTemplate.delete(RedisConstant.ALBUM_INFO_PREFIX + albumId);
 
         // 像suggestInfo索引库中保存数据
         SuggestIndex suggestIndex = new SuggestIndex();
@@ -220,6 +222,10 @@ public class ItemServiceImpl implements ItemService {
     }
 
     @Override
+    @org.peng.cache.annotation.PengCacheable(
+            cacheKey = RedisConstant.ALBUM_INFO_PREFIX + "#{#args[0]}",
+            lockKey = RedisConstant.ALBUM_LOCK_SUFFIX + "#{#args[0]}",
+            bloomKey = "#{#args[0]}", enableBloomFilter = false, enableLock = true)
     public Map<String, Object> getAlbumInfo(Long albumId) {
 //        return getDistroCacheAndLockFinallyRedisVersion(albumId);
 //         return getDistroCacheAndLockFinallyRedissonVersion1(albumId);
@@ -400,7 +406,7 @@ public class ItemServiceImpl implements ItemService {
     @NotNull
     private Map<String, Object> getAlbumInfoFromDb(Long albumId) {
         // 1.创建Map对象
-        Map<String, Object> map = new HashMap<>();
+        Map<String, Object> map = new ConcurrentHashMap<>();
 
         CompletableFuture<Void> albumStatCompletableFuture = CompletableFuture.runAsync(new Runnable() {
             @Override
@@ -453,6 +459,7 @@ public class ItemServiceImpl implements ItemService {
                 // 4.查询专辑对应的主播信息
                 UserInfoVo userInfoResultData = findCreator(userId);
                 if (userInfoResultData != null) {
+                    userInfoResultData.setWxOpenId(null);
                     map.put("announcer", userInfoResultData);
                 }
             }

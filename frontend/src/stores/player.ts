@@ -61,7 +61,7 @@ export const usePlayerStore = defineStore('player', () => {
     try {
       let mediaUrl = nextChapter.mediaUrl;
       if (nextAlbum.demo) mediaUrl = demoAudioUrl;
-      else if (!mediaUrl) mediaUrl = (await albumsService.getTrackInfo(Number(nextChapter.id))).data.mediaUrl;
+      else if (!mediaUrl) mediaUrl = (await albumsService.getPlayback(Number(nextChapter.id))).data.mediaUrl;
       if (!mediaUrl) throw new Error('此声音暂时没有可用的音频文件。');
       const previous = library.history.find(item => item.album.id === nextAlbum.id && item.chapter.id === nextChapter.id);
       album.value = nextAlbum;

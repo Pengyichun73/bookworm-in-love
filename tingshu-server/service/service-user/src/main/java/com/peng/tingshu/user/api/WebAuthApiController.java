@@ -54,6 +54,17 @@ public class WebAuthApiController {
         return Result.ok(webAuthService.currentUser(AuthContextHolder.getUserId()));
     }
 
+    @PostMapping("/admin/users/{userId}/status")
+    @TingshuLogin
+    @AuditLog(action = "USER_STATUS_CHANGE", resourceType = "user", resourceId = "#p0")
+    public Result<Void> setUserStatus(@PathVariable Long userId, @RequestBody Map<String, Boolean> body) {
+        if (body.get("enabled") == null) {
+            throw new com.peng.tingshu.common.execption.GuiguException(400, "enabled 不能为空");
+        }
+        webAuthService.setUserEnabled(AuthContextHolder.getUserId(), userId, body.get("enabled"));
+        return Result.ok();
+    }
+
     @PostMapping("/profile")
     @Operation(summary = "更新个人资料")
     @TingshuLogin

@@ -23,6 +23,9 @@
         INNER JOIN track_stat
         ON track_info.id=track_stat.track_id
         <where>
+            <if test="vo.albumId != null">
+                and track_info.album_id=#{vo.albumId}
+            </if>
             <if test="vo.trackTitle != null and vo.trackTitle != ''">
                 and   track_info.track_title=#{vo.trackTitle}
             </if>

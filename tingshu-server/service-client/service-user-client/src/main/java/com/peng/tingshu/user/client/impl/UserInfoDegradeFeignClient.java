@@ -13,6 +13,11 @@ import java.util.Map;
 public class UserInfoDegradeFeignClient implements UserInfoFeignClient {
 
     @Override
+    public Result<Boolean> isContentAdmin(Long userId) {
+        return Result.fail();
+    }
+
+    @Override
     public Result<UserInfoVo> getUserInfo(Long userId) {
         return Result.fail();
     }

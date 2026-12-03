@@ -17,4 +17,5 @@ public class AuthUserVo {
     private Date vipExpireTime;
     private Boolean hasPassword;
     private List<String> boundProviders;
+    private List<String> roles;
 }

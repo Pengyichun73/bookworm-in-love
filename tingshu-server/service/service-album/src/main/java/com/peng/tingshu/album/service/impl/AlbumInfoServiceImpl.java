@@ -8,6 +8,7 @@ import com.peng.tingshu.album.mapper.AlbumStatMapper;
 import com.peng.tingshu.album.mapper.TrackInfoMapper;
 import com.peng.tingshu.album.service.AlbumAttributeValueService;
 import com.peng.tingshu.album.service.AlbumInfoService;
+import com.peng.tingshu.album.service.ContentPermissionService;
 import com.peng.tingshu.album.service.TrackInfoService;
 import com.peng.tingshu.common.constant.SystemConstant;
 import com.peng.tingshu.common.execption.GuiguException;
@@ -56,9 +57,12 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 	private TrackInfoMapper trackInfoMapper;
 	@Autowired
 	private RabbitService rabbitService;
+
+	@Autowired
+	private ContentPermissionService contentPermissionService;
 	@Override
 	@Transactional(rollbackFor = Exception.class)
-	public void saveAlbumInfo(AlbumInfoVo albumInfoVo) {
+	public Long saveAlbumInfo(AlbumInfoVo albumInfoVo) {
 		//1.保存专辑的基本信息
 		//入库 tingshu_album(ablum_info 和 album_attribute_value)
 		Long userId = AuthContextHolder.getUserId();
@@ -66,6 +70,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 		AlbumInfo albumInfo = new AlbumInfo();
 		BeanUtils.copyProperties(albumInfoVo, albumInfo);
 		albumInfo.setUserId(userId);
+		albumInfo.setIncludeTrackCount(0);
 		albumInfo.setStatus(SystemConstant.ALBUM_STATUS_PASS);//默认审核通过
 
 		//获取是否为付费内容 0101免费 0102vip免费 0103付费
@@ -115,6 +120,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 			rabbitService.sendMessage(MqConst.EXCHANGE_ALBUM, MqConst.ROUTING_ALBUM_UPPER, albumInfo.getId().toString());
 			log.info("专辑微服务发送消息到专辑上架队列成功");
 		}
+		return albumInfo.getId();
 	}
 
 	@Override
@@ -142,6 +148,9 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 	@Transactional(rollbackFor = Exception.class)
 	@Override
 	public void updateAlbumInfo(Long albumId, AlbumInfoVo albumInfoVo) {
+		AlbumInfo ownedAlbum = albumInfoMapper.selectById(albumId);
+		if (ownedAlbum == null) { throw new GuiguException(404, "专辑不存在"); }
+		contentPermissionService.requireOwnerOrAdmin(ownedAlbum.getUserId());
 
 		// 方案一：先删除缓存 在更新数据库 在cdc中异步再次删除缓存+消息队列重试机制
 
@@ -177,7 +186,9 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 		log.info("删除专辑的旧标签数据：{}", delete > 0 ? "success" : "fail");
 
 		// 2.2 查询该专辑的新标签信息
-		List<AlbumAttributeValue> attributeValues = albumInfoVo.getAlbumAttributeValueVoList().stream().map(albumAttributeValueVo -> {
+		List<AlbumAttributeValueVo> requestedAttributes = albumInfoVo.getAlbumAttributeValueVoList() == null
+				? List.of() : albumInfoVo.getAlbumAttributeValueVoList();
+		List<AlbumAttributeValue> attributeValues = requestedAttributes.stream().map(albumAttributeValueVo -> {
 			AlbumAttributeValue albumAttributeValue = new AlbumAttributeValue();
 			albumAttributeValue.setAlbumId(albumId);
 			albumAttributeValue.setAttributeId(albumAttributeValueVo.getAttributeId());
@@ -211,6 +222,9 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 	@Transactional(rollbackFor = Exception.class)
 	@Override
 	public void removeAlbumInfo(Long albumId) {
+		AlbumInfo ownedAlbum = albumInfoMapper.selectById(albumId);
+		if (ownedAlbum == null) { throw new GuiguException(404, "专辑不存在"); }
+		contentPermissionService.requireOwnerOrAdmin(ownedAlbum.getUserId());
 		// 1.删除专辑的基本信息
 		// 查询专辑下是否有声音
 		Long count = trackInfoMapper.selectCount(new LambdaQueryWrapper<TrackInfo>().eq(TrackInfo::getAlbumId, albumId));

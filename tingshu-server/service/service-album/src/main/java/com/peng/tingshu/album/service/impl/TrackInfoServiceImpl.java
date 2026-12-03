@@ -8,6 +8,7 @@ import com.peng.tingshu.album.mapper.AlbumStatMapper;
 import com.peng.tingshu.album.mapper.TrackInfoMapper;
 import com.peng.tingshu.album.mapper.TrackStatMapper;
 import com.peng.tingshu.album.service.TrackInfoService;
+import com.peng.tingshu.album.service.ContentPermissionService;
 import com.peng.tingshu.album.service.VodService;
 import com.peng.tingshu.common.constant.SystemConstant;
 import com.peng.tingshu.common.execption.GuiguException;
@@ -51,6 +52,8 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 	private TrackStatMapper trackStatMapper;
 	@Autowired
 	private UserInfoFeignClient userInfoFeignClient;
+	@Autowired
+	private ContentPermissionService contentPermissionService;
 
 	@Override
 	public Map<String, Object> uploadTrack(MultipartFile file) {
@@ -59,7 +62,11 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 
 	@Transactional(rollbackFor = Exception.class)
 	@Override
-	public void saveTrackInfo(TrackInfoVo trackInfoVo) {
+	public Long saveTrackInfo(TrackInfoVo trackInfoVo) {
+		AlbumInfo parentAlbum = albumInfoMapper.selectById(trackInfoVo.getAlbumId());
+		if (parentAlbum == null) { throw new GuiguException(404, "专辑不存在"); }
+		contentPermissionService.requireOwnerOrAdmin(parentAlbum.getUserId());
+		contentPermissionService.requireMediaOwner(trackInfoVo.getMediaFileId());
 		// 获取当前类的Spring AOP代理对象
 		// 通过代理对象调用方法可以确保@Transactional等AOP注解生效
 		// 避免直接调用内部方法导致的事务失效问题
@@ -106,7 +113,7 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		albumInfo.setIncludeTrackCount(albumInfo.getIncludeTrackCount() + 1);
 		int i = albumInfoMapper.updateById(albumInfo);
 		log.info("更新对应专辑：{}", i > 0 ? "success" : "fail");
-
+		return trackInfo.getId();
 	}
 
 	@Override
@@ -121,6 +128,10 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		if (trackInfo == null) {
 			throw new GuiguException(201, "该声音不存在");
 		}
+		contentPermissionService.requireOwnerOrAdmin(trackInfo.getUserId());
+		if (!java.util.Objects.equals(trackInfo.getAlbumId(), trackInfoVo.getAlbumId())) {
+			throw new GuiguException(400, "不支持通过修改声音迁移所属专辑");
+		}
 
 		String mediaFileIdNew = trackInfoVo.getMediaFileId();
 		if (StringUtils.isEmpty(mediaFileIdNew)) {
@@ -131,6 +142,7 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		BeanUtils.copyProperties(trackInfoVo, trackInfo);
 
 		if (!StringUtils.isEmpty(mediaFileIdNew) && !mediaFileIdNew.equals(mediaFileIdOld)) {
+			contentPermissionService.requireMediaOwner(mediaFileIdNew);
 			// 修改声音的时候 重新上传了一个新声音
 			TrackMediaInfoVo trackMediaInfoVo = vodService.getMediaInfo(mediaFileIdNew);
 			if (trackMediaInfoVo == null) {
@@ -152,6 +164,7 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		if (trackInfo == null) {
 			throw new GuiguException(201, "该声音不存在");
 		}
+		contentPermissionService.requireOwnerOrAdmin(trackInfo.getUserId());
 
 		Long albumId = trackInfo.getAlbumId();
 		AlbumInfo albumInfo = albumInfoMapper.selectById(albumId);
@@ -319,6 +332,9 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		if(albumInfo == null) {
 			throw new GuiguException(201, "该专辑不存在");
 		}
+		if (!"1".equals(albumInfo.getIsOpen())) {
+			contentPermissionService.requireOwnerOrAdmin(albumInfo.getUserId());
+		}
 
 		//2.查询该专辑下的声音列表（分页）
 		pageParam = trackInfoMapper.getAlbumTrackListByAlbumIdFromDb(pageParam, albumId);
@@ -327,7 +343,7 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		String payType = albumInfo.getPayType();
 		String priceType = albumInfo.getPriceType(); // 单击/整专辑 购买
 		Integer tracksForFree = albumInfo.getTracksForFree(); // 免费声音的集数
-		Long userId = albumInfo.getUserId();
+		Long userId = AuthContextHolder.getUserId();
 
 		switch(payType){
 			case "0101":
@@ -378,7 +394,7 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		// 3.判断是否是vip
 		// 如果是vip 直接返回所有的声音 付费图标不用修改 默认的
 		// 是vip且还没过期
-		if ("1".equals(isVip + "") && vipExpireTime.after(new Date())) {
+		if ("1".equals(isVip + "") && vipExpireTime != null && vipExpireTime.after(new Date())) {
 			return pageParam;
 		} else {
 			return getReallyShowAlbumTrackList(albumId, userId, priceType, tracksForFree, pageParam);

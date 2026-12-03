@@ -12,6 +12,8 @@ spring:
 
   #Redis的配置
   data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://127.0.0.1:27018/tingshu}
     redis:
       host: 192.168.37.130
       port: 6379

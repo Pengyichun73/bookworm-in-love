@@ -9,18 +9,19 @@ export interface ICommentParams {
 export interface CommentInterface  {
   id: string;
   albumId: number;
+  trackId: number;
   userId: number;
-  nickname: string;
-  avatarUrl: string;
+  nickname: string | null;
+  avatarUrl: string | null;
   content: string;
   replyCommentId: string;
   praiseCount: number;
-  albumCommentScore: number;
+  albumCommentScore: number | null;
   deleteMark:string;
   createTime: string;
   isPraise: boolean;
   replyCommentList: CommentInterface[] | null;
-  parent: CommentInterface;
+  parent: CommentInterface | null;
   replyRelevantInformation:{
     replyPlaceholder: string;
     replyCommentId: string;
