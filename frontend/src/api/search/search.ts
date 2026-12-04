@@ -22,7 +22,7 @@ class CateGory extends Service {
    */
   getSearchSuggestions(keyword: string) {
     return this.get<string[]>({
-      url: `/api/search/albumInfo/completeSuggest/${keyword}`,
+      url: `/api/search/albumInfo/completeSuggest/${encodeURIComponent(keyword)}`,
       loading:false
     })
   }

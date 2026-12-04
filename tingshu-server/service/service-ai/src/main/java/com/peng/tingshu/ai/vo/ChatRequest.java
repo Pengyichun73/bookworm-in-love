@@ -7,4 +7,8 @@ public class ChatRequest {
     private String sessionId;
     private String question;
     private Long albumId;
+    private Long trackId;
+    private Long creatorId;
+    private Long rankingCategoryId;
+    private String rankingDimension;
 }

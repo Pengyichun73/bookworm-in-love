@@ -25,15 +25,18 @@ public class KnowledgeBaseService {
     private final KbDocumentMapper documents;
     private final TransactionTemplate transactions;
     private final AiKnowledgeMetrics metrics;
+    private final com.peng.tingshu.album.client.AssistantFeignClient assistant;
 
     public KnowledgeBaseService(KnowledgeSyncStore store, AlbumInfoFeignClient albums, KbDocumentMapper documents,
-                                PlatformTransactionManager manager, AiKnowledgeMetrics metrics) {
+                                PlatformTransactionManager manager, AiKnowledgeMetrics metrics,
+                                com.peng.tingshu.album.client.AssistantFeignClient assistant) {
         this.store = store;
         this.jdbc = store.jdbc();
         this.albums = albums;
         this.documents = documents;
         this.transactions = new TransactionTemplate(manager);
         this.metrics = metrics;
+        this.assistant = assistant;
     }
 
     public KbDocument saveDocument(String title, String category, String content) {
@@ -71,14 +74,21 @@ public class KnowledgeBaseService {
 
     public void stageFaq(long id) {
         transactions.executeWithoutResult(status -> {
-            List<Map<String, Object>> rows = jdbc.queryForList("SELECT id,title,content,status,is_deleted,DATE_FORMAT(update_time,'%Y-%m-%d %H:%i:%s.%f') AS changed FROM ai_kb_document WHERE id=? AND source_type='faq' FOR UPDATE", id);
+            List<Map<String, Object>> rows = jdbc.queryForList("SELECT id,IF(owner_user_id IS NULL,title,'私有FAQ已排除') AS title,IF(owner_user_id IS NULL,content,'') AS content,status,is_deleted,owner_user_id,source_album_id,source_track_id,DATE_FORMAT(update_time,'%Y-%m-%d %H:%i:%s.%f') AS changed FROM ai_kb_document WHERE id=? AND source_type='faq' FOR UPDATE", id);
             if (rows.isEmpty()) {
                 String now = jdbc.queryForObject("SELECT DATE_FORMAT(CURRENT_TIMESTAMP(6),'%Y-%m-%d %H:%i:%s.%f')", String.class);
                 store.stage("faq", new KnowledgeSourceSnapshot(id, "已移除FAQ", "", now, false));
                 return;
             }
             Map<String, Object> row = rows.get(0);
-            boolean eligible = "active".equals(row.get("status")) && ((Number) row.get("is_deleted")).intValue() == 0;
+            boolean eligible = row.get("owner_user_id") == null && "active".equals(row.get("status")) && ((Number) row.get("is_deleted")).intValue() == 0;
+            if (eligible && row.get("source_album_id") != null) eligible = album(((Number) row.get("source_album_id")).longValue()).eligible();
+            if (eligible && row.get("source_track_id") != null) {
+                long trackId = ((Number) row.get("source_track_id")).longValue();
+                var result = assistant.publicTracks(List.of(trackId));
+                if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null) throw new IllegalStateException("Public track source unavailable");
+                eligible = result.getData().contains(trackId);
+            }
             String outcome = store.stage("faq", new KnowledgeSourceSnapshot(id, (String) row.get("title"), eligible ? (String) row.get("content") : "", (String) row.get("changed"), eligible));
             metrics.add("sync." + outcome, 1);
         });
@@ -99,12 +109,23 @@ public class KnowledgeBaseService {
         metrics.add("sync." + outcome, 1);
     }
 
+    public void stageTranscriptSnapshot(KnowledgeSourceSnapshot source) {
+        metrics.add("sync." + store.stage("transcript", source), 1);
+    }
+
+    public void stageTranscript(long trackId) {
+        var response = assistant.snapshots(List.of(trackId));
+        if (response == null || !Integer.valueOf(200).equals(response.getCode()) || response.getData() == null
+                || response.getData().size() != 1) throw new IllegalStateException("Transcript source unavailable");
+        stageTranscriptSnapshot(response.getData().get(0));
+    }
+
     public void rebuildAll() {
         transactions.executeWithoutResult(status -> {
-            for (String kind : List.of("faq", "album")) jdbc.update("INSERT IGNORE INTO ai_kb_scan_cursor(source_kind) VALUES (?)", kind);
-            var cursors = jdbc.queryForList("SELECT lease_until>CURRENT_TIMESTAMP(6) AS running FROM ai_kb_scan_cursor WHERE source_kind IN ('faq','album') FOR UPDATE");
+            for (String kind : List.of("faq", "album", "transcript")) jdbc.update("INSERT IGNORE INTO ai_kb_scan_cursor(source_kind) VALUES (?)", kind);
+            var cursors = jdbc.queryForList("SELECT lease_until>CURRENT_TIMESTAMP(6) AS running FROM ai_kb_scan_cursor WHERE source_kind IN ('faq','album','transcript') FOR UPDATE");
             if (cursors.stream().anyMatch(row -> row.get("running") != null && ((Number) row.get("running")).intValue() == 1)) throw new GuiguException(409, "扫描正在执行，请稍后再请求重建");
-            jdbc.update("UPDATE ai_kb_scan_cursor SET cursor_time='1970-01-01',cursor_id=0,upper_time=NULL WHERE source_kind IN ('faq','album')");
+            jdbc.update("UPDATE ai_kb_scan_cursor SET cursor_time='1970-01-01',cursor_id=0,upper_time=NULL WHERE source_kind IN ('faq','album','transcript')");
         });
     }
 
@@ -118,7 +139,8 @@ public class KnowledgeBaseService {
         Map<Long, QdrantClient.Hit> ids = hits.stream().filter(hit -> hit.getChunkId() != null)
                 .collect(Collectors.toMap(QdrantClient.Hit::getChunkId, hit -> hit, (first, second) -> first));
         if (ids.isEmpty()) return List.of();
-        List<Map<String, Object>> rows = jdbc.queryForList(baseQuery(true) + " AND c.id IN (" + String.join(",", Collections.nCopies(ids.size(), "?")) + ")", ids.keySet().toArray());
+        List<Object> args = new ArrayList<>(ids.keySet());
+        List<Map<String, Object>> rows = jdbc.queryForList(baseQuery(true) + " AND c.id IN (" + String.join(",", Collections.nCopies(ids.size(), "?")) + ")" + visibilityClause(), args.toArray());
         return currentCandidates(rows, ids);
     }
 
@@ -126,7 +148,10 @@ public class KnowledgeBaseService {
         if (question == null || question.isBlank()) return List.of();
         Set<String> terms = new LinkedHashSet<>();
         for (String term : question.split("[\\s，。？！,?!]+")) if (!term.isBlank() && terms.size() < 8) terms.add(term.substring(0, Math.min(80, term.length())));
-        for (String term : List.of("会员", "订单", "支付", "专辑", "订阅", "声音", "余额", "登录")) if (question.contains(term) && terms.size() < 8) terms.add(term);
+        var quoted = java.util.regex.Pattern.compile("[《“\"]([^》”\"]{1,80})[》”\"]").matcher(question);
+        String preferred = quoted.find() ? quoted.group(1) : question;
+        terms.add(preferred);
+        for (String term : List.of("会员", "订单", "支付", "专辑", "订阅", "声音", "余额", "登录", "歌曲", "歌手", "音质", "歌词", "字幕")) if (question.contains(term) && terms.size() < 12) terms.add(term);
         if (terms.isEmpty()) return List.of();
         List<Object> args = new ArrayList<>();
         List<String> clauses = new ArrayList<>();
@@ -134,26 +159,50 @@ public class KnowledgeBaseService {
             clauses.add("c.content LIKE ? ESCAPE '='");
             args.add("%" + term.replace("=", "==").replace("%", "=%").replace("_", "=_") + "%");
         }
+        args.add("%" + preferred.replace("=", "==").replace("%", "=%").replace("_", "=_") + "%");
         args.add(Math.min(100, Math.max(1, limit)));
-        return currentCandidates(jdbc.queryForList(baseQuery(false) + " AND (" + String.join(" OR ", clauses) + ") ORDER BY r.id DESC,c.chunk_no LIMIT ?", args.toArray()), null);
+        return currentCandidates(jdbc.queryForList(baseQuery(false) + visibilityClause() + " AND (" + String.join(" OR ", clauses)
+                + ") ORDER BY CASE WHEN c.content LIKE ? ESCAPE '=' THEN 1 ELSE 0 END DESC,r.id DESC,c.chunk_no LIMIT ?", args.toArray()), null);
     }
 
     public Set<Long> currentIds(List<ChunkCandidate> candidates) {
         if (candidates.isEmpty()) return Set.of();
         List<Long> ids = candidates.stream().map(ChunkCandidate::getChunkId).distinct().toList();
-        List<Map<String, Object>> rows = jdbc.queryForList(baseQuery(false) + " AND c.id IN (" + String.join(",", Collections.nCopies(ids.size(), "?")) + ")", ids.toArray());
+        List<Object> args = new ArrayList<>(ids);
+        List<Map<String, Object>> rows = jdbc.queryForList(baseQuery(false) + " AND c.id IN (" + String.join(",", Collections.nCopies(ids.size(), "?")) + ")" + visibilityClause(), args.toArray());
         return currentCandidates(rows, null).stream().map(ChunkCandidate::getChunkId).collect(Collectors.toSet());
     }
 
+    public List<ChunkCandidate> transcriptContext(long trackId) {
+        return currentCandidates(jdbc.queryForList(baseQuery(false)
+                + " AND r.source_kind='transcript' AND r.source_id=? ORDER BY c.chunk_no LIMIT 3", trackId), null);
+    }
+
     private String baseQuery(boolean vectors) {
-        return "SELECT c.*,r.title,r.source_kind,r.source_id,r.content_hash AS document_hash FROM ai_kb_revision_chunk c JOIN ai_kb_revision r ON r.id=c.revision_id JOIN ai_kb_source_state s ON s.source_kind=r.source_kind AND s.source_id=r.source_id WHERE s.withdrawn=0 AND r.withdrawn=0 AND "
+        return "SELECT c.*,r.title,r.source_kind,r.source_id,r.content_hash AS document_hash,d.source_album_id,d.source_track_id FROM ai_kb_revision_chunk c JOIN ai_kb_revision r ON r.id=c.revision_id JOIN ai_kb_source_state s ON s.source_kind=r.source_kind AND s.source_id=r.source_id LEFT JOIN ai_kb_document d ON r.source_kind='faq' AND d.id=r.source_id WHERE s.withdrawn=0 AND r.withdrawn=0 AND "
                 + (vectors ? "s.active_revision=r.id AND r.state='active'" : "s.desired_revision=r.id AND r.state IN ('pending','working','active','dead')");
+    }
+
+    private String visibilityClause() {
+        return " AND (r.source_kind<>'faq' OR d.owner_user_id IS NULL)";
     }
 
     private List<ChunkCandidate> currentCandidates(List<Map<String, Object>> rows, Map<Long, QdrantClient.Hit> hits) {
         Map<String, KnowledgeSourceSnapshot> sources = new HashMap<>();
         Set<String> failed = new HashSet<>();
-        List<Long> albumIds = rows.stream().filter(row -> "album".equals(row.get("source_kind"))).map(row -> ((Number) row.get("source_id")).longValue()).distinct().toList();
+        List<Long> linkedTracks = rows.stream().filter(row -> row.get("source_track_id") != null)
+                .map(row -> ((Number) row.get("source_track_id")).longValue()).distinct().toList();
+        Set<Long> publicTracks = new HashSet<>();
+        if (!linkedTracks.isEmpty()) {
+            try {
+                var response = assistant.publicTracks(linkedTracks);
+                if (response != null && Integer.valueOf(200).equals(response.getCode()) && response.getData() != null) publicTracks.addAll(response.getData());
+            } catch (RuntimeException failure) {
+                metrics.add("retrieval.source_unavailable", linkedTracks.size());
+            }
+        }
+        List<Long> albumIds = rows.stream().map(row -> "album".equals(row.get("source_kind")) ? ((Number) row.get("source_id")).longValue()
+                : row.get("source_album_id") == null ? null : ((Number) row.get("source_album_id")).longValue()).filter(Objects::nonNull).distinct().toList();
         if (!albumIds.isEmpty()) {
             try {
                 var result = albums.knowledgeSnapshots(albumIds);
@@ -166,6 +215,18 @@ public class KnowledgeBaseService {
             }
         }
         List<ChunkCandidate> result = new ArrayList<>();
+        List<Long> transcriptIds = rows.stream().filter(row -> "transcript".equals(row.get("source_kind")))
+                .map(row -> ((Number) row.get("source_id")).longValue()).distinct().toList();
+        if (!transcriptIds.isEmpty()) {
+            try {
+                var response = assistant.snapshots(transcriptIds);
+                if (response == null || !Integer.valueOf(200).equals(response.getCode()) || response.getData() == null) throw new IllegalStateException();
+                for (var source : response.getData()) sources.put("transcript:" + source.id(), source);
+                for (Long id : transcriptIds) sources.putIfAbsent("transcript:" + id, null);
+            } catch (RuntimeException failure) {
+                transcriptIds.forEach(id -> failed.add("transcript:" + id));
+            }
+        }
         for (Map<String, Object> row : rows) {
             long id = ((Number) row.get("id")).longValue();
             QdrantClient.Hit hit = hits == null ? null : hits.get(id);
@@ -174,8 +235,13 @@ public class KnowledgeBaseService {
             long sourceId = ((Number) row.get("source_id")).longValue();
             String key = kind + ":" + sourceId;
             if (failed.contains(key)) continue;
+            if (row.get("source_track_id") != null && !publicTracks.contains(((Number) row.get("source_track_id")).longValue())) continue;
+            if ("faq".equals(kind) && row.get("source_album_id") != null) {
+                var linkedAlbum = sources.get("album:" + ((Number) row.get("source_album_id")).longValue());
+                if (linkedAlbum == null || !linkedAlbum.eligible()) continue;
+            }
             try {
-                if (!sources.containsKey(key) && !failed.contains(key)) {
+                if (!sources.containsKey(key) && "faq".equals(kind)) {
                     sources.put(key, faqSnapshot(sourceId));
                 }
                 KnowledgeSourceSnapshot source = sources.get(key);
@@ -183,7 +249,10 @@ public class KnowledgeBaseService {
                     metrics.add("retrieval.stale_rejected", 1);
                     continue;
                 }
-                result.add(new ChunkCandidate(id, (String) row.get("content"), source.title(), hit == null ? 0.0 : hit.getScore()));
+                var candidate = new ChunkCandidate(id, (String) row.get("content"), source.title(), hit == null ? 0.0 : hit.getScore());
+                candidate.setSourceKind(kind);
+                candidate.setSourceId(sourceId);
+                result.add(candidate);
             } catch (RuntimeException failure) {
                 failed.add(key);
                 metrics.add("retrieval.source_unavailable", 1);
@@ -195,7 +264,7 @@ public class KnowledgeBaseService {
     }
 
     private KnowledgeSourceSnapshot faqSnapshot(long id) {
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT title,content,status,is_deleted FROM ai_kb_document WHERE id=? AND source_type='faq'", id);
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT title,content,status,is_deleted FROM ai_kb_document WHERE id=? AND source_type='faq' AND owner_user_id IS NULL", id);
         if (rows.isEmpty()) return null;
         var row = rows.get(0);
         return new KnowledgeSourceSnapshot(id, (String) row.get("title"), (String) row.get("content"), "", "active".equals(row.get("status")) && ((Number) row.get("is_deleted")).intValue() == 0);

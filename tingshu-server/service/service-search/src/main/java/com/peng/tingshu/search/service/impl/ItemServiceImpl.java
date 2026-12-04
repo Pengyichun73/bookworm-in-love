@@ -143,7 +143,7 @@ public class ItemServiceImpl implements ItemService {
         CompletableFuture<AlbumInfo> albumTask = CompletableFuture.supplyAsync(() -> {
             AlbumInfo albumInfo = albumInfoFeignClient.getAlbumInfoAndAttrValue(albumId).getData();
             Assert.notNull(albumInfo, "远程调用专辑微服务获取专辑信息失败");
-            if (!"1".equals(albumInfo.getIsOpen())) {
+            if (!"1".equals(albumInfo.getIsOpen()) || !"0301".equals(albumInfo.getStatus())) {
                 throw new GuiguException(400, "未公开专辑不能上架");
             }
             BeanUtils.copyProperties(albumInfo, albumInfoIndex);
@@ -490,47 +490,64 @@ public class ItemServiceImpl implements ItemService {
         for (Long c1Id : c1IdData) {
             String[] fiveDimension = {"hotScore", "playStatNum", "subscribeStatNum", "buyStatNum", "commentStatNum"};
             for (String dimension : fiveDimension) {
-                SearchResponse<AlbumInfoIndex> response = elasticsearchClient.search(
-                        srb -> srb.index("albuminfo")
-                                .query(qb -> qb
-                                        .term(tqb -> tqb
-                                                .field("category1Id").value(c1Id)))
-                                .sort(sob -> sob
-                                        .field(fsb -> fsb
-                                                .field(dimension))).size(10), AlbumInfoIndex.class);
-
-                List<AlbumInfoIndex> albumInfoIndices = new ArrayList<>();
-
-                for (Hit<AlbumInfoIndex> hit : response.hits().hits()) {
-                    AlbumInfoIndex albumInfoIndex = hit.source();
-                    albumInfoIndices.add(albumInfoIndex);
-                }
-
-                // Redis：String  set  zset  hash(大key  小key )  list
-                String bigKey = RedisConstant.RANKING_KEY_PREFIX + c1Id;
-                //.put向redis中 添加/覆盖 数据
-                redisTemplate.opsForHash().put(bigKey, dimension, JSONObject.toJSONString(albumInfoIndices));
+                findRankingList(c1Id, dimension);
             }
         }
     }
 
     @Override
     public List<AlbumInfoIndexVo> findRankingList(Long c1Id, String dimension) {
-        String bigKey = RedisConstant.RANKING_KEY_PREFIX + c1Id;
-        String albumInfoIndexList = (String) redisTemplate.opsForHash().get(bigKey, dimension);
-        if(StringUtils.isEmpty(albumInfoIndexList)){
-            throw new GuiguException(201, "排行榜数据不存在");
+        if (c1Id == null || c1Id <= 0 || !Set.of("hotScore", "playStatNum", "subscribeStatNum", "buyStatNum", "commentStatNum").contains(dimension == null ? "" : dimension)) {
+            throw new GuiguException(400, "排行榜分类或排序维度无效");
         }
-
-        List<AlbumInfoIndex> albumInfoIndices = JSONObject.parseArray(albumInfoIndexList, AlbumInfoIndex.class);
-
-        List<AlbumInfoIndexVo> albumInfoIndexVoList = albumInfoIndices.stream().map(albumInfoIndex -> {
-            AlbumInfoIndexVo albumInfoIndexVo = new AlbumInfoIndexVo();
-            BeanUtils.copyProperties(albumInfoIndex, albumInfoIndexVo);
-            return albumInfoIndexVo;
-        }).collect(Collectors.toList());
-
-        return albumInfoIndexVoList;
+        try {
+            List<AlbumInfoIndexVo> result = new ArrayList<>();
+            List<co.elastic.clients.elasticsearch._types.FieldValue> cursor = List.of();
+            while (result.size() < 10) {
+                var searchAfter = cursor;
+                SearchResponse<AlbumInfoIndex> response = elasticsearchClient.search(builder -> {
+                    builder.index("albuminfo")
+                            .query(query -> query.term(term -> term.field("category1Id").value(c1Id)))
+                            .sort(sort -> sort.field(field -> field.field(dimension).order(co.elastic.clients.elasticsearch._types.SortOrder.Desc)))
+                            .sort(sort -> sort.field(field -> field.field("id").order(co.elastic.clients.elasticsearch._types.SortOrder.Asc)))
+                            .size(50);
+                    if (!searchAfter.isEmpty()) builder.searchAfter(searchAfter);
+                    return builder;
+                }, AlbumInfoIndex.class);
+                var hits = response.hits().hits();
+                if (hits.isEmpty()) break;
+                List<AlbumInfoIndex> candidates = hits.stream().map(Hit::source).filter(Objects::nonNull).toList();
+                if (!candidates.isEmpty()) {
+                    var snapshots = albumInfoFeignClient.knowledgeSnapshots(candidates.stream().map(AlbumInfoIndex::getId).toList());
+                    if (snapshots == null || !Integer.valueOf(200).equals(snapshots.getCode()) || snapshots.getData() == null) {
+                        throw new GuiguException(503, "排行榜公开状态校验暂不可用");
+                    }
+                    Map<Long, String> publicTitles = snapshots.getData().stream().filter(com.peng.tingshu.vo.album.KnowledgeSourceSnapshot::eligible)
+                            .collect(Collectors.toMap(com.peng.tingshu.vo.album.KnowledgeSourceSnapshot::id, com.peng.tingshu.vo.album.KnowledgeSourceSnapshot::title));
+                    candidates.stream().filter(album -> publicTitles.containsKey(album.getId())).limit(10 - result.size()).forEach(album -> {
+                        AlbumInfoIndexVo entry = new AlbumInfoIndexVo();
+                        BeanUtils.copyProperties(album, entry);
+                        entry.setAlbumTitle(publicTitles.get(album.getId()));
+                        result.add(entry);
+                    });
+                }
+                if (hits.size() < 50) break;
+                var nextCursor = hits.get(hits.size() - 1).sort();
+                if (nextCursor.isEmpty() || nextCursor.equals(cursor)) throw new GuiguException(503, "排行榜排序游标不可用");
+                cursor = nextCursor;
+            }
+            try {
+                redisTemplate.opsForHash().put(RedisConstant.RANKING_KEY_PREFIX + c1Id, dimension, JSONObject.toJSONString(result));
+            } catch (RuntimeException cacheFailure) {
+                log.warn("排行榜缓存写入失败，category={}，dimension={}", c1Id, dimension);
+            }
+            return result;
+        } catch (GuiguException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            log.warn("排行榜读取未完成，category={}，dimension={}，原因={}", c1Id, dimension, failure.getClass().getSimpleName());
+            throw new GuiguException(503, "排行榜数据暂不可用，请稍后重试");
+        }
     }
 
     @Override

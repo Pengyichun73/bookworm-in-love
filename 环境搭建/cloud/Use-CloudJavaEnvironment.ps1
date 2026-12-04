@@ -6,6 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Use-Java21.ps1')
+. (Join-Path $PSScriptRoot 'Use-TurnstileEnvironment.ps1')
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $configPath = Join-Path $projectRoot "frontend/.design/cloud-deployment/java/$Service/spring-application.json"
 $env:SPRING_APPLICATION_JSON = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8

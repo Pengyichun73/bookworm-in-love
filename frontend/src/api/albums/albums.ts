@@ -10,6 +10,7 @@ import {
   QueryTrackInterface,
   SubscribeAlbumsInterface,
   TrackInfoInterface,
+  TrackDetailInterface,
   TrackInfoListInterface,
   TrackInterface,
   WorksInfoPageInterface,
@@ -17,6 +18,14 @@ import {
 } from "../albums/interfaces"
 
 class CateGory extends Service {
+  getTrackDetail(id: number) {
+    return this.get<TrackDetailInterface>({ url: `/api/album/trackInfo/detail/${id}` })
+  }
+  getPurchases(page: number, size: number) {
+    return this.get<PageResponseInterface<{ itemType: string; albumId: number; itemId: number; orderNo: string; purchasedAt: string; title: string; available: boolean }[]>>({
+      url: `/api/user/userInfo/purchases/${page}/${size}`,
+    })
+  }
   /**
    * @description 新增专辑
    * @param {AlbumInfoInterface} albumInfo
@@ -181,7 +190,7 @@ getTrackStaVo(trackId: number) {
    * @param  { page: number, limit: number } pageInfo 分页信息
    */
   getSubscribeAlbums(pageInfo: { page: number, limit: number }) {
-    return this.get<PageResponseInterface<SubscribeAlbumsInterface>>({
+    return this.get<PageResponseInterface<SubscribeAlbumsInterface[]>>({
       url: `/api/user/userInfo/findUserSubscribePage/${pageInfo.page}/${pageInfo.limit}`,
     })
   }

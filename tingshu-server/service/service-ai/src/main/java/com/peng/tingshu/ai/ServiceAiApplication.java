@@ -7,7 +7,7 @@ import org.springframework.context.annotation.EnableAspectJAutoProxy;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
-@EnableFeignClients(basePackages = {"com.peng.tingshu.user.client", "com.peng.tingshu.order.client", "com.peng.tingshu.album.client"})
+@EnableFeignClients(basePackages = {"com.peng.tingshu.user.client", "com.peng.tingshu.order.client", "com.peng.tingshu.album.client", "com.peng.tingshu.search.client"})
 @org.springframework.context.annotation.Import({
         com.peng.tingshu.common.login.aspect.LoginAspect.class,
         com.peng.tingshu.common.login.service.LoginTokenVerifier.class,

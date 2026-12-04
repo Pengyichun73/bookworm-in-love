@@ -29,15 +29,18 @@ public class ContentPermissionService {
         if (userId == null) {
             throw new GuiguException(208, "请先登录");
         }
-        if (userId.equals(ownerId)) {
-            return;
-        }
+        if (isOwnerOrAdmin(ownerId)) return;
+        throw new GuiguException(403, "无权管理他人的内容");
+    }
+
+    public boolean isOwnerOrAdmin(Long ownerId) {
+        Long userId = AuthContextHolder.getUserId();
+        if (userId == null) return false;
+        if (userId.equals(ownerId)) return true;
         Result<Boolean> result = userInfoFeignClient.isContentAdmin(userId);
         if (result == null || !Integer.valueOf(200).equals(result.getCode())) {
             throw new GuiguException(503, "权限校验服务暂不可用");
         }
-        if (!Boolean.TRUE.equals(result.getData())) {
-            throw new GuiguException(403, "无权管理他人的内容");
-        }
+        return Boolean.TRUE.equals(result.getData());
     }
 }

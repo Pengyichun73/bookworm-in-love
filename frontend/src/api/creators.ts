@@ -1,0 +1,15 @@
+import Service from '../utils/request';
+export interface PublicCreator {
+  id: number; nickname: string; avatarUrl: string | null; intro: string | null;
+  albumCount: number; trackCount: number; playCount: number;
+}
+export interface CreatorPage<T> { records: T[]; total: number; current: number; size: number; pages: number }
+export interface CreatorAlbum { id: number; albumTitle: string; coverUrl: string; albumIntro: string; payType: string; priceType: string; includeTrackCount: number; createTime: string }
+export interface CreatorTrack { trackId: number; trackTitle: string; mediaDuration: number; coverUrl: string; albumId: number; albumTitle: string; payType: string; priceType: string; playCount: number }
+class CreatorsApi extends Service {
+  search(q = '', page = 1, size = 20) { return this.get<CreatorPage<PublicCreator>>({ url: '/api/user/creators', data: { q, page, size } }); }
+  profile(id: number) { return this.get<PublicCreator>({ url: `/api/user/creators/${id}` }); }
+  albums(id: number, page = 1) { return this.get<CreatorPage<CreatorAlbum>>({ url: `/api/user/creators/${id}/albums`, data: { page, size: 12 } }); }
+  tracks(id: number) { return this.get<CreatorTrack[]>({ url: `/api/user/creators/${id}/tracks` }); }
+}
+export const creatorsApi = new CreatorsApi();

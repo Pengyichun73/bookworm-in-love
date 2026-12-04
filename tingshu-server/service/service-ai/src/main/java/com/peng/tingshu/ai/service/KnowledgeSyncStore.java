@@ -36,7 +36,7 @@ public class KnowledgeSyncStore {
     }
 
     public String stage(String kind, KnowledgeSourceSnapshot source) {
-        if (!List.of("faq", "album").contains(kind) || source.id() == null || source.title() == null || source.title().length() > 200) {
+        if (!List.of("faq", "album", "transcript").contains(kind) || source.id() == null || source.title() == null || source.title().length() > 200) {
             throw new IllegalArgumentException("Invalid knowledge source");
         }
         String body = source.content() == null ? "" : source.content();
@@ -55,12 +55,12 @@ public class KnowledgeSyncStore {
             }
             long revision = insertRevision(kind, source, hash, embeddingKey, current.get("desired_revision") == null);
             int chunkNo = 0;
-            boolean oversized = source.eligible() && source.title().length() + body.length() > 100_000;
+            boolean oversized = source.eligible() && source.title().length() + body.length() > ("transcript".equals(kind) ? 1_000_000 : 100_000);
             if (oversized) {
                 jdbc.update("UPDATE ai_kb_revision SET state='dead',attempts=?,last_error='document_too_large' WHERE id=?", config.getMaxAttempts(), revision);
             }
             if (source.eligible() && !oversized) {
-                for (String chunk : KnowledgeText.split(source.title() + "\n" + body)) {
+                for (String chunk : "transcript".equals(kind) ? KnowledgeText.splitTranscript(source.title(), body) : KnowledgeText.split(source.title() + "\n" + body)) {
                     jdbc.update("INSERT INTO ai_kb_revision_chunk(revision_id,chunk_no,content,content_hash,point_id) VALUES (?,?,?,?,?)",
                             revision, chunkNo++, chunk, KnowledgeText.hash(chunk), UUID.randomUUID().toString());
                 }

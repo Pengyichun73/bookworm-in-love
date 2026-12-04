@@ -31,6 +31,21 @@ public class AlbumTrackListVo {
 	@Schema(description = "发布时间")
 	private Date createTime;
 
+	@Schema(description = "审核状态")
+	private String status;
+
+	@Schema(description = "是否公开")
+	private String isOpen;
+
+	@Schema(description = "播放权限状态")
+	private String accessState;
+
+	@Schema(description = "播放权限提示")
+	private String accessLabel;
+
+	@Schema(description = "当前用户是否可以播放")
+	private Boolean playable = false;
+
 	@Schema(description = "是否显示付费标识，isShowPiadMark=true，则显示付费标识")
 	private Boolean isShowPaidMark = false;
 

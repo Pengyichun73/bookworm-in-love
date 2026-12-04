@@ -21,6 +21,27 @@ import java.util.Map;
 @RequestMapping("/api/inner/userinfo")
 public class UserInfoRpcController {
     @Autowired
+    private com.peng.tingshu.user.service.PublicCreatorService publicCreators;
+
+    @GetMapping("/creators")
+    public Result<com.peng.tingshu.vo.user.CreatorPageVo> creators(@org.springframework.web.bind.annotation.RequestParam(defaultValue = "") String q) {
+        return Result.ok(publicCreators.search(q, 1, 5));
+    }
+
+    @GetMapping("/creators/{id}")
+    public Result<com.peng.tingshu.vo.user.PublicCreatorVo> creator(@PathVariable long id) {
+        return Result.ok(publicCreators.profile(id));
+    }
+
+    @GetMapping("/creators/{id}/works")
+    public Result<java.util.List<com.peng.tingshu.vo.album.CatalogEvidence>> creatorWorks(@PathVariable long id) {
+        var page = publicCreators.albums(id, 1, 5);
+        var records = (java.util.List<java.util.Map<String, Object>>) page.get("records");
+        return Result.ok(records.stream().map(row -> new com.peng.tingshu.vo.album.CatalogEvidence(
+                ((Number) row.get("id")).longValue(), row.get("albumTitle").toString(), "/album/" + row.get("id"),
+                "该创作者的公开专辑；收费规则=" + row.get("payType"), "catalog")).toList());
+    }
+    @Autowired
     private com.peng.tingshu.user.service.MqOpsService paidRecords;
 
     @org.springframework.web.bind.annotation.PostMapping("/fulfillPaidOrder")

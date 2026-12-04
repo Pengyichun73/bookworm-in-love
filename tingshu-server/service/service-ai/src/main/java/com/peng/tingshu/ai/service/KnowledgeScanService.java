@@ -20,12 +20,15 @@ public class KnowledgeScanService {
     private final KnowledgeSyncProperties config;
     private final KnowledgeBaseService knowledge;
     private final AlbumInfoFeignClient albums;
+    private final com.peng.tingshu.album.client.AssistantFeignClient assistant;
 
-    public KnowledgeScanService(KnowledgeSyncStore store, KnowledgeSyncProperties config, KnowledgeBaseService knowledge, AlbumInfoFeignClient albums) {
+    public KnowledgeScanService(KnowledgeSyncStore store, KnowledgeSyncProperties config, KnowledgeBaseService knowledge, AlbumInfoFeignClient albums,
+                                com.peng.tingshu.album.client.AssistantFeignClient assistant) {
         this.jdbc = store.jdbc();
         this.config = config;
         this.knowledge = knowledge;
         this.albums = albums;
+        this.assistant = assistant;
     }
 
     public void scan(String kind) {
@@ -33,13 +36,15 @@ public class KnowledgeScanService {
         jdbc.update("INSERT IGNORE INTO ai_kb_scan_cursor(source_kind) VALUES (?)", kind);
         if (jdbc.update("UPDATE ai_kb_scan_cursor SET lease_token=?,lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE source_kind=? AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP(6))", token, config.getLeaseSeconds(), kind) != 1) return;
         try {
-            int limit = Math.min(500, Math.max(1, config.getBatchSize()));
+            int limit = Math.min("transcript".equals(kind) ? 100 : 500, Math.max(1, config.getBatchSize()));
             for (int pageNo = 0; pageNo < Math.min(100, Math.max(1, config.getPagesPerRun())); pageNo++) {
                 Map<String, Object> cursor = jdbc.queryForMap("SELECT DATE_FORMAT(cursor_time,'%Y-%m-%d %H:%i:%s.%f') AS after_time,cursor_id,DATE_FORMAT(upper_time,'%Y-%m-%d %H:%i:%s.%f') AS upper_time FROM ai_kb_scan_cursor WHERE source_kind=? AND lease_token=?", kind, token);
+                cursor.put("source_kind", kind);
                 KnowledgeSourcePage page = "faq".equals(kind) ? faqPage(cursor, limit) : albumPage(cursor, limit);
                 for (KnowledgeSourceSnapshot source : page.records()) {
                     if (jdbc.update("UPDATE ai_kb_scan_cursor SET lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE source_kind=? AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)", config.getLeaseSeconds(), kind, token) != 1) throw new IllegalStateException("Knowledge scan lease lost");
                     if ("faq".equals(kind)) knowledge.stageFaq(source.id());
+                    else if ("transcript".equals(kind)) knowledge.stageTranscriptSnapshot(source);
                     else knowledge.stageAlbumSnapshot(source);
                 }
                 boolean finished = page.records().size() < limit;
@@ -73,9 +78,12 @@ public class KnowledgeScanService {
             if ("faq".equals(kind)) {
                 for (Long id : ids) knowledge.stageFaq(id);
             } else if (!ids.isEmpty()) {
-                var result = albums.knowledgeSnapshots(ids);
+                var result = "transcript".equals(kind) ? assistant.snapshots(ids) : albums.knowledgeSnapshots(ids);
                 if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null) throw new IllegalStateException("Album reconciliation source unavailable");
-                for (var source : result.getData()) knowledge.stageAlbumSnapshot(source);
+                for (var source : result.getData()) {
+                    if ("transcript".equals(kind)) knowledge.stageTranscriptSnapshot(source);
+                    else knowledge.stageAlbumSnapshot(source);
+                }
             }
             jdbc.update("UPDATE ai_kb_scan_cursor SET cursor_id=? WHERE source_kind=? AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)", ids.size() < 100 ? 0 : ids.get(ids.size() - 1), cursorKind, token);
         } finally {
@@ -84,7 +92,9 @@ public class KnowledgeScanService {
     }
 
     private KnowledgeSourcePage albumPage(Map<String, Object> cursor, int limit) {
-        var result = albums.knowledgeChanges((String) cursor.get("after_time"), ((Number) cursor.get("cursor_id")).longValue(), (String) cursor.get("upper_time"), limit);
+        var result = "transcript".equals(cursor.get("source_kind"))
+                ? assistant.changes((String) cursor.get("after_time"), ((Number) cursor.get("cursor_id")).longValue(), (String) cursor.get("upper_time"), Math.min(100, limit))
+                : albums.knowledgeChanges((String) cursor.get("after_time"), ((Number) cursor.get("cursor_id")).longValue(), (String) cursor.get("upper_time"), limit);
         if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null) throw new IllegalStateException("Album change feed unavailable");
         return result.getData();
     }

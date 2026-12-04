@@ -264,7 +264,7 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
             throw new GuiguException(201, "该声音对应的专辑不存在");
         }
         requirePurchasable(albumInfo, "0201");
-        if (!"1".equals(trackInfoResultData.getIsOpen())) {
+        if (!"1".equals(trackInfoResultData.getIsOpen()) || !"0501".equals(trackInfoResultData.getStatus())) {
             throw new GuiguException(400, "该声音未公开");
         }
 
@@ -396,7 +396,7 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
     }
 
     private void requirePurchasable(AlbumInfo album, String priceType) {
-        if (!"1".equals(album.getIsOpen()) || "0101".equals(album.getPayType())
+        if (!"1".equals(album.getIsOpen()) || !"0301".equals(album.getStatus()) || "0101".equals(album.getPayType())
                 || !priceType.equals(album.getPriceType()) || album.getPrice() == null || album.getPrice().signum() <= 0) {
             throw new GuiguException(400, "该内容不支持此购买方式");
         }

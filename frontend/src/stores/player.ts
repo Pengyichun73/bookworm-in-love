@@ -26,6 +26,10 @@ export const usePlayerStore = defineStore('player', () => {
   let resumeAt = 0;
   let savedAt = -1;
   let sleepTimer: ReturnType<typeof setTimeout> | undefined;
+  let queuePaging: { firstPage: number; lastPage: number; pageSize: number; pages: number } | null = null;
+  let queueVersion = 0;
+  let queuePageLoading = false;
+  let playVersion = 0;
 
   function remember() {
     if (album.value && chapter.value) library.remember(album.value, { ...chapter.value, duration: duration.value || chapter.value.duration }, position.value);
@@ -49,22 +53,27 @@ export const usePlayerStore = defineStore('player', () => {
   });
   audio.addEventListener('play', () => { playing.value = true; loading.value = false; });
   audio.addEventListener('pause', () => { playing.value = false; remember(); });
-  audio.addEventListener('ended', () => { playing.value = false; remember(); if (chapterIndex.value + 1 < chapters.value.length) void skip(1); });
+  audio.addEventListener('ended', () => { playing.value = false; remember(); if (chapterIndex.value + 1 < chapters.value.length || (queuePaging && queuePaging.lastPage < queuePaging.pages)) void skip(1); });
   audio.addEventListener('error', () => { loading.value = false; playing.value = false; library.notify('音频暂时无法加载，请稍后再试。'); });
 
-  async function playAlbum(nextAlbum: ListeningAlbum, nextChapters: ListeningChapter[], index = 0) {
+  async function playAlbum(nextAlbum: ListeningAlbum, nextChapters: ListeningChapter[], index = 0, paging?: { page: number; pageSize: number; pages: number }) {
     const nextChapter = nextChapters[index];
     if (!nextChapter) { library.notify('这张专辑暂时没有可播放的章节。'); return; }
     if (album.value?.id === nextAlbum.id && chapter.value?.id === nextChapter.id) { await toggle(); return; }
+    const selection = ++playVersion;
+    const replacingQueue = nextChapters !== chapters.value;
+    if (replacingQueue) queueVersion++;
     audio.pause();
     loading.value = true;
     try {
       let mediaUrl = nextChapter.mediaUrl;
       if (nextAlbum.demo) mediaUrl = demoAudioUrl;
-      else if (!mediaUrl) mediaUrl = (await albumsService.getPlayback(Number(nextChapter.id))).data.mediaUrl;
+      else mediaUrl = (await albumsService.getPlayback(Number(nextChapter.id))).data.mediaUrl;
+      if (selection !== playVersion) return;
       if (!mediaUrl) throw new Error('此声音暂时没有可用的音频文件。');
       const previous = library.history.find(item => item.album.id === nextAlbum.id && item.chapter.id === nextChapter.id);
       album.value = nextAlbum;
+      if (replacingQueue) queuePaging = paging ? { firstPage: paging.page, lastPage: paging.page, pageSize: paging.pageSize, pages: paging.pages } : null;
       chapters.value = nextChapters;
       chapterIndex.value = index;
       position.value = 0;
@@ -76,20 +85,47 @@ export const usePlayerStore = defineStore('player', () => {
       await audio.play();
       if (nextAlbum.demo) library.notify('正在播放公共器乐示例，用于体验播放器，并非书籍正文。');
     } catch (error) {
-      library.notify(error instanceof Error ? error.message : '播放未能开始，请稍后再试。');
-    } finally { loading.value = false; }
+      if (selection === playVersion) library.notify(error instanceof Error ? error.message : '播放未能开始，请稍后再试。');
+    } finally { if (selection === playVersion) loading.value = false; }
   }
 
   async function toggle() {
     if (!chapter.value) { library.notify('先选择一本书或一个章节，再开始收听。'); return; }
     if (!audio.paused) audio.pause();
     else {
-      try { await audio.play(); } catch { library.notify('播放未能开始，请稍后再试。'); }
+      try {
+        if (album.value && !album.value.demo) {
+          const playback = (await albumsService.getPlayback(Number(chapter.value.id))).data;
+          if (audio.src !== new URL(playback.mediaUrl, location.origin).href) {
+            resumeAt = audio.currentTime;
+            audio.src = playback.mediaUrl;
+          }
+        }
+        await audio.play();
+      } catch (failure) { library.notify(failure instanceof Error ? failure.message : '播放未能开始，请稍后再试。'); }
     }
   }
 
   async function skip(direction: number) {
-    if (!album.value) return;
+    if (!album.value || queuePageLoading) return;
+    const queue = queuePaging;
+    const needsPage = direction > 0 ? chapterIndex.value + direction >= chapters.value.length : chapterIndex.value + direction < 0;
+    const targetPage = queue ? direction > 0 ? queue.lastPage + 1 : queue.firstPage - 1 : 0;
+    if (needsPage && queue && targetPage >= 1 && targetPage <= queue.pages) {
+      const version = queueVersion;
+      const currentAlbumId = album.value.id;
+      queuePageLoading = true;
+      try {
+        const response = await albumsService.getAlbumTrackList({ albumId: currentAlbumId, page: targetPage, limit: queue.pageSize });
+        if (version !== queueVersion || album.value?.id !== currentAlbumId) return;
+        const next = response.data.records.filter(track => !track.isShowPaidMark)
+          .map(track => ({ id: track.trackId, title: track.trackTitle, duration: track.mediaDuration, locked: false }));
+        if (!next.length) { library.notify('这一页暂无可收听章节，请查看目录或解锁内容。'); return; }
+        if (direction > 0) { chapters.value.push(...next); queue.lastPage = targetPage; }
+        else { chapters.value.unshift(...next); chapterIndex.value += next.length; queue.firstPage = targetPage; }
+      } catch (failure) { library.notify(failure instanceof Error ? failure.message : '下一页章节读取失败，请稍后重试。'); return; }
+      finally { queuePageLoading = false; }
+    }
     const nextIndex = chapterIndex.value + direction;
     if (nextIndex < 0 || nextIndex >= chapters.value.length) { library.notify(direction < 0 ? '已经是第一章了' : '已经是最后一章了'); return; }
     await playAlbum(album.value, chapters.value, nextIndex);
@@ -110,17 +146,27 @@ export const usePlayerStore = defineStore('player', () => {
 
   function cycleSpeed() {
     const speeds = [0.75, 1, 1.25, 1.5, 2];
-    speed.value = speeds[(speeds.indexOf(speed.value) + 1) % speeds.length];
-    audio.playbackRate = speed.value;
+    setSpeed(speeds[(speeds.indexOf(speed.value) + 1) % speeds.length]!);
   }
 
-  function cycleTimer() {
-    const choices = [0, 15, 30, 60];
-    timerMinutes.value = choices[(choices.indexOf(timerMinutes.value) + 1) % choices.length];
+  function setSpeed(value: number) {
+    if (![0.75, 1, 1.25, 1.5, 2].includes(value)) return;
+    speed.value = value;
+    audio.playbackRate = value;
+  }
+
+  function setTimer(value: number) {
+    if (![0, 15, 30, 60].includes(value)) return;
+    timerMinutes.value = value;
     clearTimeout(sleepTimer);
     if (timerMinutes.value) sleepTimer = setTimeout(() => { audio.pause(); timerMinutes.value = 0; }, timerMinutes.value * 60000);
     library.notify(timerMinutes.value ? `将在 ${timerMinutes.value} 分钟后暂停播放` : '已关闭定时暂停');
   }
 
-  return { album, chapter, chapters, chapterIndex, playing, loading, position, duration, volume, speed, queueOpen, timerMinutes, playAlbum, toggle, skip, seek, setVolume, cycleSpeed, cycleTimer };
+  function cycleTimer() {
+    const choices = [0, 15, 30, 60];
+    setTimer(choices[(choices.indexOf(timerMinutes.value) + 1) % choices.length]!);
+  }
+
+  return { album, chapter, chapters, chapterIndex, playing, loading, position, duration, volume, speed, queueOpen, timerMinutes, playAlbum, toggle, skip, seek, setVolume, setSpeed, setTimer, cycleSpeed, cycleTimer };
 });

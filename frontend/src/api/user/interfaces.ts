@@ -25,12 +25,14 @@ export interface UpdateUserInfoInterface {
   intro?: string;
 }
 export interface WebRegisterPayload {
+  turnstileToken: string;
   account: string;
   password: string;
   confirmPassword?: string;
   nickname?: string;
 }
 export interface WebLoginPayload {
+  turnstileToken: string;
   account: string;
   password: string;
 }

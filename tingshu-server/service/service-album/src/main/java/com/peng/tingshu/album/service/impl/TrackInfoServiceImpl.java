@@ -54,6 +54,8 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 	private UserInfoFeignClient userInfoFeignClient;
 	@Autowired
 	private ContentPermissionService contentPermissionService;
+	@Autowired
+	private com.peng.tingshu.album.service.ListeningAccessService listeningAccessService;
 
 	@Override
 	public Map<String, Object> uploadTrack(MultipartFile file) {
@@ -248,6 +250,7 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 	@Override
 	public List<TrackInfo> getUnPurchasedTrackListByCurrentTrackId(Long userId, Long trackId, Integer trackCount) {
 		List<TrackInfo> result = new ArrayList<>();
+		if (trackCount == null || trackCount < 0 || trackCount > 100) throw new GuiguException(400, "购买集数无效");
 
 		// 1.判断声音对象
 		TrackInfo trackInfo = trackInfoMapper.selectById(trackId);
@@ -263,6 +266,9 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		}
 
 		// 3.判断当前买的声音是本集还是其它集
+		if (!"1".equals(albumInfo.getIsOpen()) || !"0301".equals(albumInfo.getStatus())) {
+			throw new GuiguException(400, "专辑未公开或审核未通过");
+		}
 		if (trackCount == 0) {
 			// 本集
 			Result<Map<Long, String>> paid = userInfoFeignClient.getUserPaidAlbumTrack(userId, albumId);
@@ -270,6 +276,7 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 				throw new GuiguException(503, "购买权限查询暂不可用");
 			}
 			if (!paid.getData().containsKey(trackId) && "1".equals(trackInfo.getIsOpen())
+					&& "0501".equals(trackInfo.getStatus()) && "0301".equals(albumInfo.getStatus())
 					&& trackInfo.getOrderNum() > (albumInfo.getTracksForFree() == null ? 0 : albumInfo.getTracksForFree())) {
 				result.add(trackInfo);
 			}
@@ -278,6 +285,7 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 			LambdaQueryWrapper<TrackInfo> trackWrapper = new LambdaQueryWrapper<>();
 			trackWrapper.eq(TrackInfo::getAlbumId, albumId);
 			trackWrapper.eq(TrackInfo::getIsOpen, "1");
+			trackWrapper.eq(TrackInfo::getStatus, "0501");
 			trackWrapper.gt(TrackInfo::getOrderNum, albumInfo.getTracksForFree() == null ? 0 : albumInfo.getTracksForFree());
 			// 添加查询条件：筛选出序列号（orderNum）大于当前声音序列号的记录
 			trackWrapper.gt(TrackInfo::getOrderNum, trackInfo.getOrderNum());
@@ -337,148 +345,28 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 
 	@Override
 	public IPage<AlbumTrackListVo> findAlbumTrackPage(IPage<AlbumTrackListVo> pageParam, Long albumId) {
-		IPage<AlbumTrackListVo> result = new Page<AlbumTrackListVo>();
-
 		//1.查询该专辑
 		AlbumInfo albumInfo = albumInfoMapper.selectById(albumId);
 		if(albumInfo == null) {
 			throw new GuiguException(201, "该专辑不存在");
 		}
-		if (!"1".equals(albumInfo.getIsOpen())) {
-			contentPermissionService.requireOwnerOrAdmin(albumInfo.getUserId());
+		boolean includeRestricted = contentPermissionService.isOwnerOrAdmin(albumInfo.getUserId());
+		if ((!"1".equals(albumInfo.getIsOpen()) || !"0301".equals(albumInfo.getStatus())) && !includeRestricted) {
+			throw new GuiguException(404, "专辑暂不可用");
 		}
 
 		//2.查询该专辑下的声音列表（分页）
-		pageParam = trackInfoMapper.getAlbumTrackListByAlbumIdFromDb(pageParam, albumId);
+		pageParam = trackInfoMapper.getAlbumTrackListByAlbumIdFromDb(pageParam, albumId, includeRestricted);
 
-		//3.处理专辑的其他信息（免费 vip免费 付费）
-		String payType = albumInfo.getPayType();
-		String priceType = albumInfo.getPriceType(); // 单击/整专辑 购买
-		Integer tracksForFree = albumInfo.getTracksForFree(); // 免费声音的集数
-		Long userId = AuthContextHolder.getUserId();
-
-		if ("0101".equals(payType) || albumInfo.getUserId().equals(userId)) {
-			return pageParam;
-		}
-		if (userId != null) {
-			return "0102".equals(payType)
-					? dealAlbumPayTypeVip(albumId, userId, priceType, tracksForFree == null ? 0 : tracksForFree, pageParam)
-					: getReallyShowAlbumTrackList(albumId, userId, priceType, tracksForFree == null ? 0 : tracksForFree, pageParam);
-		}
-		int freeCount = tracksForFree == null ? 0 : tracksForFree;
-		pageParam.getRecords().forEach(track -> track.setIsShowPaidMark(track.getOrderNum() > freeCount));
+		var access = listeningAccessService.snapshot(albumInfo);
+		pageParam.getRecords().forEach(track -> {
+			var decision = access.decide(track.getTrackId(), track.getOrderNum(), track.getStatus(), track.getIsOpen(), includeRestricted);
+			track.setPlayable(decision.playable());
+			track.setIsShowPaidMark(!decision.playable());
+			track.setAccessState(decision.state());
+			track.setAccessLabel(decision.label());
+		});
 		return pageParam;
-	}
-
-	/**
-	 * 处理vip付费类型图标展示
-	 *
-	 * @param albumId
-	 * @param userId
-	 * @param priceType
-	 * @param tracksForFree
-	 * @param pageParam
-	 * @return
-	 */
-	private IPage<AlbumTrackListVo> dealAlbumPayTypeVip(Long albumId, Long userId, String priceType, Integer tracksForFree, IPage<AlbumTrackListVo> pageParam) {
-
-		// 1.判断用户id是否存在
-		if (userId == null) {
-			// 展示5集免费的声音返回给前端
-			List<AlbumTrackListVo> albumTrackListVoList = pageParam.getRecords().stream().filter(
-					albumTrackListVo -> albumTrackListVo.getOrderNum() <= 5)
-					.collect(Collectors.toList());
-			return pageParam.setRecords(albumTrackListVoList);
-		}
-
-		// 2.用户id存在
-		Result<UserInfoVo> userInfo = userInfoFeignClient.getUserInfo(userId);
-		UserInfoVo userInfoData = userInfo.getData();
-		if (userInfoData == null) {
-			throw new GuiguException(201, "该用户信息不存在");
-		}
-		Integer isVip = userInfoData.getIsVip();
-		Date vipExpireTime = userInfoData.getVipExpireTime();
-
-		// 3.判断是否是vip
-		// 如果是vip 直接返回所有的声音 付费图标不用修改 默认的
-		// 是vip且还没过期
-		if ("1".equals(isVip + "") && vipExpireTime != null && vipExpireTime.after(new Date())) {
-			return pageParam;
-		} else {
-			return getReallyShowAlbumTrackList(albumId, userId, priceType, tracksForFree, pageParam);
-		}
-	}
-	/**
-	 * 处理付费类型图标展示
-	 *
-	 * @param albumId
-	 * @param userId
-	 * @param priceType
-	 * @param tracksForFree
-	 * @param pageParam
-	 * @return
-	 */
-	private IPage<AlbumTrackListVo> dealAlbumPayTypeNeedPay(Long albumId, Long userId, String priceType, Integer tracksForFree, IPage<AlbumTrackListVo> pageParam) {
-		// 1.判断用户id是否存在
-		if (userId == null) {
-			// 展示5集免费的声音返回给前端
-			List<AlbumTrackListVo> albumTrackListVoList = pageParam.getRecords().stream().filter(
-							albumTrackListVo -> albumTrackListVo.getOrderNum() <= 5)
-					.collect(Collectors.toList());
-			return pageParam.setRecords(albumTrackListVoList);
-		}
-		// 2.用户登录了
-		return getReallyShowAlbumTrackList(albumId, userId, priceType, tracksForFree, pageParam);
-	}
-	/**
-	 * 处理单集购买、整篇专辑购买
-	 *
-	 * @param albumId
-	 * @param userId
-	 * @param priceType
-	 * @param tracksForFree
-	 * @param pageParam
-	 * @return
-	 */
-	private IPage<AlbumTrackListVo> getReallyShowAlbumTrackList(Long albumId, Long userId, String priceType, Integer tracksForFree, IPage<AlbumTrackListVo> pageParam) {
-		// think 如果某一集声音你购买过 那么这一集声音的付费图标就不用显示（使用默认的）  反之 如果这集声音 你没有买过且还不在免费集数之内 那么就要展示付费图标
-		// 判断价格类型
-		// 3.1 如果是单集购买
-		if ("0201".equals(priceType)) {
-			// a)查询当前用户购买过当前专辑下的哪些声音
-			Result<Map<Long, String>> userPaidAlbumTrackMap = userInfoFeignClient.getUserPaidAlbumTrack(userId, albumId);
-			Map<Long, String> userPaidAlbumTrackMapData = userPaidAlbumTrackMap.getData();
-			if (userPaidAlbumTrackMapData == null) {
-				throw new GuiguException(201, "远程查询用户微服务获取用户购买过专辑下的声音失败");
-			}
-			List<AlbumTrackListVo> reallyShowAlbumTrackList = pageParam.getRecords().stream().map(albumTrackListVo -> {
-				if (StringUtils.isEmpty(userPaidAlbumTrackMapData.get(albumTrackListVo.getTrackId())) && albumTrackListVo.getOrderNum() > tracksForFree) {
-					albumTrackListVo.setIsShowPaidMark(true);
-				}
-				return albumTrackListVo;
-			}).collect(Collectors.toList());
-			return pageParam.setRecords(reallyShowAlbumTrackList);
-		} else {
-			// 3.2 整专辑购买
-			Result<Boolean> userPaidAlbum = userInfoFeignClient.getUserPaidAlbum(userId, albumId);
-			Boolean isPaidAlbum = userPaidAlbum.getData();
-			if (isPaidAlbum == null) {
-				throw new GuiguException(201, "远程查询用户微服务获取用户购买过当前专辑失败");
-			}
-			// 买过该专辑
-			if (isPaidAlbum) {
-				return pageParam;
-			}
-			// 没有买过该专辑
-			List<AlbumTrackListVo> reallyShowAlbumTrackList = pageParam.getRecords().stream().map(albumTrackListVo -> {
-				if (albumTrackListVo.getOrderNum() > tracksForFree) {
-					albumTrackListVo.setIsShowPaidMark(true);
-				}
-				return albumTrackListVo;
-			}).collect(Collectors.toList());
-			return pageParam.setRecords(reallyShowAlbumTrackList);
-		}
 	}
 
 	@Override

@@ -65,6 +65,13 @@ spring:
   main:
     allow-bean-definition-overriding: true #当遇到同样名字的时候，是否允许覆盖注册
 
+creator:
+  catalog-schema: ${CREATOR_CATALOG_SCHEMA:tingshu_album}
+
+turnstile:
+  secret: ${TURNSTILE_SECRET:}
+  hostnames: ${TURNSTILE_HOSTNAMES:}
+
 mybatis-plus:
   configuration:
     log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl

@@ -122,13 +122,14 @@ public class itemApiController {
 			throw new com.peng.tingshu.common.execption.GuiguException(404, "专辑不存在");
 		}
 		com.peng.tingshu.model.album.AlbumInfo album = source.getData();
-		if (!"1".equals(album.getIsOpen()) && !java.util.Objects.equals(album.getUserId(), com.peng.tingshu.common.util.AuthContextHolder.getUserId())) {
+        if ((!"1".equals(album.getIsOpen()) || !"0301".equals(album.getStatus())) && !java.util.Objects.equals(album.getUserId(), com.peng.tingshu.common.util.AuthContextHolder.getUserId())) {
 			if (com.peng.tingshu.common.util.AuthContextHolder.getUserId() == null) {
 				throw new com.peng.tingshu.common.execption.GuiguException(403, "专辑未公开");
 			}
 			requireAdmin();
 		}
-		Map<String, Object> result = itemService.getAlbumInfo(albumId);
+		Map<String, Object> result = new java.util.HashMap<>(itemService.getAlbumInfo(albumId));
+		result.put("albumInfo", album);
 		return Result.ok(result);
 	}
 

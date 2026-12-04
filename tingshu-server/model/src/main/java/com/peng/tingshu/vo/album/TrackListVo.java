@@ -30,6 +30,8 @@ public class TrackListVo {
 	@Schema(description = "状态")
 	private String status;
 
+	private String isOpen;
+
 	@Schema(description = "播放量")
 	private Integer playStatNum;
 

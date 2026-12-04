@@ -30,6 +30,9 @@ public class FileUploadServiceImpl implements FileUploadService {
                 || !file.getOriginalFilename().toLowerCase(java.util.Locale.ROOT).matches(".*\\.(png|jpg|jpeg|webp|gif)$")) {
             throw new GuiguException(400, "请选择 PNG、JPEG、WebP 或 GIF 图片");
         }
+        if (file.getSize() > 10L * 1024 * 1024) {
+            throw new GuiguException(400, "封面文件不能超过 10 MB");
+        }
 
         //  byte[] = {'a','b','12','96'}
         //  byte[] = {'a','b','12','96'}

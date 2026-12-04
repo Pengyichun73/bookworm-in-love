@@ -12,6 +12,14 @@ import java.util.Map;
 @Component
 public class UserInfoDegradeFeignClient implements UserInfoFeignClient {
     @Override
+    public Result<com.peng.tingshu.vo.user.CreatorPageVo> creators(String keyword) { return Result.fail(); }
+
+    @Override
+    public Result<com.peng.tingshu.vo.user.PublicCreatorVo> creator(long id) { return Result.fail(); }
+
+    @Override
+    public Result<java.util.List<com.peng.tingshu.vo.album.CatalogEvidence>> creatorWorks(long id) { return Result.fail(); }
+    @Override
     public Result fulfillPaidOrder(com.peng.tingshu.vo.user.UserPaidRecordVo record) {
         return Result.fail();
     }

@@ -4,7 +4,7 @@ import App from './App.vue';
 import router from './router';
 import { useLibraryStore } from './stores/library';
 import { installErrorHandling } from './utils/errors';
-import './styles.css';
+import './spotify.css';
 
 const app = createApp(App);
 const pinia = createPinia();

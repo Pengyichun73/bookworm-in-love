@@ -82,4 +82,16 @@ public class AiKnowledgeApiController {
         store.retryLegacy(id);
         return Result.ok();
     }
+
+    @PostMapping("/sources/transcript/{id}/refresh")
+    public Result<Void> refreshTranscript(@PathVariable long id) {
+        knowledgeBaseService.stageTranscript(id);
+        return Result.ok();
+    }
+
+    @PostMapping("/sources/faq/{id}/refresh")
+    public Result<Void> refreshFaq(@PathVariable long id) {
+        knowledgeBaseService.stageFaq(id);
+        return Result.ok();
+    }
 }

@@ -1,0 +1,66 @@
+const routes = [
+  ['GET', '/api/user/creators(?:/[0-9]+(?:/(?:albums|tracks))?)?'],
+  ['GET', '/api/user/userInfo/purchases/[0-9]+/[0-9]+'],
+  ['GET', '/api/user/auth/(me|oauth/providers)'],
+  ['POST', '/api/user/auth/(register|login|logout|profile|password)'],
+  ['GET', '/api/album/category/getBaseCategoryList(?:/[0-9]+)?'],
+  ['GET', '/api/album/category/(findAttribute|findTopBaseCategory3)/[0-9]+'],
+  ['GET', '/api/search/albumInfo/(?:[0-9]+|channel/[0-9]+|completeSuggest/[^/]+|findRankingList/[0-9]+/[^/]+)'],
+  ['POST', '/api/search/albumInfo'],
+  ['GET', '/api/album/albumInfo/(?:getAlbumInfo/[0-9]+|findUserAllAlbumList)'],
+  ['POST', '/api/album/albumInfo/(?:saveAlbumInfo|findUserAlbumPage/[0-9]+/[0-9]+)'],
+  ['PUT', '/api/album/albumInfo/updateAlbumInfo/[0-9]+'],
+  ['DELETE', '/api/album/albumInfo/removeAlbumInfo/[0-9]+'],
+  ['GET', '/api/album/trackInfo/(?:detail|getTrackInfo|play|getTrackStatVo|findUserTrackPaidList)/[0-9]+'],
+  ['GET', '/api/album/trackInfo/findAlbumTrackPage/[0-9]+/[0-9]+/[0-9]+'],
+  ['POST', '/api/album/trackInfo/(?:saveTrackInfo|uploadTrack|findUserTrackPage/[0-9]+/[0-9]+)'],
+  ['PUT', '/api/album/trackInfo/updateTrackInfo/[0-9]+'],
+  ['DELETE', '/api/album/trackInfo/removeTrackInfo/[0-9]+'],
+  ['POST', '/api/album/fileUpload'],
+  ['GET', '/api/user/userInfo/(?:findUserSubscribePage|findUserCollectPage)/[0-9]+/[0-9]+'],
+  ['GET', '/api/user/userInfo/subscribe/[0-9]+/(?:true|false)'],
+  ['GET', '/api/user/userInfo/(?:isSubscribe|collect|isCollect)/[0-9]+'],
+  ['GET', '/api/user/userListenProcess/(?:findUserPage/[0-9]+/[0-9]+|getLatelyTrack|getTrackBreakSecond/[0-9]+)'],
+  ['DELETE', '/api/user/userListenProcess/delete/[0-9]+'],
+  ['POST', '/api/user/userListenProcess/updateListenProcess'],
+  ['GET', '/api/user/vipServiceConfig/findAll'],
+  ['GET', '/api/account/userAccount/(?:summary|getAvailableAmount|findUserConsumePage/[0-9]+/[0-9]+|findUserRechargePage/[0-9]+/[0-9]+)'],
+  ['GET', '/api/order/orderInfo/(?:findUserPage/[0-9]+/[0-9]+|getOrderInfo/[a-zA-Z0-9_-]+|balanceStatus/[a-zA-Z0-9_-]+)'],
+  ['POST', '/api/order/orderInfo/(?:trade|submitOrder)'],
+  ['GET', '/api/comment/findCommentPage/[0-9]+/[0-9]+/[0-9]+/[0-9]+'],
+  ['GET', '/api/comment/replies/[0-9]+/[a-zA-Z0-9_-]+/[0-9]+/[0-9]+'],
+  ['POST', '/api/comment/save'],
+  ['PUT', '/api/comment/praise/[0-9]+/[a-zA-Z0-9_-]+'],
+  ['DELETE', '/api/comment/remove/[0-9]+/[a-zA-Z0-9_-]+'],
+  ['POST', '/api/ai/(chat|feedback)'],
+  ['GET', '/api/album/transcripts/tracks/[0-9]+(?:/submissions)?'],
+  ['POST', '/api/album/transcripts/tracks/[0-9]+'],
+  ['GET', '/api/album/transcripts/revisions/[0-9]+'],
+  ['POST', '/api/album/transcripts/revisions/[0-9]+/review'],
+].map(([method, expression]) => ({ method, pattern: new RegExp(`^${expression}$`) }));
+
+export const maximumRequestBytes = 100 * 1024 * 1024;
+
+export function classifyRequest(method, pathname) {
+  let decoded;
+  try { decoded = decodeURIComponent(pathname); } catch { return null; }
+  if (decoded.includes('%') || /[\\\u0000-\u0020\u007f]/.test(decoded)
+    || decoded.includes('//') || decoded.split('/').some(segment => segment === '.' || segment === '..')) return null;
+  if (decoded.startsWith('/media/tingshu/')) {
+    if (!['GET', 'HEAD'].includes(method) || decoded.endsWith('/')) return null;
+    return { kind: 'media', upstreamPath: pathname, originPath: pathname.slice('/media'.length) };
+  }
+  const apiPath = decoded.startsWith('/backend/api/') ? decoded.slice('/backend'.length) : decoded;
+  if (!routes.some(route => route.method === method && route.pattern.test(apiPath))) return null;
+  const upstreamPath = pathname.startsWith('/backend/api/') ? pathname.slice('/backend'.length) : pathname;
+  return { kind: 'api', upstreamPath, originPath: upstreamPath };
+}
+
+export function businessHeaders(incoming) {
+  const headers = new Headers();
+  for (const name of ['accept', 'accept-language', 'content-type', 'token', 'refreshtoken', 'range', 'if-range', 'if-none-match', 'if-modified-since']) {
+    const value = incoming.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  return headers;
+}

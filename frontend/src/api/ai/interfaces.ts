@@ -1,7 +1,22 @@
 export interface AiChatRequest {
+  creatorId?: number;
   sessionId: string;
   question: string;
   albumId?: number;
+  trackId?: number;
+  rankingCategoryId?: number;
+  rankingDimension?: string;
+}
+
+export interface CatalogEvidence { albumId: number | null; title: string; path: string; text: string; source: string }
+
+export interface RankingEntry {
+  rank: number; albumId: number; title: string; creator: string | null; trackCount: number | null;
+  value: number | null; path: string;
+}
+export interface RankingSnapshot {
+  categoryId: number; categoryName: string; dimension: string; dimensionLabel: string;
+  retrievedAt: string; defaultCategory: boolean; fetchedCount: number; entries: RankingEntry[];
 }
 
 export interface AiCitation {
@@ -10,6 +25,8 @@ export interface AiCitation {
   title: string | null;
   snippet: string | null;
   score: number | null;
+  trackId?: number;
+  startMs?: number;
 }
 
 export interface AiChatResponse {
@@ -20,6 +37,10 @@ export interface AiChatResponse {
   toolsUsed: string[];
   latencyMs: number;
   traceId: string;
+  businessEvidence?: CatalogEvidence[];
+  answerMode?: 'business' | 'knowledge';
+  queryStatus?: 'ok' | 'empty' | 'unavailable' | 'clarification';
+  ranking?: RankingSnapshot | null;
 }
 
 export interface AiFeedbackRequest {

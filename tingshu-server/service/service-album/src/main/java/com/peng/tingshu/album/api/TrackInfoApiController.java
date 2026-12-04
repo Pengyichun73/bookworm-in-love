@@ -36,6 +36,14 @@ public class TrackInfoApiController {
 	private ContentPermissionService contentPermissionService;
 	@Autowired
 	private com.peng.tingshu.album.service.PlaybackService playbackService;
+	@Autowired
+	private com.peng.tingshu.album.service.TrackDetailService trackDetailService;
+
+	@GetMapping("/detail/{trackId}")
+	@TingshuLogin(required = false)
+	public Result<TrackDetailVo> detail(@PathVariable Long trackId) {
+		return Result.ok(trackDetailService.detail(trackId));
+	}
 
 	@GetMapping("/play/{trackId}")
 	@TingshuLogin(required = false)

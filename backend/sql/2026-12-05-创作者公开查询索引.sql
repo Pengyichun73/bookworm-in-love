@@ -1,0 +1,17 @@
+USE tingshu_album;
+SET @ddl = IF(EXISTS(SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='album_info' AND index_name='idx_creator_public'), 'SELECT 1', 'CREATE INDEX idx_creator_public ON album_info(user_id,is_deleted,is_open,status,create_time,id)');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+SET @ddl = IF(EXISTS(SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='track_info' AND index_name='idx_creator_tracks'), 'SELECT 1', 'CREATE INDEX idx_creator_tracks ON track_info(album_id,is_deleted,is_open,status,id)');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+SET @ddl = IF(EXISTS(SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='album_stat' AND index_name='idx_creator_album_stat'), 'SELECT 1', 'CREATE INDEX idx_creator_album_stat ON album_stat(album_id,stat_type,is_deleted,stat_num)');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+SET @ddl = IF(EXISTS(SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='track_stat' AND index_name='idx_creator_track_stat'), 'SELECT 1', 'CREATE INDEX idx_creator_track_stat ON track_stat(track_id,stat_type,is_deleted,stat_num)');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;

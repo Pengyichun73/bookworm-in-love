@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import AlbumCard from '../components/AlbumCard.vue';
 import AppIcon from '../components/AppIcon.vue';
+import CreatorSearchSection from '../components/CreatorSearchSection.vue';
 import { demoAlbums, demoChapters, rankedAlbums, recommendations } from '../data/catalog';
 import { useContentStore } from '../stores/content';
 import { useLibraryStore } from '../stores/library';
@@ -47,5 +48,6 @@ function playFeatured() {
   <section class="content-section"><header class="section-heading"><div><h2><AppIcon name="Headphones" :size="20" />为你推荐的好声音</h2><p>编辑精选 · 让日常，多一点值得聆听的片刻</p></div><RouterLink to="/categories">探索全部<AppIcon name="ArrowRight" :size="17" /></RouterLink></header><div class="album-grid"><AlbumCard v-for="album in recommended" :key="album.id" :album="album" /></div><div v-if="!content.loading && !recommended.length" class="empty-state"><AppIcon name="BookOpen" :size="34" /><h3>好故事正在路上</h3><p>这一分类暂时没有可展示的内容。</p></div></section>
 
   <section v-if="isDemoMode" class="content-section ranking-section"><header class="section-heading"><div><h2><AppIcon name="BarChart3" :size="20" />听见更多可能</h2><p>示例榜单 · 仅用于展示内容布局，不代表真实热度</p></div><RouterLink to="/ranking">查看示例榜单<AppIcon name="ChevronRight" :size="15" /></RouterLink></header><div class="ranking-grid"><RouterLink v-for="(album, index) in rankedAlbums" :key="album.id" class="ranking-card" :to="`/album/${album.id}`"><span class="rank-number">{{ String(index + 1).padStart(2, '0') }}</span><img :src="album.cover" :alt="album.title" /><div><span class="tiny-label">{{ album.category }} · 演示</span><h3>{{ album.title }}</h3><p>{{ album.creator }}</p></div><AppIcon name="ArrowUpRight" :size="18" /></RouterLink></div></section>
+  <CreatorSearchSection v-if="!isDemoMode" />
   <p class="content-footnote">{{ isDemoMode ? '当前为离线体验，专辑与章节均为演示内容。收藏与收听记录仅保存在此浏览器。' : '内容由已配置的后端服务加载，实际播放与账号权限由服务端决定。' }}</p>
 </template>

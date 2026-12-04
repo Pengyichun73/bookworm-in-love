@@ -14,6 +14,10 @@ public class ChatResponse {
     private List<String> toolsUsed = new ArrayList<>();
     private long latencyMs;
     private String traceId;
+    private String answerMode;
+    private String queryStatus;
+    private RankingSnapshot ranking;
+    private List<com.peng.tingshu.vo.album.CatalogEvidence> businessEvidence = new ArrayList<>();
 
     @Data
     public static class Citation {
@@ -22,5 +26,7 @@ public class ChatResponse {
         private String title;
         private String snippet;
         private Double score;
+        private Long trackId;
+        private Long startMs;
     }
 }

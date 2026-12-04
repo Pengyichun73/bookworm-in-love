@@ -151,12 +151,16 @@ public class SiliconFlowClient {
     }
 
     @lombok.Getter
-    @lombok.AllArgsConstructor
+    @lombok.RequiredArgsConstructor
     public static class ChunkCandidate {
         private final Long chunkId;
         private final String content;
         private final String title;
         private final Double vectorScore;
+        @lombok.Setter
+        private String sourceKind;
+        @lombok.Setter
+        private Long sourceId;
     }
 
     @lombok.Getter

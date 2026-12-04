@@ -2,11 +2,14 @@ export interface ListeningAlbum {
   id: number | string;
   title: string;
   creator: string;
+  creatorId?: number;
   category: string;
   cover: string;
   description: string;
   count: number;
   demo: boolean;
+  payType?: string;
+  priceType?: string;
 }
 
 export interface ListeningChapter {
@@ -15,6 +18,10 @@ export interface ListeningChapter {
   duration: number;
   mediaUrl?: string;
   locked?: boolean;
+  accessState?: string;
+  accessLabel?: string;
+  status?: string;
+  isOpen?: string;
 }
 
 export const categories = ['全部', '有声小说', '人文历史', '知识成长', '生活方式', '播客电台'];

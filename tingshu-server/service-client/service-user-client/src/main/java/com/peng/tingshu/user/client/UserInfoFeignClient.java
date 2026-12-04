@@ -21,6 +21,14 @@ import java.util.Map;
  */
 @FeignClient(value = "service-user", fallback = UserInfoDegradeFeignClient.class, path = "/api/inner/userinfo")
 public interface UserInfoFeignClient {
+    @GetMapping("/creators")
+    Result<com.peng.tingshu.vo.user.CreatorPageVo> creators(@org.springframework.web.bind.annotation.RequestParam("q") String keyword);
+
+    @GetMapping("/creators/{id}")
+    Result<com.peng.tingshu.vo.user.PublicCreatorVo> creator(@PathVariable("id") long id);
+
+    @GetMapping("/creators/{id}/works")
+    Result<java.util.List<com.peng.tingshu.vo.album.CatalogEvidence>> creatorWorks(@PathVariable("id") long id);
     @org.springframework.web.bind.annotation.PostMapping("/fulfillPaidOrder")
     Result fulfillPaidOrder(@org.springframework.web.bind.annotation.RequestBody com.peng.tingshu.vo.user.UserPaidRecordVo record);
 

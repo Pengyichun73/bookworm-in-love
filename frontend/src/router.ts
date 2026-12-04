@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router';
 import DiscoveryView from './views/DiscoveryView.vue';
 import BrowseView from './views/BrowseView.vue';
 import AlbumView from './views/AlbumView.vue';
+import TrackView from './views/TrackView.vue';
 import LibraryView from './views/LibraryView.vue';
 import StudioView from './views/StudioView.vue';
 import AccountView from './views/AccountView.vue';
@@ -9,6 +10,8 @@ import LiveUnavailableView from './views/LiveUnavailableView.vue';
 import CheckoutView from './views/CheckoutView.vue';
 import AuthView from './views/AuthView.vue';
 import AuthCallbackView from './views/AuthCallbackView.vue';
+import CreatorView from './views/CreatorView.vue';
+import CreatorsView from './views/CreatorsView.vue';
 
 export default createRouter({
   history: createWebHistory(),
@@ -18,7 +21,10 @@ export default createRouter({
     { path: '/categories', component: BrowseView, meta: { title: '分类' } },
     { path: '/ranking', component: BrowseView, meta: { title: '排行榜' } },
     { path: '/search', component: BrowseView, meta: { title: '搜索' } },
+    { path: '/creators', component: CreatorsView, meta: { title: '发现创作者' } },
+    { path: '/creator/:id', component: CreatorView, meta: { title: '创作者主页' } },
     { path: '/album/:id', component: AlbumView, meta: { title: '专辑详情' } },
+    { path: '/track/:id', name: 'track-detail', component: TrackView, meta: { title: '声音详情' } },
     { path: '/library', component: LibraryView, meta: { title: '我的书架' } },
     { path: '/history', component: LibraryView, meta: { title: '最近收听' } },
     { path: '/studio', component: StudioView, meta: { title: '创作中心' } },

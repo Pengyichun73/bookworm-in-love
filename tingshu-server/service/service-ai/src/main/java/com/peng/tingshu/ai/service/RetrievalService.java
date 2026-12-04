@@ -37,12 +37,28 @@ public class RetrievalService {
     }
 
     public RetrievalResult retrieve(String question) {
+        return retrieve(question, null);
+    }
+
+    public RetrievalResult retrieve(String question, Long trackId) {
         AiProperties.Retrieval config = properties.getRetrieval();
         List<SiliconFlowClient.ChunkCandidate> candidates = vectorRecall(question, config.getCandidateK());
         String mode = "vector";
         if (candidates.isEmpty()) {
             candidates = keywordRecall(question, config.getCandidateK());
             mode = "keyword";
+        }
+        if (trackId != null && trackId > 0) {
+            candidates = candidates.stream().filter(candidate -> !"transcript".equals(candidate.getSourceKind())
+                    || trackId.equals(candidate.getSourceId())).toList();
+            if (candidates.isEmpty()) {
+                try {
+                    candidates = knowledgeBaseService.transcriptContext(trackId);
+                    if (!candidates.isEmpty()) mode = "transcript-excerpt";
+                } catch (RuntimeException failure) {
+                    log.warn("当前声音的审核字幕暂不可用");
+                }
+            }
         }
 
         List<SiliconFlowClient.ScoredChunk> scored = rerank(question, candidates);
@@ -70,6 +86,8 @@ public class RetrievalService {
         }
 
         List<SiliconFlowClient.ScoredChunk> top = dynamicTopK(scored, config);
+        if (trackId != null) top = top.stream().filter(item -> !"transcript".equals(item.getCandidate().getSourceKind())
+                || trackId.equals(item.getCandidate().getSourceId())).toList();
         try {
             var current = knowledgeBaseService.currentIds(top.stream().map(SiliconFlowClient.ScoredChunk::getCandidate).toList());
             top = top.stream().filter(item -> current.contains(item.getCandidate().getChunkId())).toList();

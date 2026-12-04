@@ -4,14 +4,13 @@ param(
     [switch]$Foreground
 )
 
-$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Bookworm-Cloud.ps1')
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $privateRoot = Join-Path $projectRoot 'frontend/.design'
 $connectionPath = Join-Path $privateRoot 'cloud-deployment/connection.json'
-if (-not $ServerAddress) {
-    $connection = Get-Content -LiteralPath $connectionPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $ServerAddress = $connection.serverAddress
-}
+$connection = & (Join-Path $PSScriptRoot 'Resolve-EcsConnection.ps1')
+if ($ServerAddress -and $ServerAddress -ne $connection.serverAddress) { throw '指定地址与 ECS 当前公网 IP 不一致。' }
+$ServerAddress = $connection.serverAddress
 if ($ServerAddress -notmatch '^[a-zA-Z0-9.-]+$') { throw '服务器地址格式错误。' }
 $identity = Join-Path $privateRoot 'bookworm-cloud-tunnel'
 $knownHosts = Join-Path $privateRoot 'cloud-known-hosts'
@@ -23,8 +22,18 @@ if (Test-Path -LiteralPath $pidPath) {
     $processId = [int](Get-Content -LiteralPath $pidPath -Raw)
     $existing = Get-CimInstance Win32_Process -Filter "ProcessId = $processId" -ErrorAction SilentlyContinue
     if ($existing -and $existing.Name -eq 'ssh.exe' -and $existing.CommandLine -like '*bookworm-cloud-tunnel*') {
-        Write-Output "本项目隧道进程已存在，PID=$processId。"
-        return
+        $connected = $existing.CommandLine.Contains("bookworm-deploy@$ServerAddress") -and
+            @(Get-NetTCPConnection -OwningProcess $processId -State Established -ErrorAction SilentlyContinue | Where-Object { $_.RemoteAddress -eq $ServerAddress -and $_.RemotePort -eq 22 }).Count -gt 0
+        if ($connected) {
+            try {
+                $ready = Invoke-WebRequest -Uri 'http://127.0.0.1:19000/minio/health/ready' -TimeoutSec 3
+                if ($ready.StatusCode -eq 200) { Write-Output "本项目通道可用，PID=$processId。"; return }
+            } catch { }
+        }
+        Stop-Process -Id $processId
+        Wait-Process -Id $processId -Timeout 10 -ErrorAction SilentlyContinue
+    } elseif ($existing) {
+        throw '隧道 PID 已被其他进程使用，未停止该进程。'
     }
 }
 $ports = @{
@@ -36,7 +45,7 @@ foreach ($localPort in $ports.Keys) {
         throw "本机端口 $localPort 已被占用，未启动新隧道。"
     }
 }
-$arguments = @('-N', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes', '-o', 'StrictHostKeyChecking=yes', '-o', "UserKnownHostsFile=$knownHosts", '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3', '-i', $identity)
+$arguments = @('-N', '-o', 'ExitOnForwardFailure=yes') + @(Get-BookwormSshOptions -Connection $connection)
 foreach ($localPort in $ports.Keys) {
     $arguments += @('-L', "127.0.0.1:${localPort}:127.0.0.1:$($ports[$localPort])")
 }
@@ -50,4 +59,14 @@ if ($Foreground) {
 $argumentLine = ($arguments | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' }) -join ' '
 $process = Start-Process -FilePath $ssh -ArgumentList $argumentLine -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $privateRoot 'cloud-deployment/tunnel.log')
 Set-Content -LiteralPath $pidPath -Value $process.Id -Encoding ASCII
-Write-Output "已提交隧道启动，PID=$($process.Id)。启动结果请查看 frontend/.design/cloud-deployment/tunnel.log。"
+$deadline = (Get-Date).AddSeconds(30)
+do {
+    if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) { throw 'SSH 通道进程已退出，请检查 tunnel.log；未关闭主机密钥校验。' }
+    try {
+        $ready = Invoke-WebRequest -Uri 'http://127.0.0.1:19000/minio/health/ready' -TimeoutSec 2
+        if ($ready.StatusCode -eq 200) { Write-Output "本项目中间件通道已就绪，PID=$($process.Id)。"; return }
+    } catch { }
+    Start-Sleep -Seconds 1
+} while ((Get-Date) -lt $deadline)
+& (Join-Path $PSScriptRoot 'Stop-CloudTunnel.ps1')
+throw 'SSH 通道未在规定时间内就绪，已停止本次通道。'

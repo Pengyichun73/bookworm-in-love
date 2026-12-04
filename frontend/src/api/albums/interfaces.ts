@@ -48,6 +48,25 @@ export interface TrackInfoInterface extends AnyInterface {
   trackRichIntro?: string
   isOpen: number | string
 }
+
+export interface TrackDetailInterface {
+  trackId: number;
+  albumId: number;
+  trackTitle: string;
+  trackIntro: string | null;
+  coverUrl: string | null;
+  albumTitle: string;
+  albumCoverUrl: string | null;
+  albumIntro: string | null;
+  mediaDuration: number | null;
+  orderNum: number | null;
+  createTime: string | null;
+  payType: string;
+  priceType: string | null;
+  playable: boolean;
+  accessState: string;
+  accessLabel: string;
+}
 // 分类列表接口
 export interface CategoryListInterface {
   categoryName: string
@@ -78,6 +97,11 @@ export interface WorksInfoPageInterface {
 }
 // 专辑列表信息接口
 export interface AlbumInfoListInterface{
+  payType?: string
+  priceType?: string
+  price?: number
+  tracksForFree?: number
+  isOpen?: string
   albumId: number
   albumTitle: string
   coverUrl: string
@@ -195,6 +219,11 @@ export interface TrackInterface {
   commentStatNum: number;
   createTime: string;
   isShowPaidMark: boolean;
+  playable?: boolean;
+  accessState?: string;
+  accessLabel?: string;
+  status?: string;
+  isOpen?: string;
   isChecked?: boolean;
   isPlaying?: boolean;
 }

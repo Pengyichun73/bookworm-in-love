@@ -91,6 +91,7 @@ public class BalanceCheckoutService {
             }
         }
         String orderNo = UUID.randomUUID().toString().replace("-", "");
+        validatePublishedItems(quote);
         quote.setPayWay("1103");
         balance.dealPayWay(quote, userId, orderNo);
         if (jdbc.update("UPDATE order_info SET order_status='0902' WHERE order_no=? AND user_id=? AND order_status='0901'", orderNo, userId) != 1) {
@@ -98,6 +99,35 @@ public class BalanceCheckoutService {
         }
         jdbc.update("UPDATE balance_checkout SET order_no=? WHERE trade_no=?", orderNo, quote.getTradeNo());
         return Map.of("orderNo", orderNo, "fulfillmentStatus", "pending");
+    }
+
+    private void validatePublishedItems(OrderInfoVo quote) {
+        if ("1003".equals(quote.getItemType())) return;
+        for (var detail : quote.getOrderDetailVoList()) {
+            Long albumId = detail.getItemId();
+            if ("1002".equals(quote.getItemType())) {
+                var trackResult = albums.getTrackInfoByTrackId(detail.getItemId());
+                if (trackResult == null || !Integer.valueOf(200).equals(trackResult.getCode())) {
+                    throw new GuiguException(503, "商品状态校验暂不可用");
+                }
+                var track = trackResult.getData();
+                if (track == null || !"1".equals(track.getIsOpen()) || !"0501".equals(track.getStatus())) {
+                    throw new GuiguException(409, "声音已下架或审核状态变化，请重新结算");
+                }
+                albumId = track.getAlbumId();
+            }
+            var albumResult = albums.getAlbumInfoAndAttrValue(albumId);
+            if (albumResult == null || !Integer.valueOf(200).equals(albumResult.getCode())) {
+                throw new GuiguException(503, "商品状态校验暂不可用");
+            }
+            var album = albumResult.getData();
+            String expectedPriceType = "1002".equals(quote.getItemType()) ? "0201" : "0202";
+            if (album == null || !"1".equals(album.getIsOpen()) || !"0301".equals(album.getStatus())
+                    || "0101".equals(album.getPayType()) || !expectedPriceType.equals(album.getPriceType())
+                    || album.getPrice() == null || album.getPrice().compareTo(detail.getItemPrice()) != 0) {
+                throw new GuiguException(409, "专辑状态或价格变化，请重新结算");
+            }
+        }
     }
 
     public List<String> pending() {

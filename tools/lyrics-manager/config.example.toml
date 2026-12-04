@@ -1,0 +1,35 @@
+[personal]
+user_id = 0
+
+[workspace]
+directory = ".private"
+
+[platform]
+base_url = "http://127.0.0.1:8500"
+token_env = "BOOKWORM_LYRICS_TOKEN"
+allow_remote_https = false
+allow_publish = false
+timeout_seconds = 30
+
+[matching]
+duration_tolerance_seconds = 2
+
+[metadata]
+agent_config = "~/.codex/config.toml"
+
+[sources.personal_files]
+kind = "local"
+name = "个人提交字幕"
+license = ""
+authorization_reference = ""
+storage_authorized = false
+publication_authorized = false
+
+[sources.licensed_https]
+kind = "https"
+name = "已授权字幕来源"
+license = ""
+authorization_reference = ""
+storage_authorized = false
+publication_authorized = false
+allowed_hosts = []

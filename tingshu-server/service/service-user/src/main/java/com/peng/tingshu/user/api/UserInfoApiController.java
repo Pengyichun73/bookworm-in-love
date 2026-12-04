@@ -24,6 +24,15 @@ public class UserInfoApiController {
     @Autowired
     private UserInfoService userInfoService;
 
+    @Autowired
+    private com.peng.tingshu.user.service.PurchasedContentService purchasedContentService;
+
+    @GetMapping("/purchases/{page}/{size}")
+    @TingshuLogin
+    public Result purchases(@PathVariable int page, @PathVariable int size) {
+        return Result.ok(purchasedContentService.page(com.peng.tingshu.common.util.AuthContextHolder.getUserId(), page, size));
+    }
+
     @GetMapping("/findUserSubscribePage/{pn}/{pz}")
     @Operation(summary = "获取用户订阅专辑列表")
     @TingshuLogin

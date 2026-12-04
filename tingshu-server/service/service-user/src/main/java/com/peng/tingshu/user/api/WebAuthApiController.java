@@ -5,6 +5,7 @@ import com.peng.tingshu.common.result.Result;
 import com.peng.tingshu.common.trace.AuditLog;
 import com.peng.tingshu.common.util.AuthContextHolder;
 import com.peng.tingshu.user.service.WebAuthService;
+import com.peng.tingshu.user.service.TurnstileVerifier;
 import com.peng.tingshu.user.vo.*;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -19,15 +20,18 @@ import java.util.Map;
 public class WebAuthApiController {
 
     private final WebAuthService webAuthService;
+    private final TurnstileVerifier turnstileVerifier;
 
-    public WebAuthApiController(WebAuthService webAuthService) {
+    public WebAuthApiController(WebAuthService webAuthService, TurnstileVerifier turnstileVerifier) {
         this.webAuthService = webAuthService;
+        this.turnstileVerifier = turnstileVerifier;
     }
 
     @PostMapping("/register")
     @Operation(summary = "网页账号注册")
     @AuditLog(action = "USER_REGISTER", resourceType = "user")
     public Result<Map<String, Object>> register(@RequestBody WebRegisterRequest request) {
+        turnstileVerifier.verify(request.getTurnstileToken(), "signup");
         return Result.ok(webAuthService.register(request));
     }
 
@@ -35,6 +39,7 @@ public class WebAuthApiController {
     @Operation(summary = "网页账号密码登录")
     @AuditLog(action = "USER_LOGIN", resourceType = "user")
     public Result<Map<String, Object>> login(@RequestBody WebLoginRequest request) {
+        turnstileVerifier.verify(request.getTurnstileToken(), "login");
         return Result.ok(webAuthService.login(request));
     }
 

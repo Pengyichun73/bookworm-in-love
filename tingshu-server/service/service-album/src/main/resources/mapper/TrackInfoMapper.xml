@@ -15,6 +15,7 @@
         track_info.cover_url,
         track_info.media_duration,
         track_info.`status`,
+        track_info.is_open as isOpen,
         max(IF(track_stat.stat_type='0701',track_stat.stat_num,0)) as playStatNum,
         max(IF(track_stat.stat_type='0702',track_stat.stat_num,0)) as collectStatNum,
         max(IF(track_stat.stat_type='0703',track_stat.stat_num,0)) as praiseStatNum ,
@@ -46,13 +47,18 @@
             track_info.media_duration,
             track_info.order_num,
             track_info.create_time,
+            track_info.status,
+            track_info.is_open as isOpen,
             MAX(IF(track_stat.stat_type='0701',track_stat.stat_num,0)) as playStatNum,
             MAX(IF(track_stat.stat_type='0704',track_stat.stat_num,0)) as collectStatNum
 
         FROM `track_info`
         INNER JOIN track_stat
         ON track_info.id=track_stat.track_id
-        WHERE album_id=#{albumId} AND track_info.is_deleted=0 AND track_info.is_open='1'
+        WHERE album_id=#{albumId} AND track_info.is_deleted=0
+        <if test="includeRestricted == false">
+            AND track_info.is_open='1' AND track_info.status='0501'
+        </if>
         GROUP BY track_info.id
         ORDER BY track_info.order_num
     </select>

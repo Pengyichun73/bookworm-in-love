@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '../components/AppIcon.vue';
+import TurnstileChallenge from '../components/TurnstileChallenge.vue';
 import { isDemoMode } from '../config';
 import { useAuthStore } from '../stores/auth';
 import { useLibraryStore } from '../stores/library';
@@ -20,6 +21,8 @@ const nickname = ref('');
 const showPassword = ref(false);
 const errorMessage = ref('');
 const oauthPending = ref('');
+const turnstileToken = ref('');
+const challenge = ref<InstanceType<typeof TurnstileChallenge>>();
 
 const redirectTarget = computed(() => {
   const raw = typeof route.query.redirect === 'string' ? route.query.redirect : '';
@@ -40,6 +43,7 @@ function switchMode(next: 'login' | 'register') {
 }
 
 async function submitForm() {
+  if (auth.loading) return;
   errorMessage.value = '';
   if (isDemoMode) {
     errorMessage.value = '当前页面为离线展示，请在本地开发环境使用注册或登录。';
@@ -59,9 +63,15 @@ async function submitForm() {
     return;
   }
 
+  if (!turnstileToken.value) {
+    errorMessage.value = '请先完成人机验证。';
+    return;
+  }
+  const submittedToken = turnstileToken.value;
+  turnstileToken.value = '';
   try {
     if (mode.value === 'login') {
-      await auth.login({ account: trimmedAccount, password: password.value });
+      await auth.login({ account: trimmedAccount, password: password.value, turnstileToken: submittedToken });
       library.notify('登录成功，欢迎回来。');
     } else {
       await auth.register({
@@ -69,12 +79,16 @@ async function submitForm() {
         password: password.value,
         confirmPassword: confirmPassword.value,
         nickname: nickname.value.trim() || undefined,
+        turnstileToken: submittedToken,
       });
       library.notify('账号已创建并登录。');
     }
     await router.push(redirectTarget.value);
   } catch (failure) {
     errorMessage.value = failure instanceof Error ? failure.message : '请求未完成，请稍后重试。';
+  } finally {
+    turnstileToken.value = '';
+    challenge.value?.reset();
   }
 }
 
@@ -229,9 +243,10 @@ onMounted(() => {
             </label>
           </template>
 
+          <TurnstileChallenge v-if="!isDemoMode" :key="mode" ref="challenge" :action="mode === 'register' ? 'signup' : 'login'" @token="turnstileToken = $event" />
           <p v-if="errorMessage" class="error-panel auth-error">{{ errorMessage }}</p>
 
-          <button class="primary-button auth-submit" type="submit" :disabled="auth.loading || isDemoMode">
+          <button class="primary-button auth-submit" type="submit" :disabled="auth.loading || isDemoMode || !turnstileToken">
             <span>{{ auth.loading ? '正在提交…' : (mode === 'login' ? '登录恋上听书' : '创建账号并登录') }}</span>
             <AppIcon name="ArrowRight" :size="17" />
           </button>

@@ -39,6 +39,9 @@ public class VodServiceImpl implements VodService {
                 || !filename.toLowerCase(java.util.Locale.ROOT).matches(".*\\.(mp3|m4a|wav|ogg|flac|aac)$")) {
             throw new GuiguException(400, "请选择有效的音频文件");
         }
+        if (file.getSize() > 50L * 1024 * 1024) {
+            throw new GuiguException(400, "音频文件不能超过 50 MB");
+        }
 
         // 1.构建vod的客户端对象
         VodUploadClient vodClient = new VodUploadClient(vodConstantProperties.getSecretId(), vodConstantProperties.getSecretKey());

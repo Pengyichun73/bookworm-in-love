@@ -8,7 +8,7 @@ import { demoAlbums, categories } from '../data/catalog';
 import { isDemoMode } from '../config';
 
 export function toListeningAlbum(item: GoodsInterface | SearchItemInterface): ListeningAlbum {
-  return { id: item.id, title: item.albumTitle, creator: item.announcerName, category: '', cover: item.coverUrl, description: item.albumIntro, count: item.includeTrackCount, demo: false };
+  return { id: item.id, title: item.albumTitle.replace(/<font style=['"]color:red['"]>|<\/font>/gi, ''), creator: item.announcerName, category: '', cover: item.coverUrl, description: item.albumIntro, count: item.includeTrackCount, demo: false, payType: item.payType };
 }
 
 export const useContentStore = defineStore('content', () => {
@@ -17,21 +17,20 @@ export const useContentStore = defineStore('content', () => {
   const loading = ref(false);
   const error = ref('');
   let initialized = false;
+  let loadVersion = 0;
 
   async function loadCategory(categoryId?: number | string) {
     if (isDemoMode) return;
+    const version = ++loadVersion;
     loading.value = true;
     error.value = '';
     try {
-      if (categoryId !== undefined) {
-        const response = await courseService.getCategory1IdData(categoryId);
-        albums.value = response.data.flatMap(section => section.list).map(toListeningAlbum);
-      } else {
-        const response = await search.getSearchAlbumInfo({ keyword: '', pageNo: 1, pageSize: 20 });
-        albums.value = response.data.list.map(toListeningAlbum);
-      }
-    } catch (failure) { error.value = failure instanceof Error ? failure.message : '内容暂时无法加载'; }
-    finally { loading.value = false; }
+      const response = await search.getSearchAlbumInfo({ keyword: '', pageNo: 1, pageSize: 20,
+        ...(categoryId !== undefined ? { category1Id: Number(categoryId) } : {}) });
+      if (version !== loadVersion) return;
+      albums.value = response.data.list.map(toListeningAlbum);
+    } catch (failure) { if (version === loadVersion) error.value = failure instanceof Error ? failure.message : '内容暂时无法加载'; }
+    finally { if (version === loadVersion) loading.value = false; }
   }
 
   async function initialize() {

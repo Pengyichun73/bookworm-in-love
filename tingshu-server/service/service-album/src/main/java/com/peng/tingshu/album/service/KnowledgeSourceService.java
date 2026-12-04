@@ -13,7 +13,7 @@ import java.util.List;
 @Service
 public class KnowledgeSourceService {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS");
-    private static final String COLUMNS = "id,album_title,IF(is_open='1' AND status='0301' AND is_deleted=0,album_intro,'') AS content,DATE_FORMAT(update_time,'%Y-%m-%d %H:%i:%s.%f') AS changed,is_open='1' AND status='0301' AND is_deleted=0 AS eligible";
+    private static final String COLUMNS = "id,IF(is_open='1' AND status='0301' AND is_deleted=0,album_title,'已移除专辑') AS album_title,IF(is_open='1' AND status='0301' AND is_deleted=0,album_intro,'') AS content,DATE_FORMAT(update_time,'%Y-%m-%d %H:%i:%s.%f') AS changed,is_open='1' AND status='0301' AND is_deleted=0 AS eligible";
     private final JdbcTemplate jdbc;
 
     public KnowledgeSourceService(JdbcTemplate jdbc) {

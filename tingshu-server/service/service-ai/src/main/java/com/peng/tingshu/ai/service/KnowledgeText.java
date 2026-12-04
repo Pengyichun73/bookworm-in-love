@@ -42,4 +42,20 @@ public final class KnowledgeText {
 
     private KnowledgeText() {
     }
+
+    public static List<String> splitTranscript(String title, String body) {
+        List<String> result = new ArrayList<>();
+        String[] lines = body.split("\n");
+        String prefix = title + "\n" + (lines.length == 0 ? "" : lines[0]) + "\n";
+        StringBuilder chunk = new StringBuilder(prefix);
+        for (int index = 1; index < lines.length; index++) {
+            if (chunk.length() > prefix.length() && chunk.length() + lines[index].length() > 700) {
+                result.add(chunk.toString());
+                chunk = new StringBuilder(prefix);
+            }
+            chunk.append(lines[index]).append('\n');
+        }
+        if (chunk.length() > prefix.length()) result.add(chunk.toString());
+        return result;
+    }
 }

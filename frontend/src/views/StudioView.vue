@@ -10,9 +10,10 @@ import { usePlayerStore } from '../stores/player';
 import Service from '../utils/request';
 import { resolveMediaUrl } from '../utils/media';
 import { readLocal, saveLocal } from '../utils/storage';
+import PaginationControls from '../components/PaginationControls.vue';
 
 interface Draft { title: string; category: string; intro: string; savedAt?: number }
-interface OwnAlbum { id: number; title: string; count: number }
+interface OwnAlbum { id: number; title: string; count: number; payType?: string; priceType?: string; price?: number; tracksForFree?: number }
 interface UploadedAudio { mediaFileId: string; mediaUrl: string }
 
 const auth = useAuthStore();
@@ -26,6 +27,7 @@ const coverFile = ref<File | null>(null);
 const audioFile = ref<File | null>(null);
 const coverUrl = ref('');
 const publicAlbum = ref(false);
+const publicTrack = ref(true);
 const payType = ref('0101');
 const priceType = ref('0202');
 const price = ref(1);
@@ -38,17 +40,24 @@ const preview = ref<HTMLAudioElement | null>(null);
 const previewUrl = ref('');
 const savedTrackId = ref<number | null>(null);
 const savedTracks = ref<{ id: number; title: string }[]>([]);
+const tracksPage = ref(1);
+const tracksTotal = ref(0);
+const tracksLoading = ref(false);
+const tracksPageSize = 20;
+let tracksVersion = 0;
 const busy = ref('');
 const message = ref('');
 const error = ref('');
 const playing = ref(false);
 const canWrite = computed(() => !isDemoMode && auth.isAuthenticated);
 const roleLabel = computed(() => auth.profile?.roles?.includes('SUPER_ADMIN') ? '超级管理员' : '普通用户');
+const selectedAlbum = computed(() => ownAlbums.value.find(item => item.id === Number(selectedAlbumId.value)));
 
 function selectFile(event: Event, kind: 'cover' | 'audio') {
   const file = (event.target as HTMLInputElement).files?.[0] || null;
-  if (file && file.size > 10 * 1024 * 1024) {
-    error.value = '请选择不超过 10 MB 的文件。';
+  const maximumMb = kind === 'audio' ? 50 : 10;
+  if (file && file.size > maximumMb * 1024 * 1024) {
+    error.value = `请选择不超过 ${maximumMb} MB 的${kind === 'audio' ? '音频' : '封面'}文件。`;
     (event.target as HTMLInputElement).value = '';
     return;
   }
@@ -67,16 +76,27 @@ async function loadAlbums() {
   const response = await albumsService.getAllAlbumList();
   ownAlbums.value = response.data.map(item => ({
     id: Number(item.id || item.albumId), title: item.albumTitle, count: item.includeTrackCount || 0,
+    payType: item.payType, priceType: item.priceType, price: item.price, tracksForFree: item.tracksForFree,
   }));
   if (!selectedAlbumId.value && ownAlbums.value.length) selectedAlbumId.value = ownAlbums.value[0].id;
 }
 
-async function loadTracks() {
-  if (!selectedAlbumId.value || !canWrite.value) { savedTracks.value = []; return; }
+async function loadTracks(page = 1) {
+  const version = ++tracksVersion;
+  if (!selectedAlbumId.value || !canWrite.value) { savedTracks.value = []; tracksTotal.value = 0; tracksLoading.value = false; return; }
+  const albumId = Number(selectedAlbumId.value);
+  tracksLoading.value = true;
+  savedTracks.value = [];
   try {
-    const response = await albumsService.getTrackList({ page: 1, limit: 20, status: '', albumId: Number(selectedAlbumId.value) });
+    const response = await albumsService.getTrackList({ page, limit: tracksPageSize, status: '', albumId });
+    if (version !== tracksVersion || Number(selectedAlbumId.value) !== albumId) return;
+    tracksPage.value = page;
+    tracksTotal.value = Number(response.data.total);
+    const lastPage = Math.max(1, Number(response.data.pages));
+    if (page > lastPage) { await loadTracks(lastPage); return; }
     savedTracks.value = response.data.records.map(track => ({ id: track.trackId, title: track.trackTitle }));
-  } catch (failure) { error.value = failure instanceof Error ? failure.message : '声音列表加载失败'; }
+  } catch (failure) { if (version === tracksVersion) error.value = failure instanceof Error ? failure.message : '声音列表加载失败'; }
+  finally { if (version === tracksVersion) tracksLoading.value = false; }
 }
 
 async function previewTrack(trackId: number) {
@@ -126,7 +146,7 @@ async function uploadTrack() {
     if (!uploadedAudio.value) uploadedAudio.value = (await uploadService.upload<UploadedAudio>('/api/album/trackInfo/uploadTrack', audioFile.value)).data;
     const response = await albumsService.addTrackInfo({
       albumId: Number(selectedAlbumId.value), mediaFileId: uploadedAudio.value.mediaFileId,
-      trackTitle: trackTitle.value.trim(), trackIntro: trackIntro.value.trim(), isOpen: '1',
+      trackTitle: trackTitle.value.trim(), trackIntro: trackIntro.value.trim(), isOpen: publicTrack.value ? '1' : '0',
       coverUrl: coverUrl.value || undefined,
     } as TrackInfoInterface);
     savedTrackId.value = Number(response.data);
@@ -134,7 +154,8 @@ async function uploadTrack() {
     uploadedAudio.value = null;
     message.value = `声音已保存，编号 ${savedTrackId.value}。点击下方播放器试听。`;
     await loadAlbums();
-    await loadTracks();
+    const currentAlbum = ownAlbums.value.find(item => item.id === Number(selectedAlbumId.value));
+    await loadTracks(Math.max(1, Math.ceil((currentAlbum?.count || 1) / tracksPageSize)));
   } catch (failure) { error.value = failure instanceof Error ? failure.message : '声音上传或保存失败'; }
   finally { busy.value = ''; }
 }
@@ -145,7 +166,7 @@ function onPreviewPlay() {
 }
 
 watch(() => player.playing, active => { if (active) preview.value?.pause(); });
-watch(selectedAlbumId, () => { preview.value?.pause(); previewUrl.value = ''; savedTrackId.value = null; void loadTracks(); });
+watch(selectedAlbumId, () => { preview.value?.pause(); previewUrl.value = ''; savedTrackId.value = null; tracksPage.value = 1; tracksTotal.value = 0; void loadTracks(); });
 watch(() => auth.isAuthenticated, active => {
   if (active) void initialize();
   else { preview.value?.pause(); previewUrl.value = ''; ownAlbums.value = []; selectedAlbumId.value = ''; }
@@ -174,10 +195,13 @@ onMounted(initialize);
         <div class="editor-actions"><button class="primary-button" type="submit" :disabled="!canWrite || !!busy">{{ busy === 'album' ? '正在创建…' : '创建专辑' }}</button><button class="secondary-button" type="button" @click="saveDraft">保存本地草稿</button></div>
       </form>
       <form class="editor-panel" @submit.prevent="uploadTrack">
-        <header><h2>02 · 上传并保存声音</h2><span>音频文件不超过 10 MB</span></header>
+        <header><h2>02 · 上传并保存声音</h2><span>音频文件不超过 50 MB</span></header>
         <label>所属专辑<select v-model="selectedAlbumId" required :disabled="!canWrite || !!busy"><option disabled value="">选择本人已有专辑</option><option v-for="album in ownAlbums" :key="album.id" :value="album.id">{{ album.title }}</option></select></label>
+        <p v-if="selectedAlbum?.payType" class="soft-note">当前专辑：{{ selectedAlbum.payType === '0101' ? '免费' : selectedAlbum.payType === '0102' ? 'VIP 免费，非会员可购买' : '付费' }}<template v-if="selectedAlbum.payType !== '0101'"> · {{ selectedAlbum.priceType === '0201' ? '按曲购买' : '整专辑购买' }} · 原价 ¥{{ Number(selectedAlbum.price).toFixed(2) }} · 前 {{ selectedAlbum.tracksForFree || 0 }} 曲免费试听</template></p>
         <label>声音标题<input v-model="trackTitle" required maxlength="100" placeholder="为这段声音命名" /></label>
         <label>声音简介<textarea v-model="trackIntro" rows="2" maxlength="2000" placeholder="简要介绍这段声音" /></label>
+        <label class="studio-check"><input v-model="publicTrack" type="checkbox" :disabled="!canWrite || !!busy" />公开声音（仍受所属专辑公开状态与收费规则约束）</label>
+        <p class="soft-note">单曲价格和 VIP 免费规则继承所属专辑；按集购买仅解锁所购声音，整专辑购买解锁该专辑。当前不支持为同一专辑内各曲单独定价。</p>
         <label>音频文件<input type="file" accept=".mp3,.m4a,.wav,.ogg,.flac,.aac" :disabled="!canWrite || !!busy" @change="selectFile($event, 'audio')" /></label>
         <p v-if="uploadedAudio" class="soft-note">音频已上传，保存失败时可以重试，无需重复上传文件。</p>
         <div class="editor-actions"><button class="primary-button" type="submit" :disabled="!canWrite || !!busy">{{ busy === 'track' ? '正在上传或保存…' : '上传并保存声音' }}</button></div>
@@ -186,6 +210,7 @@ onMounted(initialize);
     </div>
     <aside class="album-about"><span class="eyebrow">YOUR OWN LIBRARY</span><h2>我的专辑</h2><p v-if="!ownAlbums.length">{{ canWrite ? '还没有专辑，从左侧创建第一张。' : '登录后读取本人真实专辑。' }}</p><button v-for="album in ownAlbums" :key="album.id" class="studio-album" @click="selectedAlbumId = album.id"><strong>{{ album.title }}</strong><span>{{ album.count }} 个声音 · 选择上传</span></button><div class="about-divider"></div><p>普通用户只能管理自己的专辑与声音。超级管理员权限由服务端校验，注册时不能自行申请。</p><p class="soft-note">支持免费、VIP 免费与余额购买；不模拟审核或创作收益。</p></aside>
   </div>
+  <PaginationControls v-if="canWrite" :page="tracksPage" :page-size="tracksPageSize" :total="tracksTotal" :disabled="tracksLoading || Boolean(busy)" label="个声音" @change="loadTracks" />
 </template>
 
 <style scoped>

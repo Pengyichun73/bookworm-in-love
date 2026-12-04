@@ -1,12 +1,18 @@
 # 本地开发：云端中间件 + 本机 Java 与 Vue
 
+## 显式受邀公网模式
+
+新增的受邀公网模式和动态公网 IP 说明见 `public-access/README.md`。默认本地开发方式仍然保留；公网入口仅由 `Start-PublicAccess.ps1` 显式启动。`Start-CloudTunnel.ps1` 现在每次从现有托管连接查询指定 ECS 的当前公网 IP，不再在查询失败时使用缓存；SSH 使用固定主机别名与既有可信密钥，保持严格校验。
+
+截至 2026-12-04，DNS 已迁至 Cloudflare 并激活；受邀入口、Vercel 同源生产部署和本机 Tunnel 已配置，机器端回源、只读业务、本人浏览器登录及应用会话撤销后的重新认证验收通过，部署状态为 `ready=true`。公网访问使用本机 Tunnel，不恢复阿里云旧公网 Web 入口。下文“本地开发”描述保留原有开发模式，最新公网状态以 `public-access/README.md` 为准。
+
 ## 当前运行方式
 
-完整业务仅在本机开发环境使用。阿里云河源 ECS 是按量付费实例，当前不满足阿里云备案服务器条件；`listen-api.takagihub.online` 已出现明确的备案拦截响应，不作为业务接入地址。
+默认开发模式在本机使用 Java 与 Vue；显式受邀公网模式通过 Cloudflare 接入同一本机 Java。阿里云河源 ECS 是按量付费实例，仅用于私有中间件；历史阿里云 Web 入口曾出现备案拦截，不再作为本项目公网回源。
 
 网页登录与创作链路已完成单独验收，记录见 `backend/网页登录权限与创作链路验收.md`。新环境在使用当前登录代码前，须执行 `backend/sql/2026-12-03-网页用户角色.sql`；当前环境已执行，管理员凭据仅保存在 Git 忽略的本机验收目录。该角色属于网页用户体系，不复用旧管理端的 sys_user 数字 ID。
 
-Vercel 的 `https://listen.takagihub.online` 仅保留离线展示，不连接本机端口或受拦截域名。注册、登录、真实专辑、直播聊天与 AI 客服需要在本地开发页面使用；各项外部云服务仍取决于实际配置。
+`https://listen.takagihub.online` 现在由 Cloudflare Access 与 Worker 保护，页面回源 Vercel，业务回源本机 Tunnel。Access 仅决定入口资格，网页内账号继续使用项目原有认证；直播保持停用，各项外部云服务仍取决于实际配置。本地开发入口和代理方式如下。
 
 ```text
 本机浏览器 http://127.0.0.1:5173
@@ -126,6 +132,6 @@ npm --prefix frontend run build
 
 ## 公网方案状态
 
-旧 Caddy 配置与 `Start-PublicTunnel.ps1` 保留为参考，默认开发流程不调用。已明确复现 `Non-compliance ICP Filing`，不通过更换端口、关闭 TLS 校验或其他方式绕过。未来采用符合条件的内地备案方案或香港/境外部署时，重新审查公网配置后再启用。
+旧 Caddy 配置与 `Start-PublicTunnel.ps1` 保留为参考，默认开发流程不调用。历史阿里云 Web 入口明确复现过 `Non-compliance ICP Filing`，不通过更换端口、关闭 TLS 校验等方式恢复。当前受邀方案使用本机 Cloudflare Tunnel，阿里云仍仅提供私有中间件。
 
-Vercel 部署只上传或构建前端，不部署本机 Java、数据库、SSH 密钥或私有配置。master 用于正式发布；Vercel 环境中若存在旧的公网 `VITE_*`，必须清空并重新部署，不能仅修改本地 `.env.production`。
+Vercel 部署只上传或构建前端，不部署本机 Java、数据库、SSH 密钥或私有配置。master 用于正式发布。受邀生产部署使用 `public-access/production.env` 的公开同源地址，仓库 `.env.production` 保留离线默认；切换模式需同时核对 Vercel 构建环境变量并重新部署，不能仅修改本地文件。

@@ -2,7 +2,8 @@ param(
     [ValidateSet('server-gateway', 'service-user', 'service-album', 'service-search', 'service-order', 'service-account', 'service-dispatch', 'service-payment', 'service-live', 'service-ai')]
     [string[]]$Services = @('service-user', 'service-album', 'service-account', 'service-search', 'service-order', 'service-payment', 'service-ai', 'service-dispatch', 'server-gateway'),
     [ValidateRange(10, 600)]
-    [int]$StartupTimeoutSeconds = 90
+    [int]$StartupTimeoutSeconds = 90,
+    [string[]]$TurnstileHostnames
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,7 +37,10 @@ function Wait-ServiceReady([string]$ServiceName, [int]$ServiceProcessId) {
 }
 $previousSettings = $env:SPRING_APPLICATION_JSON
 $previousLogs = $env:TRACE_LOG_DIR
+$previousTurnstileSecret = $env:TURNSTILE_SECRET
+$previousTurnstileHostnames = $env:TURNSTILE_HOSTNAMES
 try {
+    . (Join-Path $PSScriptRoot 'Use-TurnstileEnvironment.ps1') -AllowedHostnames $TurnstileHostnames
     foreach ($service in $Services) {
         $module = if ($service -eq 'server-gateway') { $service } else { "service/$service" }
         $jar = Join-Path $root "tingshu-server/$module/target/$service.jar"
@@ -62,4 +66,6 @@ try {
 } finally {
     $env:SPRING_APPLICATION_JSON = $previousSettings
     $env:TRACE_LOG_DIR = $previousLogs
+    $env:TURNSTILE_SECRET = $previousTurnstileSecret
+    $env:TURNSTILE_HOSTNAMES = $previousTurnstileHostnames
 }

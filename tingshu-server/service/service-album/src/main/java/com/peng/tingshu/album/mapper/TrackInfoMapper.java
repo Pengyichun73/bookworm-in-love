@@ -15,5 +15,7 @@ public interface TrackInfoMapper extends BaseMapper<TrackInfo> {
 
     IPage<TrackListVo> findUserTrackPage(@Param("pageParam") IPage<TrackListVo> pageParam, @Param("vo") TrackInfoQuery trackInfoQuery);
 
-    IPage<AlbumTrackListVo> getAlbumTrackListByAlbumIdFromDb(@Param("pageParam") IPage<AlbumTrackListVo> pageParam, @Param("albumId") Long albumId);
+    IPage<AlbumTrackListVo> getAlbumTrackListByAlbumIdFromDb(@Param("pageParam") IPage<AlbumTrackListVo> pageParam,
+                                                              @Param("albumId") Long albumId,
+                                                              @Param("includeRestricted") boolean includeRestricted);
 }
