@@ -1,5 +1,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from decimal import Decimal
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,10 @@ from lyrics_manager.lrc import parse
 LOCAL = threading.local()
 LOCK = threading.Lock()
 ACTOR_ID = None
+
+
+def duration_ms(value):
+    return int(Decimal(str(value)) * 1000)
 
 
 def session():
@@ -54,30 +60,34 @@ def buy_album(album_id, tracks, state):
         conn.close()
     if album['pay_type'] == '0101':
         raise RuntimeError('A free track is not playable; permission was not bypassed')
-    purchase_file = PRIVATE / 'subtitles' / f'purchase-{album_id}.json'
-    if purchase_file.exists():
-        purchase = json.loads(purchase_file.read_text(encoding='utf-8'))
-    else:
-        single = album['price_type'] == '0201'
-        first = min(tracks, key=lambda track: track['id'])
-        quote = api('/api/order/orderInfo/trade', {'itemType': '1002' if single else '1001',
-                    'itemId': first['id'] if single else album_id, 'trackCount': len(tracks)-1 if single else 0})
-        quote['payWay'] = '1103'
-        purchase = {'albumId': album_id, 'quote': quote}
-        save(purchase_file, purchase)
-    if not purchase.get('orderNo'):
-        result = api('/api/order/orderInfo/submitOrder', purchase['quote'])
-        purchase['orderNo'] = result['orderNo']
-        save(purchase_file, purchase)
-    for attempt in range(30):
-        result = api('/api/order/orderInfo/balanceStatus/'+purchase['orderNo'])
-        if result['fulfillmentStatus'] == 'completed':
-            purchase['completed'] = True
+    single = album['price_type'] == '0201'
+    groups = [[track] for track in pending] if single else [pending]
+    for selected in groups:
+        scope = hashlib.sha256(','.join(str(track['id']) for track in sorted(selected, key=lambda track: track['id'])).encode()).hexdigest()[:12]
+        purchase_file = PRIVATE / 'subtitles' / f'purchase-{album_id}-{scope}.json'
+        if purchase_file.exists():
+            purchase = json.loads(purchase_file.read_text(encoding='utf-8'))
+        else:
+            first = min(selected, key=lambda track: track['id'])
+            quote = api('/api/order/orderInfo/trade', {'itemType': '1002' if single else '1001',
+                        'itemId': first['id'] if single else album_id, 'trackCount': 0})
+            quote['payWay'] = '1103'
+            purchase = {'albumId': album_id, 'quote': quote}
             save(purchase_file, purchase)
-            state['purchaseOrderNo'] = purchase['orderNo']
-            return
-        time.sleep(1)
-    raise RuntimeError('Balance fulfillment is pending; no duplicate order was created')
+        if not purchase.get('orderNo'):
+            result = api('/api/order/orderInfo/submitOrder', purchase['quote'])
+            purchase['orderNo'] = result['orderNo']
+            save(purchase_file, purchase)
+        for attempt in range(30):
+            result = api('/api/order/orderInfo/balanceStatus/'+purchase['orderNo'])
+            if result['fulfillmentStatus'] == 'completed':
+                purchase['completed'] = True
+                save(purchase_file, purchase)
+                state.setdefault('purchaseOrderNos', []).append(purchase['orderNo'])
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError('Balance fulfillment is pending; no duplicate order was created')
 
 
 def process(track, analyses, output):
@@ -89,7 +99,7 @@ def process(track, analyses, output):
     if report.get('published') and report.get('mediaFileId') == file_id and report.get('audioSha256') == analysis['audioSha256']:
         return report
     content = lrc(track['track_title'], analysis)
-    parsed = parse(content, int(float(track['media_duration'])*1000))
+    parsed = parse(content, duration_ms(track['media_duration']))
     file_path = output / f'{identity}.lrc'
     file_path.write_text(content, encoding='utf-8')
     source = '原创嘟声节拍演示（非原歌词） · '+analysis['audioSha256'][:16]
@@ -99,7 +109,7 @@ def process(track, analyses, output):
         with conn.cursor() as cursor:
             cursor.execute('SELECT media_file_id,media_duration FROM tingshu_album.track_info WHERE id=%s', (identity,))
             detail = cursor.fetchone()
-            if str(detail['media_file_id']) != file_id or abs(float(detail['media_duration'])*1000-analysis['durationMs']) > 2:
+            if str(detail['media_file_id']) != file_id or abs(duration_ms(detail['media_duration'])-analysis['durationMs']) > 2:
                 raise RuntimeError('Current media version or duration changed')
             published_sql = "SELECT r.* FROM tingshu_album.track_transcript_publication p JOIN tingshu_album.track_transcript_revision r ON r.id=p.revision_id WHERE p.track_id=%s AND r.status='approved'"
             cursor.execute(published_sql, (identity,))
@@ -165,7 +175,7 @@ def main():
             for source in manifest['sources']:
                 file_id = str(source['mediaFileId'])
                 cursor.execute('SELECT media_duration FROM tingshu_album.track_info WHERE id=%s', (source['trackId'],))
-                duration = int(float(cursor.fetchone()['media_duration'])*1000)
+                duration = duration_ms(cursor.fetchone()['media_duration'])
                 cache = output / f'analysis-{source["sha256"]}.json'
                 if cache.exists():
                     analysis = json.loads(cache.read_text(encoding='utf-8'))
