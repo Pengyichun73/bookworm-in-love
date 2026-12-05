@@ -57,6 +57,7 @@ export const usePlayerStore = defineStore('player', () => {
   audio.addEventListener('error', () => { loading.value = false; playing.value = false; library.notify('音频暂时无法加载，请稍后再试。'); });
 
   async function playAlbum(nextAlbum: ListeningAlbum, nextChapters: ListeningChapter[], index = 0, paging?: { page: number; pageSize: number; pages: number }) {
+    if (nextAlbum.demo && !demoAudioUrl) { library.notify('旧示例音源已停用，请从发现页选择真实音乐。'); return; }
     const nextChapter = nextChapters[index];
     if (!nextChapter) { library.notify('这张专辑暂时没有可播放的章节。'); return; }
     if (album.value?.id === nextAlbum.id && chapter.value?.id === nextChapter.id) { await toggle(); return; }
@@ -90,6 +91,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function toggle() {
+    if (album.value?.demo && !demoAudioUrl) { audio.pause(); library.notify('旧示例音源已停用，请从发现页选择真实音乐。'); return; }
     if (!chapter.value) { library.notify('先选择一本书或一个章节，再开始收听。'); return; }
     if (!audio.paused) audio.pause();
     else {

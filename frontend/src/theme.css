@@ -1,21 +1,35 @@
 :root {
   color-scheme: dark;
-  --bg: #181818;
-  --side: #121212;
-  --surface: #242424;
-  --raised: #2a2a2a;
-  --hover: #333333;
-  --input-bg: #1f1f1f;
-  --line: #383838;
-  --line-soft: #2e2e2e;
-  --text: #ffffff;
-  --muted: #b3b3b3;
-  --subdued: #9a9a9a;
+  --surface-canvas: #050608;
+  --surface-base: #131416;
+  --surface-elevated: #1a1b1f;
+  --surface-hover: #25272d;
+  --surface-overlay: #22242a;
+  --text-primary: rgba(255, 255, 255, 0.95);
+  --text-secondary: rgba(255, 255, 255, 0.64);
+  --text-tertiary: rgba(255, 255, 255, 0.42);
+  --text-inverse: #121315;
+  --border-subtle: rgba(255, 255, 255, 0.05);
+  --border-default: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --border-interactive: rgba(255, 255, 255, 0.36);
+  --focus-ring: var(--text-primary);
+  --bg: var(--surface-canvas);
+  --side: var(--surface-base);
+  --surface: var(--surface-elevated);
+  --raised: var(--surface-hover);
+  --hover: var(--surface-hover);
+  --input-bg: var(--surface-base);
+  --line: var(--border-default);
+  --line-soft: var(--border-subtle);
+  --text: var(--text-primary);
+  --muted: var(--text-secondary);
+  --subdued: var(--text-tertiary);
   --primary: #1ed760;
   --primary-hover: #3be477;
-  --on-primary: #121212;
-  --selected-bg: #ffffff;
-  --selected-text: #121212;
+  --on-primary: var(--text-inverse);
+  --selected-bg: var(--text-primary);
+  --selected-text: var(--text-inverse);
   --accent-soft: rgba(30, 215, 96, 0.16);
   --accent-line: rgba(30, 215, 96, 0.42);
   --success-bg: #173a24;
@@ -26,11 +40,66 @@
   --danger: #f3727f;
   --danger-bg: rgba(237, 44, 63, 0.16);
   --danger-line: rgba(243, 114, 127, 0.38);
+  --danger-notice-bg: #f6d9dc;
+  --danger-notice-text: #541823;
   --live: #ed2c3f;
-  --topbar-bg: rgba(18, 18, 18, 0.92);
-  --player-bg: rgba(24, 24, 24, 0.96);
-  --scrim: rgba(18, 18, 18, 0.72);
+  --topbar-bg: var(--surface-canvas);
+  --player-bg: var(--surface-canvas);
+  --lyrics-bg: var(--surface-base);
+  --scrim: rgba(0, 0, 0, 0.68);
   --shadow: rgba(0, 0, 0, 0.42);
-  --sidebar: 224px;
+  --shadow-card: 0 8px 20px rgba(0, 0, 0, 0.2);
+  --shadow-overlay: 0 16px 48px rgba(0, 0, 0, 0.44);
+  --shadow-dialog: 0 16px 60px rgba(0, 0, 0, 0.44);
+  --surface-inset: inset 0 0 0 1px var(--border-subtle);
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+  --radius-round: 50%;
+  --radius-control: var(--radius-sm);
+  --radius-card: var(--radius-md);
+  --radius-panel: var(--radius-lg);
+  --radius-dialog: var(--radius-xl);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-press: cubic-bezier(0.3, 0, 0.2, 1);
+  --motion-press: 100ms;
+  --motion-fast: 120ms;
+  --motion-hover: 180ms;
+  --motion-view: 160ms;
+  --motion-reveal: 220ms;
+  --motion-panel: 300ms;
+  --motion-dialog: 280ms;
+  --motion-ambient: 600ms;
+  --font-sans: Manrope, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --sidebar: 244px;
   --player: 88px;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--bg);
+}
+
+:where(button, input, textarea, select, time, .tabular-nums, .timeline span, .chapter-index, .chapter-duration, .track-list-duration, .rank-number, .chart-number, .album-facts, .queue-row > span, .track-about-card dd, .sidebar-about-card dd) {
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-motion-paused] :where(*, *::before, *::after) {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation: none !important;
+    transition: none !important;
+  }
+  button:hover, button:active, .cover-play, .album-card:hover,
+  .album-card :is(img, .art-save), .creator-card:hover img, .creator-card:focus-visible img,
+  .scene-swatch, .ai-fab:hover, .sidebar-light-button:hover, .live-card:hover {
+    transform: none !important;
+  }
 }

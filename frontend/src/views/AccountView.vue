@@ -9,6 +9,7 @@ import { usePlayerStore } from '../stores/player';
 import { useAuthStore } from '../stores/auth';
 import AppIcon from '../components/AppIcon.vue';
 import AvatarPicker from '../components/AvatarPicker.vue';
+import ListeningAppearanceSettings from '../components/ListeningAppearanceSettings.vue';
 import { resolveMediaUrl } from '../utils/media';
 
 const route = useRoute();
@@ -109,6 +110,7 @@ function changePage(next: number) {
 
 <template>
   <section class="page-heading"><div><span class="eyebrow">MAKE ROOM FOR YOURSELF</span><h1>{{ title }}</h1><p>{{ isSettings ? '让声音，按照你喜欢的方式发生。' : '一段属于你的声音时光。' }}</p></div><span class="quiet-tag">{{ isDemoMode ? '离线体验' : (auth.isAuthenticated ? '已登录网页账号' : '未登录') }}</span></section>
+  <ListeningAppearanceSettings v-if="isSettings" />
   <template v-if="isSettings"><section class="settings-panel"><h2>播放偏好</h2><div class="setting-row"><div><strong>播放倍速</strong><p>适合自己的速度，听得更自在。</p></div><button class="secondary-button" @click="player.cycleSpeed()">{{ player.speed }}×<AppIcon name="ChevronDown" :size="15" /></button></div><div class="setting-row"><div><strong>默认音量</strong><p>仅保存在当前浏览器。</p></div><input aria-label="设置音量" type="range" min="0" max="1" step="0.01" :value="player.volume" @input="player.setVolume(Number(($event.target as HTMLInputElement).value))" /></div><div class="setting-row"><div><strong>定时暂停</strong><p>让好声音陪你入眠。</p></div><button class="secondary-button" @click="player.cycleTimer()">{{ player.timerMinutes ? `${player.timerMinutes} 分钟` : '已关闭' }}</button></div><div class="setting-row"><div><strong>快速搜索</strong><p>在任何页面开始寻找好声音。</p></div><kbd>Ctrl / ⌘ + K</kbd></div></section><section class="settings-panel"><h2>关于此版本</h2><p>恋上听书 Web · Vue 3 + TypeScript</p><p class="soft-note">界面由本项目的 Stitch 设计与 Figma 草稿实现。示例封面用于展示，公共器乐示例仅供播放器体验。账号、会员、支付与真实内容服务的完成状态以实际接入为准。</p></section></template>
   <template v-else-if="route.path === '/settings' && route.query.section === 'account'">
     <section class="profile-banner">

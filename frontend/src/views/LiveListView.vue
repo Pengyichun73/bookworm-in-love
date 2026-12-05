@@ -136,7 +136,7 @@ onMounted(load);
 
 <style scoped>
 .live-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px 20px; }
-.live-card { display: block; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; transition: border-color .18s, background .18s, transform .18s; }
+.live-card { display: block; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; transition: background-color var(--motion-hover) var(--ease-standard), transform var(--motion-hover) var(--ease-standard); }
 .live-card:hover { background: var(--hover); border-color: #525252; transform: translateY(-2px); }
 .live-card.muted { opacity: .68; cursor: not-allowed; }
 .live-card.muted:hover { transform: none; background: var(--surface); border-color: var(--line); }
@@ -162,7 +162,7 @@ onMounted(load);
 .schedule-strip header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 17px; }
 .schedule-strip h2 { margin-top: 5px; font-size: 18px; }
 .schedule-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 18px; }
-.schedule-item { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 11px 12px; border-radius: 9px; background: var(--input-bg); border: 1px solid var(--line); transition: border-color .18s, background .18s; }
+.schedule-item { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 11px 12px; border-radius: 9px; background: var(--input-bg); border: 1px solid var(--line); transition: background-color var(--motion-hover) var(--ease-standard); }
 .schedule-item:hover { background: var(--raised); border-color: var(--accent-line); }
 .schedule-item time { flex-shrink: 0; color: var(--primary); font-size: 11px; font-variant-numeric: tabular-nums; }
 .schedule-line { width: 1px; height: 24px; background: var(--line); }

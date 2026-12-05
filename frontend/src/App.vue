@@ -195,7 +195,7 @@ async function copyNoticeTrace() {
     <div class="topbar-actions"><button class="icon-button notification-button" aria-label="消息通知" @click="library.notify(isDemoMode ? '通知服务尚未连接。' : '通知功能暂未开放。')"><AppIcon name="Bell" :size="19" /></button><RouterLink class="icon-button" to="/settings" aria-label="设置"><AppIcon name="Settings" :size="19" /></RouterLink><button class="avatar" :aria-label="auth.isAuthenticated ? '查看个人中心' : '前往登录或注册'" @click="openAccountEntry"><img v-if="auth.profile?.avatarUrl" :src="auth.profile.avatarUrl" alt="" /><AppIcon v-else name="User" :size="19" /></button></div>
   </header>
 
-  <main id="main-content" class="main-content"><RouterView v-slot="{ Component }"><Transition name="page" mode="out-in"><div :key="viewKey" class="route-surface"><component :is="Component" /></div></Transition></RouterView></main>
+  <main id="main-content" class="main-content" tabindex="-1"><RouterView v-slot="{ Component }"><Transition name="page"><div :key="viewKey" class="route-surface"><component :is="Component" /></div></Transition></RouterView></main>
   <PlayerBar />
   <AiSupportDrawer />
   <nav class="mobile-navigation" aria-label="移动端导航"><RouterLink v-for="item in mobileNavigation" :key="item.to" :to="item.to" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span></RouterLink></nav>
@@ -222,7 +222,7 @@ async function copyNoticeTrace() {
 .notice-trace{display:block;overflow-wrap:anywhere;font-size:10px;user-select:text}
 .notice-copy{flex-shrink:0;text-decoration:underline;font-size:inherit}
 .global-search{position:relative;overflow:visible}
-.search-options{position:absolute;top:calc(100% + 8px);left:0;width:100%;max-height:360px;overflow:auto;overscroll-behavior:contain;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 30px #0005;z-index:200}
+.search-options{position:absolute;top:calc(100% + 8px);left:0;width:100%;max-height:min(360px,calc(100dvh - 160px));overflow:auto;overscroll-behavior:contain;background:var(--surface-overlay);border:1px solid var(--line);border-radius:var(--radius-panel);box-shadow:var(--shadow-overlay);z-index:200}
 .search-options ul{list-style:none;margin:0;padding:6px}
 .search-options button{display:block;width:100%;padding:11px 12px;text-align:left;border-radius:6px;color:var(--text);font-size:12px;line-height:1.7}
 .search-options button:hover,.search-options button.selected,.search-options button:focus-visible{background:var(--surface-hover);color:var(--primary)}
