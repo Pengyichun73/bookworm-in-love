@@ -132,9 +132,9 @@ def relational(users, album_count, tracks_per_album):
                 nickname = ('演示创作者' if index < min(80, users) else '演示听众') + f'·{index+1:04d}'
                 identity = insert(cursor, 'tingshu_user.user_info', {
                     'username': account, 'password': password_hash(password), 'wx_open_id': 'web:' + secrets.token_hex(16),
-                    'nickname': nickname, 'avatar_url': '/demo-avatar.svg', 'intro': '演示环境合成账号，用于体验收听、书架与创作；不代表真实用户。',
+                    'nickname': nickname, 'avatar_url': '/avatars/listener-' + ['mint', 'amber', 'sky', 'coral', 'lilac', 'teal'][index % 6] + '.svg', 'intro': '演示环境合成账号，用于体验收听、书架与创作；不代表真实用户。',
                     'is_vip': int(vip), 'vip_expire_time': NOW + dt.timedelta(days=30*vip_plan['service_month']) if vip else None,
-                    'status': '0801', 'gender': 0, 'certification_type': 0, 'certification_status': 0,
+                    'status': '1', 'gender': 0, 'certification_type': 0, 'certification_status': 0,
                     'create_time': created, 'update_time': NOW, 'is_deleted': 0})
                 manifest['users'].append({'id': identity, 'nickname': nickname, 'index': index, 'vip': vip})
                 if index < 3:

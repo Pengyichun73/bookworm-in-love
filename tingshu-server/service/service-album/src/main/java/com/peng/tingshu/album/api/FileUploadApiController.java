@@ -21,6 +21,16 @@ public class FileUploadApiController {
     @Autowired
     private FileUploadService fileUploadService;
 
+    @PostMapping("/avatarUpload")
+    @TingshuLogin
+    @Operation(summary = "上传个人头像")
+    public Result<String> avatarUpload(MultipartFile file) {
+        if (file == null || file.isEmpty() || file.getSize() > 5L * 1024 * 1024) {
+            throw new com.peng.tingshu.common.execption.GuiguException(400, "请选择不超过 5 MB 的头像图片");
+        }
+        return Result.ok(fileUploadService.fileUploadService(file));
+    }
+
 //    http://localhost:8500/api/album/fileUpload
     @PostMapping("/fileUpload")
     @TingshuLogin

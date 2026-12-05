@@ -16,7 +16,7 @@ import java.util.Map;
 public class PublicCreatorService {
     private final JdbcTemplate jdbc;
     private final String catalog;
-    private static final String ACTIVE = "u.is_deleted=0 AND u.status='0801'";
+    private static final String ACTIVE = "u.is_deleted=0 AND u.status='1'";
     private static final String VISIBLE = "a.is_deleted=0 AND a.is_open='1' AND a.status='0301'";
     private static final String TRACK_VISIBLE = "t.is_deleted=0 AND t.is_open='1' AND t.status='0501'";
 

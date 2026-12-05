@@ -43,7 +43,7 @@ public class WebAuthService {
     private static final int MAX_LOGIN_FAILS = 5;
     private static final long LOGIN_LOCK_MINUTES = 15;
     private static final long OAUTH_STATE_TTL_SECONDS = 300;
-    private static final String DEFAULT_AVATAR_URL = "";
+    private static final String DEFAULT_AVATAR_URL = "/avatars/listener-mint.svg";
 
     private final UserInfoMapper userInfoMapper;
     private final WebUserRoleMapper roleMapper;
@@ -116,7 +116,8 @@ public class WebAuthService {
         userInfo.setPassword(passwordHashService.hash(request.getPassword()));
         userInfo.setWxOpenId("web:" + UUID.randomUUID().toString().replace("-", ""));
         userInfo.setNickname(nickname);
-        userInfo.setAvatarUrl(DEFAULT_AVATAR_URL);
+        userInfo.setAvatarUrl("/avatars/listener-" + List.of("mint", "amber", "sky", "coral", "lilac", "teal")
+                .get(java.util.concurrent.ThreadLocalRandom.current().nextInt(6)) + ".svg");
         userInfo.setIsVip(0);
         userInfo.setStatus("1");
 
@@ -211,6 +212,18 @@ public class WebAuthService {
             String cleanedAvatar = avatarUrl.trim();
             if (cleanedAvatar.length() > 500) {
                 throw new GuiguException(201, "头像地址过长");
+            }
+            if (cleanedAvatar.isEmpty()) cleanedAvatar = DEFAULT_AVATAR_URL;
+            if (!cleanedAvatar.equals(userInfo.getAvatarUrl())
+                    && !cleanedAvatar.matches("/avatars/listener-(mint|amber|sky|coral|lilac|teal)\\.svg")
+                    && !cleanedAvatar.matches("/media/tingshu/[a-zA-Z0-9._/-]+")) {
+                try {
+                    URI avatar = URI.create(cleanedAvatar);
+                    if (!"https".equalsIgnoreCase(avatar.getScheme()) || !StringUtils.hasText(avatar.getHost())
+                            || avatar.getUserInfo() != null) throw new IllegalArgumentException();
+                } catch (IllegalArgumentException failure) {
+                    throw new GuiguException(400, "请选择默认头像或上传有效图片");
+                }
             }
             userInfo.setAvatarUrl(cleanedAvatar);
         }
@@ -334,7 +347,8 @@ public class WebAuthService {
             userInfo.setNickname(StringUtils.hasText(profile.nickname())
                     ? truncate(profile.nickname(), 32)
                     : ("wechat".equals(provider) ? "微信听友_" : "QQ听友_") + UUID.randomUUID().toString().substring(0, 6));
-            userInfo.setAvatarUrl(truncate(trimToEmpty(profile.avatarUrl()), 500));
+            userInfo.setAvatarUrl(StringUtils.hasText(profile.avatarUrl())
+                    ? truncate(profile.avatarUrl().trim(), 500) : DEFAULT_AVATAR_URL);
             userInfo.setIsVip(0);
             userInfo.setStatus("1");
             userInfoMapper.insert(userInfo);
@@ -491,7 +505,7 @@ public class WebAuthService {
         vo.setUsername(userInfo.getUsername());
         vo.setPhoneMasked(maskPhone(userInfo.getPhone()));
         vo.setNickname(userInfo.getNickname());
-        vo.setAvatarUrl(userInfo.getAvatarUrl());
+        vo.setAvatarUrl(StringUtils.hasText(userInfo.getAvatarUrl()) ? userInfo.getAvatarUrl() : DEFAULT_AVATAR_URL);
         vo.setIntro(userInfo.getIntro());
         vo.setIsVip(userInfo.getIsVip());
         vo.setVipExpireTime(userInfo.getVipExpireTime());
