@@ -6,6 +6,7 @@ import type { LiveInterfaceRes, LiveMicRequestInterface } from '../api/live/inte
 import { WebSocket_BASE_URL } from '../config/confjg';
 import { isDemoMode } from '../config';
 import AppIcon from '../components/AppIcon.vue';
+import ContentSkeleton from '../components/ContentSkeleton.vue';
 
 interface ChatItem {
   key: string;
@@ -336,7 +337,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="loading" class="loading-panel"><AppIcon name="LoaderCircle" class="spin" />直播间正在加载…</div>
+  <ContentSkeleton v-if="loading" variant="track" label="正在读取直播间" />
 
   <section v-else-if="error" class="empty-state">
     <AppIcon name="Radio" :size="40" />
@@ -351,14 +352,14 @@ onBeforeUnmount(() => {
       <div class="live-stage">
         <div v-if="playable" ref="playerHost" class="live-player"><span class="live-flag"><i></i>LIVE</span></div>
         <div v-else class="live-player placeholder">
-          <span class="live-flag"><i></i>LIVE</span>
+          <span class="live-flag off">{{ room.cssConfigured ? room.status === '2' ? '已结束' : '暂不可播' : '未配置' }}</span>
           <span class="placeholder-icon"><AppIcon name="Radio" :size="34" /></span>
-          <strong>{{ room.cssConfigured ? '本场直播已结束' : '推拉流未配置' }}</strong>
-          <p>{{ room.cssConfigured ? '等待主播开启下一场直播。' : '配置腾讯云直播环境变量后，这里会显示实时画面。' }}</p>
+          <strong>{{ room.cssConfigured ? room.status === '2' ? '本场直播已结束' : '本场暂不可播放' : '推拉流未配置' }}</strong>
+          <p>{{ room.cssConfigured ? '暂时无法提供可播放的直播画面。' : '配置腾讯云直播环境变量后，这里会显示实时画面。' }}</p>
         </div>
         <header class="live-header">
           <div>
-            <span class="eyebrow">NOW LIVE</span>
+            <span class="eyebrow">{{ playable ? 'NOW LIVE' : '直播间信息' }}</span>
             <h1>{{ room.liveTitle }}</h1>
             <p class="live-meta"><span class="host-avatar"><AppIcon name="User" :size="11" /></span>{{ ownerName }}<span class="dot">·</span>{{ room.location || '线上直播间' }}<span class="dot">·</span>{{ room.viewCount }} 人次</p>
           </div>
@@ -376,7 +377,7 @@ onBeforeUnmount(() => {
       </div>
 
       <aside class="live-chat">
-        <header><strong>聊天室</strong><span>{{ onlineCount }} 人在线</span></header>
+        <header><strong>聊天室</strong><span>{{ connected ? `${onlineCount} 人在线` : '未连接' }}</span></header>
         <div ref="chatList" class="chat-list">
           <p v-if="!chatItems.length" class="chat-empty">还没有消息，说点什么吧。</p>
           <p v-for="item in chatItems" :key="item.key" class="chat-item" :class="{ notice: item.type === 'notice', mine: item.isMe }">
@@ -407,9 +408,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.live-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; }
+.live-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; font-variant-numeric:tabular-nums; }
 .live-stage { min-width: 0; }
-.live-player { position: relative; aspect-ratio: 16 / 9; width: 100%; border-radius: 16px; overflow: hidden; background: var(--side); border: 1px solid var(--line); }
+.live-player { position: relative; aspect-ratio: 16 / 9; width: 100%; border-radius: var(--radius-panel); overflow: hidden; background: var(--surface-canvas); border: 1px solid var(--border-subtle); }
 .live-player video { width: 100%; height: 100%; }
 .live-flag { position: absolute; left: 14px; top: 14px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 20px; background: var(--live); color: #fff; font-size: 9px; font-weight: 600; letter-spacing: .08em; }
 .live-flag i { width: 5px; height: 5px; border-radius: 50%; background: #fff; animation: flagPulse 1.6s ease-in-out infinite; }
@@ -423,16 +424,16 @@ onBeforeUnmount(() => {
 .live-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .secondary-button.compact { min-height: 32px; padding: 0 13px; font-size: 10px; gap: 6px; }
 .mic-note { margin-top: 12px; color: var(--muted); font-size: 10px; line-height: 1.8; }
-.live-meta { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); margin-top: 9px; }
+.live-meta { display: flex; align-items: center; flex-wrap:wrap; gap: 7px; font-size: 11px; color: var(--muted); margin-top: 9px; }
 .live-meta .dot { color: var(--line); }
 .host-avatar { display: inline-flex; align-items: center; justify-content: center; width: 19px; height: 19px; border-radius: 50%; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--primary); }
-.live-chat { display: flex; flex-direction: column; height: calc(100vh - 220px); min-height: 420px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.live-chat { display: flex; flex-direction: column; min-width:0; height: calc(100dvh - 220px); min-height: 420px; background: var(--surface-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); overflow: hidden; }
 .live-chat header { display: flex; align-items: center; justify-content: space-between; padding: 15px 16px; border-bottom: 1px solid var(--line); }
 .live-chat header strong { font-size: 13px; }
 .live-chat header span { font-size: 10px; color: var(--muted); }
 .chat-list { flex: 1; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; }
 .chat-empty { font-size: 11px; color: var(--muted); text-align: center; margin-top: 30px; }
-.chat-item { font-size: 11px; line-height: 1.8; color: var(--text); word-break: break-word; }
+.chat-item { font-size: 11px; line-height: 1.8; color: var(--text); overflow-wrap:anywhere; padding:8px 10px; border-radius:var(--radius-md); background:var(--input-bg); }
 .chat-item strong { color: var(--primary); margin-right: 6px; font-weight: 600; }
 .chat-item.notice { color: var(--muted); font-style: italic; }
 .chat-item.mine { color: var(--text); }
@@ -452,4 +453,7 @@ onBeforeUnmount(() => {
 .mic-reject { background: var(--danger-bg); color: var(--danger); }
 .mic-disclaimer { margin-top: 7px; }
 @media (max-width: 960px) { .live-layout { grid-template-columns: 1fr; } .live-chat { height: 420px; } }
+.live-header>div{min-width:0}.live-header h1{overflow-wrap:anywhere}.live-flag.off{background:var(--surface-elevated);color:var(--muted)}.chat-list{min-height:0;overscroll-behavior:contain}.live-layout :is(button,a,input):focus-visible{outline:2px solid var(--focus-ring);outline-offset:4px}.chat-input input:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--accent-soft)}
+@media(max-width:720px){.live-layout{gap:20px}.live-header{flex-direction:column;align-items:flex-start}.live-actions{justify-content:flex-start}.live-header h1{font-size:22px}.live-player.placeholder{aspect-ratio:auto;min-height:240px;padding:24px 18px}.live-chat{height:440px}.chat-input{padding:10px;gap:6px}.chat-input input{padding:10px;font-size:16px}.chat-input .primary-button{padding-inline:12px}}
+@media(prefers-reduced-motion:reduce){.live-flag i{animation:none}}
 </style>

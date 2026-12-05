@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { liveService } from '../api';
 import type { LiveInterfaceRes, LiveScheduleInterfaceRes, LiveTagInterfaceRes } from '../api/live/interfaces';
 import { isDemoMode } from '../config';
 import AppIcon from '../components/AppIcon.vue';
+import ContentSkeleton from '../components/ContentSkeleton.vue';
 
 const rooms = ref<LiveInterfaceRes[]>([]);
 const tags = ref<LiveTagInterfaceRes[]>([]);
@@ -11,6 +12,7 @@ const schedule = ref<LiveScheduleInterfaceRes[]>([]);
 const loading = ref(false);
 const error = ref('');
 const activeTag = ref('all');
+const failedCovers = reactive(new Set<string>());
 
 const cssConfigured = computed(() => rooms.value.some(room => room.cssConfigured));
 const visibleRooms = computed(() => activeTag.value === 'all'
@@ -61,7 +63,8 @@ onMounted(load);
 </script>
 
 <template>
-  <section class="page-heading">
+  <div class="live-directory-page">
+  <section class="live-directory-hero">
     <div>
       <span class="eyebrow">LIVE, TOGETHER</span>
       <h1>直播电台</h1>
@@ -94,12 +97,12 @@ onMounted(load);
     </div>
   </section>
 
-  <div v-if="loading" class="loading-panel"><AppIcon name="LoaderCircle" class="spin" />正在读取直播间…</div>
+  <ContentSkeleton v-if="loading" variant="cards" :count="4" label="正在读取直播间" />
 
   <template v-else-if="rooms.length">
-    <nav class="browse-categories" aria-label="直播标签">
-      <button :class="{ selected: activeTag === 'all' }" @click="activeTag = 'all'">全部</button>
-      <button v-for="tag in tags" :key="tag.id" :class="{ selected: activeTag === String(tag.id) }" @click="activeTag = String(tag.id)">{{ tag.name }}</button>
+    <nav class="live-directory-tags" aria-label="直播标签">
+      <button :aria-pressed="activeTag === 'all'" @click="activeTag = 'all'">全部</button>
+      <button v-for="tag in tags" :key="tag.id" :aria-pressed="activeTag === String(tag.id)" @click="activeTag = String(tag.id)">{{ tag.name }}</button>
     </nav>
     <div class="browse-grid live-grid">
       <component
@@ -111,11 +114,11 @@ onMounted(load);
         :class="{ muted: !room.playable }"
       >
         <div class="live-cover">
-          <img v-if="room.coverUrl" :src="room.coverUrl" :alt="room.liveTitle" />
+          <img v-if="room.coverUrl && !failedCovers.has(room.coverUrl)" :src="room.coverUrl" :alt="room.liveTitle" width="640" height="360" loading="lazy" decoding="async" @error="failedCovers.add(room.coverUrl)" />
           <span v-else class="live-cover-placeholder">{{ room.liveTitle }}</span>
           <span v-if="room.playable" class="live-badge"><i></i>直播中</span>
-          <span v-else class="live-badge off">{{ room.cssConfigured ? '直播已结束' : '推流未配置' }}</span>
-          <span class="live-eq" aria-hidden="true"><b></b><b></b><b></b></span>
+          <span v-else class="live-badge off">{{ room.cssConfigured ? room.status === '2' ? '直播已结束' : '暂未开播' : '推流未配置' }}</span>
+          <span v-if="room.playable" class="live-eq" aria-hidden="true"><b></b><b></b><b></b></span>
         </div>
         <div class="live-body">
           <h3 class="live-title">{{ room.liveTitle }}</h3>
@@ -132,15 +135,17 @@ onMounted(load);
     <p>创建一场直播，或稍后再来看看。</p>
     <RouterLink class="primary-button" to="/live/create">创建直播间<AppIcon name="ArrowRight" :size="16" /></RouterLink>
   </section>
+  </div>
 </template>
 
 <style scoped>
+.live-directory-page{display:grid;gap:26px;min-width:0;font-variant-numeric:tabular-nums}.live-directory-hero{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:24px;padding:32px;border-radius:var(--radius-panel);background:radial-gradient(ellipse at 90% 0,var(--surface-hover),transparent 70%),var(--input-bg)}.live-directory-hero>div{min-width:0}.live-directory-hero h1{font-size:clamp(28px,3.5vw,42px);letter-spacing:-.04em;margin:12px 0}.live-directory-hero p{font-size:13px;color:var(--muted);line-height:1.8}.live-directory-tags{display:flex;flex-wrap:wrap;gap:8px;min-width:0}.live-directory-tags button{padding:9px 16px;border-radius:var(--radius-pill);background:var(--surface-elevated);color:var(--muted);font-size:12px;white-space:nowrap}.live-directory-tags button[aria-pressed=true]{background:var(--selected-bg);color:var(--selected-text)}
 .live-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px 20px; }
-.live-card { display: block; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; transition: background-color var(--motion-hover) var(--ease-standard), transform var(--motion-hover) var(--ease-standard); }
-.live-card:hover { background: var(--hover); border-color: #525252; transform: translateY(-2px); }
-.live-card.muted { opacity: .68; cursor: not-allowed; }
-.live-card.muted:hover { transform: none; background: var(--surface); border-color: var(--line); }
-.live-cover { position: relative; aspect-ratio: 16 / 10; background: var(--input-bg); overflow: hidden; }
+.live-card { display: block; min-width: 0; background: var(--surface-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); overflow: hidden; transition: background-color var(--motion-hover) var(--ease-standard); }
+.live-card:hover { background: var(--surface-hover); }
+.live-card.muted { cursor: not-allowed; }
+.live-card.muted:hover { background: var(--surface-elevated); }
+.live-cover { position: relative; aspect-ratio: 16 / 9; background: var(--input-bg); overflow: hidden; }
 .live-cover img { width: 100%; height: 100%; object-fit: cover; }
 .live-cover-placeholder { display: flex; align-items: center; justify-content: center; height: 100%; padding: 18px; font-size: 13px; color: var(--muted); }
 .live-badge { position: absolute; left: 10px; top: 10px; display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 20px; background: var(--live); color: #fff; font-size: 9px; font-weight: 600; letter-spacing: .05em; }
@@ -174,4 +179,7 @@ onMounted(load);
 @media (max-width: 1200px) { .live-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 1000px) { .schedule-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 720px) { .live-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 13px; } .schedule-strip { padding: 18px 15px; } .schedule-list { grid-template-columns: 1fr; } }
+.live-directory-page :is(a,button):focus-visible{outline:2px solid var(--focus-ring);outline-offset:4px}
+@media(max-width:720px){.live-directory-hero{padding:24px 18px}.live-directory-tags{flex-wrap:nowrap;overflow-x:auto;max-width:100%;padding-bottom:6px}.live-meta{flex-wrap:wrap}.live-body{padding:12px}.live-badge{font-size:9px;padding:4px 7px}}
+@media(prefers-reduced-motion:reduce){.live-card,.schedule-item{transition:none}.live-badge i,.live-eq b{animation:none}}
 </style>
