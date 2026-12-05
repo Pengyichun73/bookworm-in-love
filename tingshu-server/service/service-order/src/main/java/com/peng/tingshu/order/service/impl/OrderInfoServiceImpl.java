@@ -109,7 +109,7 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
 
         List<OrderDetailVo> productList = orderInfoVo.getOrderDetailVoList().stream().collect(Collectors.toList());
         if(CollectionUtils.isEmpty(productList)) {
-            log.info("当前支付存在问题（存在未支付的订单）");
+            log.info("没有可支付明细，返回已购或待支付的商品信息");
             return orderInfoVo;
         }
 
@@ -270,9 +270,13 @@ public class OrderInfoServiceImpl extends ServiceImpl<OrderInfoMapper, OrderInfo
 
         // 1.3 查询指定集数的声音列表
         Result<List<TrackInfo>> trackListByCurrentTrackId = albumInfoFeignClient.getUnPurchasedTrackListByCurrentTrackId(userId, trackId, trackCount);
+        if (trackListByCurrentTrackId == null || !Integer.valueOf(200).equals(trackListByCurrentTrackId.getCode())
+                || trackListByCurrentTrackId.getData() == null) {
+            throw new GuiguException(503, "可购买声音查询暂不可用，请稍后重试。");
+        }
         List<TrackInfo> trackIdData = trackListByCurrentTrackId.getData();
         if (CollectionUtils.isEmpty(trackIdData)) {
-            throw new GuiguException(201, "远程查询专辑微服务获取指定集数的声音失败");
+            throw new GuiguException(201, "没有可购买的声音，请返回专辑查看已购或免费内容。");
         }
 
         // 2.该声音是否下单但是未支付（幂等性要做）

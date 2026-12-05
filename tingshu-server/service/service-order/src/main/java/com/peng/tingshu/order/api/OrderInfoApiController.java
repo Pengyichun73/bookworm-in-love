@@ -48,7 +48,11 @@ public class OrderInfoApiController {
 		List<Long> exitItemIdList = orderInfoVo.getExitItemIdList();
 		// 如果存在未支付的重复订单，将已存在订单的声音ID列表返回前端（提示用户有未支付订单）
 		if (!CollectionUtils.isEmpty(exitItemIdList)) {
-			return Result.fail(orderInfoVo);
+			Result result = Result.fail(orderInfoVo);
+			result.setMessage("1001".equals(tradeVo.getItemType())
+					? "该专辑已购买，请返回专辑收听。"
+					: "所选声音存在未支付订单，请到我的订单继续处理。");
+			return result;
 		}
 
 		return Result.ok(orderInfoVo);
