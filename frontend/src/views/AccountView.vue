@@ -28,8 +28,8 @@ const profileForm = ref({ nickname: '', avatarUrl: '', intro: '' });
 const passwordForm = ref({ currentPassword: '', newPassword: '', confirmPassword: '' });
 const profileMessage = ref('');
 const passwordMessage = ref('');
-const isSettings = computed(() => route.path === '/settings');
-const title = computed(() => String(route.meta.title || '个人中心'));
+const isSettings = computed(() => route.path === '/settings' && route.query.section !== 'account');
+const title = computed(() => route.path === '/settings' && route.query.section === 'account' ? '账号资料' : String(route.meta.title || '个人中心'));
 const accountLinks = [{ title: '我的书架', subtitle: '管理收藏与订阅专辑', icon: 'Library', to: '/library' }, { title: '最近收听', subtitle: '从上次停下的位置继续', icon: 'History', to: '/history' }, { title: '我的订单', subtitle: '查看购买与订单记录', icon: 'BookOpen', to: '/orders' }, { title: '会员中心', subtitle: '使用余额开通或续费会员', icon: 'Headphones', to: '/membership' }, { title: '我的钱包', subtitle: '查看真实余额与消费流水', icon: 'User', to: '/wallet' }, { title: '设置', subtitle: '调整网页收听偏好', icon: 'Settings', to: '/settings' }];
 
 watch(() => auth.profile, (current) => {

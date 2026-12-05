@@ -13,6 +13,7 @@ export interface ListeningAlbum {
 }
 
 export interface ListeningChapter {
+  resumePosition?: number;
   id: number | string;
   title: string;
   duration: number;

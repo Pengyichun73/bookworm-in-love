@@ -6,11 +6,24 @@ import {
   PasswordUpdatePayload,
   UpdateUserInfoInterface,
   UserInfoInterface,
+  ProfileOverview,
+  ProfileListen,
   WebLoginPayload,
   WebRegisterPayload,
 } from './interfaces'
 
 class UserApi extends Service {
+  getProfileOverview() {
+    return this.get<ProfileOverview>({ url: '/api/user/profile/overview' })
+  }
+  getCloudListens(page: number, size: number) {
+    return this.get<{ records: ProfileListen[]; total: number; pages: number }>({ url: `/api/user/profile/listens/${page}/${size}` })
+  }
+
+  getCloudCollections(page: number, size: number) {
+    return this.get<{ records: { albumId: number; trackId: number; trackTitle: string; coverUrl: string | null; createTime: string }[]; total: number; pages: number }>({ url: `/api/user/userInfo/findUserCollectPage/${page}/${size}` })
+  }
+
   register(payload: WebRegisterPayload) {
     return this.post<LoginResponseInterface>({
       url: '/api/user/auth/register',

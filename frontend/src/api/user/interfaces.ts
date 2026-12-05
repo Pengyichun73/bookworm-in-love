@@ -13,6 +13,16 @@ export interface UserInfoInterface {
   boundProviders?: string[];
   roles?: string[];
 }
+export interface ProfileListen {
+  trackId: number; albumId: number; title: string; albumTitle: string; coverUrl: string | null;
+  position: number | null; duration: number | null; updatedAt: string | null; available: boolean;
+}
+export interface ProfileOverview {
+  counts: Record<'subscriptions' | 'collections' | 'listeningRecords' | 'purchases' | 'createdAlbums', number | null>;
+  recentListens: ProfileListen[];
+  publishedAlbums: { id: number; albumTitle: string; coverUrl: string | null; includeTrackCount: number; payType: string; priceType: string | null }[];
+  unavailableSections: string[];
+}
 export interface LoginResponseInterface {
   token: string;
   refreshToken?: string;

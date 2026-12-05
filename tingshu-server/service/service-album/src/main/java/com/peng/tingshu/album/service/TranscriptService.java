@@ -121,7 +121,11 @@ public class TranscriptService {
         boolean eligible = row != null && track != null && album != null && "1".equals(track.getIsOpen())
                 && "0501".equals(track.getStatus()) && "1".equals(album.getIsOpen()) && "0301".equals(album.getStatus())
                 && "0101".equals(album.getPayType()) && Objects.equals(track.getMediaFileId(), row.get("media_file_id"));
-        String title = eligible ? album.getAlbumTitle() + " · " + track.getTrackTitle() : "已撤回字幕";
+        boolean demonstration = eligible && String.valueOf(row.get("source_name")).contains("演示")
+                && cues(row).stream().allMatch(cue -> "嘟嘟嘟嘟".equals(cue.text()));
+        if (demonstration) eligible = false;
+        String title = eligible ? album.getAlbumTitle() + " · " + track.getTrackTitle()
+                : demonstration ? "原创演示字幕（不用于知识检索）" : "不可索引字幕";
         if (title.length() > 200) title = title.substring(0, 200);
         StringBuilder content = new StringBuilder();
         if (eligible) {

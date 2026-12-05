@@ -42,6 +42,13 @@ $previousTurnstileHostnames = $env:TURNSTILE_HOSTNAMES
 try {
     . (Join-Path $PSScriptRoot 'Use-TurnstileEnvironment.ps1') -AllowedHostnames $TurnstileHostnames
     foreach ($service in $Services) {
+        $settingsPath = Join-Path $privateRoot "java/$service/spring-application.json"
+        $serviceSettings = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
+        if ($serviceSettings.ContainsKey('server.port')) {
+            $servicePort = [int]$serviceSettings['server.port']
+            if ($servicePort -lt 1024 -or $servicePort -gt 65535) { throw "$service 的本地端口配置无效。" }
+            $ports[$service] = $servicePort
+        }
         $module = if ($service -eq 'server-gateway') { $service } else { "service/$service" }
         $jar = Join-Path $root "tingshu-server/$module/target/$service.jar"
         if (-not (Test-Path -LiteralPath $jar)) { throw "缺少构建产物：$jar，请先使用 JDK 21 构建。" }
@@ -55,7 +62,6 @@ try {
                 continue
             }
         }
-        $settingsPath = Join-Path $privateRoot "java/$service/spring-application.json"
         $env:SPRING_APPLICATION_JSON = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8
         $env:TRACE_LOG_DIR = Join-Path $root 'tingshu-server/logs'
         $process = Start-Process -FilePath (Join-Path $env:JAVA_HOME 'bin/java.exe') -ArgumentList @('-Xms128m', '-Xmx384m', '-Dfile.encoding=UTF-8', '-jar', ('"' + $jar + '"')) -WorkingDirectory (Join-Path $root 'tingshu-server') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runtime "$service.stdout.log") -RedirectStandardError (Join-Path $runtime "$service.stderr.log")

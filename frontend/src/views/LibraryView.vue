@@ -76,7 +76,10 @@ async function loadPurchases(requestPage: number) {
   finally { if (version === requestVersion) loading.value = false; }
 }
 function changePage(value: number) { if (!isHistory.value && tab.value === 'remote') void loadRemote(value); else if (!isHistory.value && tab.value === 'purchases') void loadPurchases(value); else page.value = value; }
-watch(() => route.path, () => { requestVersion++; page.value = 1; tab.value = 'local'; loading.value = false; error.value = ''; });
+watch([() => route.path, () => route.query.tab], () => {
+  requestVersion++; page.value = 1; tab.value = 'local'; loading.value = false; error.value = '';
+  if (!isHistory.value && (route.query.tab === 'remote' || route.query.tab === 'purchases')) void chooseTab(route.query.tab);
+}, { immediate: true });
 watch(total, value => { const lastPage = Math.max(1, Math.ceil(value / pageSize)); if (page.value > lastPage && (isHistory.value || tab.value === 'local')) page.value = lastPage; });
 watch(() => auth.token, () => {
   requestVersion++;

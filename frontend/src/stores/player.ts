@@ -79,7 +79,7 @@ export const usePlayerStore = defineStore('player', () => {
       position.value = 0;
       duration.value = 0;
       savedAt = -1;
-      resumeAt = previous?.position || 0;
+      resumeAt = nextChapter.resumePosition ?? previous?.position ?? 0;
       audio.src = mediaUrl;
       audio.playbackRate = speed.value;
       await audio.play();

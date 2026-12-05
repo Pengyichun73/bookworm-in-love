@@ -29,6 +29,7 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 /temp/
+/downloads/
 frontend/.design/
 /threadlocaldemo/
 

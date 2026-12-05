@@ -2,6 +2,8 @@ const routes = [
   ['GET', '/api/user/creators(?:/[0-9]+(?:/(?:albums|tracks))?)?'],
   ['GET', '/api/user/userInfo/purchases/[0-9]+/[0-9]+'],
   ['GET', '/api/user/auth/(me|oauth/providers)'],
+  ['GET', '/api/user/profile/overview'],
+  ['GET', '/api/user/profile/listens/[0-9]+/[0-9]+'],
   ['POST', '/api/user/auth/(register|login|logout|profile|password)'],
   ['GET', '/api/album/category/getBaseCategoryList(?:/[0-9]+)?'],
   ['GET', '/api/album/category/(findAttribute|findTopBaseCategory3)/[0-9]+'],
