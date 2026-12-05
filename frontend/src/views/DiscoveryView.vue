@@ -1,20 +1,27 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import AlbumCard from '../components/AlbumCard.vue';
 import AppIcon from '../components/AppIcon.vue';
 import CreatorSearchSection from '../components/CreatorSearchSection.vue';
 import ContentSkeleton from '../components/ContentSkeleton.vue';
+import AlbumHeroBackdrop from '../components/AlbumHeroBackdrop.vue';
 import { demoAlbums, demoChapters, rankedAlbums, recommendations } from '../data/catalog';
 import { useContentStore } from '../stores/content';
 import { useLibraryStore } from '../stores/library';
 import { usePlayerStore } from '../stores/player';
-import { isDemoMode } from '../config';
+import { demoAudioUrl, isDemoMode } from '../config';
 
 const content = useContentStore();
 const library = useLibraryStore();
 const player = usePlayerStore();
+const router = useRouter();
 const activeCategory = ref<number | string>('');
+const failedCovers = reactive(new Set<string>());
 const featured = computed(() => content.albums[0]);
+const isFeaturedCurrent = computed(() => Boolean(featured.value && player.chapter && String(player.album?.id) === String(featured.value.id)));
+const featuredDisabled = computed(() => content.loading || !featured.value || Boolean(featured.value.demo && !demoAudioUrl));
+const featuredLabel = computed(() => !featured.value?.demo ? '打开专辑收听' : !demoAudioUrl ? '未配置演示音源' : isFeaturedCurrent.value ? player.playing ? '暂停体验' : '继续体验' : '体验播放器');
 const recommended = computed(() => {
   const source = isDemoMode ? recommendations : content.albums;
   return activeCategory.value && isDemoMode ? demoAlbums.filter(album => album.category === activeCategory.value).slice(0, 5) : source.slice(0, 5);
@@ -22,31 +29,55 @@ const recommended = computed(() => {
 const continueAlbums = computed(() => library.history.length ? library.history.slice(0, 3).map(record => record.album) : isDemoMode ? demoAlbums.slice(0, 3) : []);
 
 function selectCategory(id: number | string) { activeCategory.value = id; if (!isDemoMode) void content.loadCategory(id || undefined); }
-function progressFor(id: number | string) {
-  const record = library.history.find(item => item.album.id === id);
-  return record?.chapter.duration ? Math.min(100, record.position / record.chapter.duration * 100) : 0;
+function historyRecordFor(id: number | string) {
+  return library.history.find(item => String(item.album.id) === String(id));
 }
+function progressRatioFor(id: number | string) {
+  const record = historyRecordFor(id);
+  return record && Number.isFinite(record.position) && Number.isFinite(record.chapter.duration) && record.chapter.duration > 0 ? Math.min(1, Math.max(0, record.position / record.chapter.duration)) : 0;
+}
+function hasValidCover(url?: string) { return Boolean(url && !failedCovers.has(url)); }
+function markCoverFailed(url?: string) { if (url) failedCovers.add(url); }
 function playFeatured() {
-  if (!featured.value) return;
-  if (featured.value.demo) void player.playAlbum(featured.value, demoChapters(featured.value));
-  else library.notify('打开专辑后选择章节即可收听。');
+  if (!featured.value || featuredDisabled.value) return;
+  if (!featured.value.demo) { void router.push(`/album/${featured.value.id}`); return; }
+  if (isFeaturedCurrent.value) { void player.toggle(); return; }
+  void player.playAlbum(featured.value, demoChapters(featured.value));
 }
 </script>
 
 <template>
-  <section class="page-heading discovery-heading"><div><span class="eyebrow"><i></i>CURATED FOR YOU</span><h1>为你发现</h1><p>今天想听点什么？挑选一段沉浸时光。</p></div><div class="category-chips"><button :class="{ selected: !activeCategory }" @click="selectCategory('')">全部</button><button v-for="category in content.categoryOptions" :key="category.id" :class="{ selected: activeCategory === category.id }" @click="selectCategory(category.id)">{{ category.name }}</button></div></section>
-  <ContentSkeleton v-if="content.loading && !featured" variant="feature" label="正在加载精选内容" />
-  <section v-else class="editorial-feature">
-    <div class="feature-copy"><span class="feature-label"><AppIcon name="AudioLines" :size="15" />本周编辑精选</span><h2>让好故事，<br class="small-break" />在耳边发生。</h2><p>从一本好书开始，给日常留一段只属于自己的时间。<br class="wide-break" />在声音里，重温文字的温度与生活的辽阔。</p><div class="feature-actions"><button class="primary-button" :disabled="!featured" @click="playFeatured"><AppIcon name="Play" :size="18" />开始收听</button><RouterLink class="secondary-button" :to="featured ? `/album/${featured.id}` : '/categories'">探索精选专辑<AppIcon name="ArrowRight" :size="17" /></RouterLink></div></div>
-    <RouterLink v-if="featured" class="feature-album" :to="`/album/${featured.id}`"><img :src="featured.cover" :alt="featured.title" /><div><span class="tiny-label">{{ featured.demo ? '示例专辑' : featured.category || '精选专辑' }}</span><h3>{{ featured.title }}</h3><p>{{ featured.demo ? '演示内容 · 非真实业务数据' : featured.creator }}</p><span class="feature-preview"><AppIcon name="AudioLines" :size="15" />发现这本书<AppIcon name="ArrowUpRight" :size="16" /></span></div></RouterLink>
-  </section>
-
-  <p v-if="content.error" class="error-panel" role="status">{{ content.error }} <button @click="content.loadCategory()">重新加载</button></p>
-  <section v-if="continueAlbums.length" class="content-section"><header class="section-heading"><h2><AppIcon name="History" :size="20" />{{ library.history.length ? '接着上次，继续听' : '从这几本，开始一段旅程' }}</h2><RouterLink to="/history">{{ library.history.length ? '查看收听记录' : '你的收听记录' }}<AppIcon name="ChevronRight" :size="15" /></RouterLink></header><div class="continue-grid"><RouterLink v-for="album in continueAlbums" :key="album.id" :to="`/album/${album.id}`" class="continue-card"><img :src="album.cover" :alt="album.title" /><div><strong>{{ album.title }}</strong><p>{{ library.history.find(record => record.album.id === album.id)?.chapter.title || '选择一个章节，开始收听' }}</p><span class="continue-line"><i :style="{ width: `${progressFor(album.id)}%` }"></i></span></div><span class="continue-play"><AppIcon name="Play" :size="16" /></span></RouterLink></div></section>
-
-  <section class="content-section"><header class="section-heading"><div><h2><AppIcon name="Headphones" :size="20" />为你推荐的好声音</h2><p>编辑精选 · 让日常，多一点值得聆听的片刻</p></div><RouterLink to="/categories">探索全部<AppIcon name="ArrowRight" :size="17" /></RouterLink></header><ContentSkeleton v-if="content.loading" variant="cards" label="正在寻找好声音" /><div v-else class="album-grid"><AlbumCard v-for="album in recommended" :key="album.id" :album="album" /></div><div v-if="!content.loading && !recommended.length" class="empty-state"><AppIcon name="BookOpen" :size="34" /><h3>好故事正在路上</h3><p>这一分类暂时没有可展示的内容。</p></div></section>
-
-  <section v-if="isDemoMode" class="content-section ranking-section"><header class="section-heading"><div><h2><AppIcon name="BarChart3" :size="20" />听见更多可能</h2><p>示例榜单 · 仅用于展示内容布局，不代表真实热度</p></div><RouterLink to="/ranking">查看示例榜单<AppIcon name="ChevronRight" :size="15" /></RouterLink></header><div class="ranking-grid"><RouterLink v-for="(album, index) in rankedAlbums" :key="album.id" class="ranking-card" :to="`/album/${album.id}`"><span class="rank-number">{{ String(index + 1).padStart(2, '0') }}</span><img :src="album.cover" :alt="album.title" /><div><span class="tiny-label">{{ album.category }} · 演示</span><h3>{{ album.title }}</h3><p>{{ album.creator }}</p></div><AppIcon name="ArrowUpRight" :size="18" /></RouterLink></div></section>
-  <CreatorSearchSection v-if="!isDemoMode" />
-  <p class="content-footnote">{{ isDemoMode ? '当前为离线体验，专辑与章节均为演示内容。收藏与收听记录仅保存在此浏览器。' : '内容由已配置的后端服务加载，实际播放与账号权限由服务端决定。' }}</p>
+  <div class="discovery-page">
+    <header class="disc-header"><div><span class="eyebrow">CURATED FOR YOU</span><h1>为你发现</h1><p>今天想听点什么？挑选一段沉浸时光。</p></div><div class="disc-chips" role="group" aria-label="内容分类筛选"><button :class="{ 'is-selected': !activeCategory }" :aria-pressed="!activeCategory" @click="selectCategory('')">全部</button><button v-for="category in content.categoryOptions" :key="category.id" :class="{ 'is-selected': activeCategory === category.id }" :aria-pressed="activeCategory === category.id" @click="selectCategory(category.id)">{{ category.name }}</button></div></header>
+    <div class="disc-feature-shell" :aria-busy="content.loading">
+      <ContentSkeleton v-if="content.loading && !featured" variant="feature" label="正在加载精选内容" />
+      <section v-else class="disc-hero" aria-labelledby="discovery-feature-title">
+        <AlbumHeroBackdrop :album-id="featured?.id ?? 'discovery-empty'" :cover="hasValidCover(featured?.cover) ? featured?.cover : ''" />
+        <div class="disc-hero-inner"><div class="disc-hero-copy"><span class="disc-feature-label"><AppIcon name="AudioLines" :size="15" />本周编辑精选</span><h2 id="discovery-feature-title">让好故事，<br />在耳边发生。</h2><p>从一本好书开始，给日常留一段只属于自己的时间。在声音里，重温文字的温度与生活的辽阔。</p><div class="disc-hero-actions"><button class="primary-button" :disabled="featuredDisabled" @click="playFeatured"><AppIcon :name="featured?.demo && isFeaturedCurrent && player.playing ? 'Pause' : featured?.demo ? 'Play' : 'ArrowRight'" :size="18" />{{ featuredLabel }}</button><RouterLink class="disc-secondary" :to="featured ? `/album/${featured.id}` : '/categories'">探索精选专辑<AppIcon name="ArrowRight" :size="16" /></RouterLink></div></div>
+          <RouterLink v-if="featured" class="disc-hero-card" :to="`/album/${featured.id}`"><div class="disc-hero-art"><img v-if="hasValidCover(featured.cover)" :key="featured.cover" :src="featured.cover" :alt="featured.title" width="92" height="92" decoding="async" @error="markCoverFailed(featured.cover)" /><div v-else class="disc-art-fallback"><AppIcon name="BookOpen" :size="26" /></div></div><div class="disc-card-copy"><span class="disc-card-kicker">{{ featured.demo ? '示例专辑' : featured.category || '精选专辑' }}</span><h3>{{ featured.title }}</h3><p>{{ featured.demo ? '演示内容 · 非真实业务数据' : featured.creator }}</p><span class="disc-card-link">查看专辑<AppIcon name="ArrowUpRight" :size="15" /></span></div></RouterLink>
+        </div>
+      </section>
+    </div>
+    <p v-if="content.error" class="error-panel" role="status">{{ content.error }} <button @click="content.loadCategory(activeCategory || undefined)">重新加载</button></p>
+    <section v-if="continueAlbums.length" class="disc-section"><header class="disc-section-head"><h2><AppIcon name="History" :size="18" />{{ library.history.length ? '接着上次，继续听' : '从这几本，开始一段旅程' }}</h2><RouterLink to="/history">{{ library.history.length ? '查看收听记录' : '你的收听记录' }}<AppIcon name="ChevronRight" :size="15" /></RouterLink></header><div class="disc-continue-grid"><RouterLink v-for="album in continueAlbums" :key="album.id" :to="`/album/${album.id}`" class="disc-continue-card"><div class="disc-continue-art"><img v-if="hasValidCover(album.cover)" :key="album.cover" :src="album.cover" :alt="album.title" width="58" height="58" loading="lazy" decoding="async" @error="markCoverFailed(album.cover)" /><div v-else class="disc-art-fallback"><AppIcon name="BookOpen" :size="20" /></div></div><div class="disc-card-copy"><strong>{{ album.title }}</strong><p>{{ historyRecordFor(album.id)?.chapter.title || '选择一个章节，开始收听' }}</p><span class="disc-progress" aria-hidden="true"><i :style="{ transform: `scaleX(${progressRatioFor(album.id)})` }" /></span></div><AppIcon name="ChevronRight" class="disc-continue-arrow" :size="17" /></RouterLink></div></section>
+    <section class="disc-section"><header class="disc-section-head"><div><h2><AppIcon name="Headphones" :size="18" />为你推荐的好声音</h2><p>编辑精选 · 让日常，多一点值得聆听的片刻</p></div><RouterLink to="/categories">探索全部<AppIcon name="ArrowRight" :size="16" /></RouterLink></header><ContentSkeleton v-if="content.loading" variant="cards" label="正在寻找好声音" /><div v-else class="album-grid"><AlbumCard v-for="album in recommended" :key="album.id" :album="album" /></div><div v-if="!content.loading && !recommended.length" class="empty-state"><AppIcon name="BookOpen" :size="34" /><h3>好故事正在路上</h3><p>这一分类暂时没有可展示的内容。</p></div></section>
+    <section v-if="isDemoMode" class="disc-section"><header class="disc-section-head"><div><h2><AppIcon name="BarChart3" :size="18" />听见更多可能</h2><p>示例榜单 · 仅用于展示内容布局，不代表真实热度</p></div><RouterLink to="/ranking">查看示例榜单<AppIcon name="ChevronRight" :size="15" /></RouterLink></header><div class="disc-ranking-grid"><RouterLink v-for="(album, index) in rankedAlbums" :key="album.id" class="disc-ranking-card" :to="`/album/${album.id}`"><span class="disc-rank-number">{{ String(index + 1).padStart(2, '0') }}</span><div class="disc-ranking-art"><img v-if="hasValidCover(album.cover)" :key="album.cover" :src="album.cover" :alt="album.title" width="52" height="52" loading="lazy" decoding="async" @error="markCoverFailed(album.cover)" /><div v-else class="disc-art-fallback"><AppIcon name="BookOpen" :size="18" /></div></div><div class="disc-card-copy"><span class="disc-card-kicker">{{ album.category }} · 演示</span><h3>{{ album.title }}</h3><p>{{ album.creator }}</p></div><AppIcon name="ArrowUpRight" :size="16" /></RouterLink></div></section>
+    <CreatorSearchSection v-if="!isDemoMode" />
+    <p class="disc-footnote">{{ isDemoMode ? '当前为离线体验，专辑与章节均为演示内容。收藏与收听记录仅保存在此浏览器。' : '内容由已配置的后端服务加载，实际播放与账号权限由服务端决定。' }}</p>
+  </div>
 </template>
+
+<style scoped>
+.discovery-page{display:flex;flex-direction:column;gap:28px;max-width:1440px;min-width:0;margin-inline:auto}
+.disc-header{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:20px}.disc-header h1{margin-top:10px;font-size:clamp(28px,3vw,38px);letter-spacing:-.035em;line-height:1.15}.disc-header p{margin-top:10px;font-size:13px;color:var(--muted)}
+.disc-chips{display:flex;flex-wrap:wrap;gap:8px;min-width:0;max-width:100%}.disc-chips button{min-height:34px;padding:6px 15px;border-radius:var(--radius-pill);background:var(--surface-elevated);color:var(--text);white-space:nowrap;font-size:12px;transition:background-color var(--motion-hover),color var(--motion-hover),transform var(--motion-press)}.disc-chips button:hover{background:var(--surface-hover)}.disc-chips button:active{transform:scale(.96)}.disc-chips button.is-selected{background:var(--selected-bg);color:var(--selected-text)}
+.disc-feature-shell{min-height:340px}.disc-feature-shell :deep(.sk-feature){min-height:340px}.disc-hero{position:relative;isolation:isolate;overflow:hidden;border-radius:var(--radius-panel);background:var(--input-bg);min-height:340px}.disc-hero-inner{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:28px;min-height:340px;padding:32px}.disc-hero-copy{flex:1;min-width:0;max-width:600px}.disc-feature-label{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border:1px solid var(--border-default);border-radius:var(--radius-pill);font-size:11px}.disc-feature-label svg{color:var(--primary)}.disc-hero-copy h2{margin-top:18px;font-size:clamp(30px,3.1vw,44px);font-weight:800;letter-spacing:-.04em;line-height:1.15}.disc-hero-copy p{max-width:480px;margin-top:14px;font-size:13px;line-height:1.85;color:var(--muted)}.disc-hero-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:22px}.disc-hero-actions .primary-button,.disc-secondary{min-height:44px;border-radius:var(--radius-pill)}.disc-secondary{display:inline-flex;align-items:center;gap:8px;padding:0 18px;border:1px solid var(--border-default);font-size:12px;background:var(--surface-elevated)}.disc-secondary:hover{background:var(--surface-hover)}
+.disc-hero-card{display:flex;align-items:center;gap:16px;width:312px;flex-shrink:0;padding:16px;border:1px solid var(--border-default);border-radius:var(--radius-lg);background:var(--surface-base);box-shadow:var(--shadow-card);transition:background-color var(--motion-hover)}.disc-hero-card:hover{background:var(--surface-elevated)}.disc-hero-art{width:92px;aspect-ratio:1;flex-shrink:0;border-radius:var(--radius-md);overflow:hidden;background:var(--surface-hover)}.disc-hero-art img,.disc-continue-art img,.disc-ranking-art img{width:100%;height:100%;object-fit:cover}.disc-art-fallback{display:grid;place-items:center;width:100%;height:100%;color:var(--subdued);background:var(--surface-hover)}.disc-card-copy{flex:1;min-width:0}.disc-card-kicker{display:block;color:var(--muted);font-size:10px}.disc-card-copy h3{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:6px 0;font-size:14px;font-weight:700;line-height:1.5;overflow-wrap:anywhere}.disc-card-copy>p,.disc-card-copy>strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.disc-card-copy>p{margin-top:5px;color:var(--muted);font-size:11px}.disc-card-copy>strong{font-size:13px;font-weight:650}.disc-card-link{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;font-size:11px;color:var(--text)}
+.disc-section{display:flex;flex-direction:column;gap:18px;min-width:0}.disc-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px}.disc-section-head h2{display:flex;align-items:center;gap:8px;font-size:clamp(18px,2vw,22px);font-weight:750;letter-spacing:-.025em}.disc-section-head h2 svg{color:var(--primary);flex-shrink:0}.disc-section-head p{margin-top:7px;color:var(--muted);font-size:12px}.disc-section-head>a{display:inline-flex;align-items:center;gap:4px;flex-shrink:0;font-size:12px;color:var(--muted)}.disc-section-head>a:hover{color:var(--text)}
+.disc-continue-grid,.disc-ranking-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.disc-continue-card,.disc-ranking-card{display:flex;align-items:center;gap:12px;min-width:0;padding:12px;border-radius:var(--radius-lg);background:var(--surface-elevated);transition:background-color var(--motion-hover)}.disc-continue-card:hover,.disc-ranking-card:hover{background:var(--surface-hover)}.disc-continue-art{width:58px;aspect-ratio:1;flex-shrink:0;overflow:hidden;border-radius:var(--radius-sm)}.disc-continue-arrow{flex-shrink:0;color:var(--muted)}.disc-progress{display:block;height:3px;margin-top:10px;border-radius:var(--radius-pill);background:var(--border-default);overflow:hidden}.disc-progress>i{display:block;width:100%;height:100%;transform-origin:left center;background:var(--primary)}
+.disc-ranking-art{width:52px;aspect-ratio:1;flex-shrink:0;overflow:hidden;border-radius:var(--radius-sm)}.disc-rank-number{width:26px;flex-shrink:0;color:var(--muted);font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}.disc-ranking-card:nth-child(-n+3) .disc-rank-number{color:var(--primary)}.disc-ranking-card>svg{flex-shrink:0;color:var(--muted)}.disc-footnote{padding-top:18px;border-top:1px solid var(--border-subtle);color:var(--subdued);font-size:11px;line-height:1.85}.discovery-page :is(button,a):focus-visible{outline:2px solid var(--focus-ring);outline-offset:4px}
+@media(max-width:1100px){.disc-hero-card{width:272px}.disc-continue-grid,.disc-ranking-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:900px){.disc-feature-shell,.disc-feature-shell :deep(.sk-feature),.disc-hero{min-height:480px}.disc-hero-inner{flex-direction:column;align-items:flex-start;justify-content:center;gap:24px;min-height:480px}.disc-hero-card{width:100%}}
+@media(max-width:720px){.disc-header>div:first-child{width:100%}.disc-chips{width:100%;flex-wrap:nowrap;overflow-x:auto;padding-bottom:5px;scrollbar-width:none}.disc-chips::-webkit-scrollbar{display:none}.disc-feature-shell,.disc-feature-shell :deep(.sk-feature),.disc-hero{min-height:540px}.disc-hero-inner{min-height:540px;padding:24px 18px;gap:24px}.disc-hero-copy h2{font-size:34px}.disc-hero-actions{gap:10px}.disc-hero-actions .primary-button,.disc-secondary{padding-inline:14px;font-size:12px}.disc-continue-grid,.disc-ranking-grid{grid-template-columns:1fr}.disc-section-head{flex-wrap:wrap;gap:10px}.disc-hero-art{width:76px}.disc-hero-card{padding:14px}.disc-feature-shell :deep(.sk-feature){flex-direction:column;align-items:flex-start;justify-content:center}.disc-feature-shell :deep(.sk-feature .sk-copy){flex:0;width:100%}}
+@media(prefers-reduced-motion:reduce){.disc-chips button,.disc-hero-card,.disc-continue-card,.disc-ranking-card{transition:none}.disc-chips button:active{transform:none}}
+</style>
