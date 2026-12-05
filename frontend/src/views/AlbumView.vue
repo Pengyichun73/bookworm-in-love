@@ -1,18 +1,21 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { albumsService } from '../api';
 import { demoAlbums, demoChapters, type ListeningAlbum, type ListeningChapter } from '../data/catalog';
 import { useLibraryStore } from '../stores/library';
 import { usePlayerStore } from '../stores/player';
 import { formatTime } from '../utils/storage';
-import { isDemoMode } from '../config';
+import { demoAudioUrl, isDemoMode } from '../config';
 import AppIcon from '../components/AppIcon.vue';
 import PaginationControls from '../components/PaginationControls.vue';
 import AlbumCard from '../components/AlbumCard.vue';
 import AccessBadge from '../components/AccessBadge.vue';
 import type { AlbumInterface } from '../api/albums/interfaces';
 import { useAuthStore } from '../stores/auth';
+import ContentSkeleton from '../components/ContentSkeleton.vue';
+import AlbumHeroBackdrop from '../components/AlbumHeroBackdrop.vue';
+import { useImageReveal } from '../composables/useImageReveal';
 
 const route = useRoute();
 const router = useRouter();
@@ -21,6 +24,7 @@ const pricing = ref<AlbumInterface | null>(null);
 const library = useLibraryStore();
 const player = usePlayerStore();
 const album = ref<ListeningAlbum | null>(null);
+const { image: coverImage, ready: coverReady, failed: coverFailed, reveal: revealCover, fail: failCover } = useImageReveal(() => album.value?.cover);
 const chapters = ref<ListeningChapter[]>([]);
 const loading = ref(false);
 const chapterLoading = ref(false);
@@ -34,9 +38,52 @@ let loadVersion = 0;
 let chapterVersion = 0;
 const error = ref('');
 const subscribed = ref(false);
-const activeTab = ref('chapters');
+const subscribing = ref(false);
+const copied = ref(false);
+const chapterList = ref<HTMLElement | null>(null);
+let copyTimer: ReturnType<typeof setTimeout> | undefined;
+const activeTab = ref<'chapters' | 'intro'>('chapters');
 const related = computed(() => album.value?.demo ? demoAlbums.filter(item => item.id !== album.value?.id).slice(0, 4) : []);
 const saved = computed(() => library.saved.some(item => item.id === album.value?.id));
+const isCurrentAlbum = computed(() => Boolean(album.value && player.album && String(player.album.id) === String(album.value.id)));
+const isCurrentAlbumPlaying = computed(() => isCurrentAlbum.value && player.playing);
+const firstUnlockedIndex = computed(() => chapters.value.findIndex(chapter => !chapter.locked));
+const firstLockedChapter = computed(() => chapters.value.find(chapter => chapter.locked && chapter.accessState !== 'UNAVAILABLE'));
+const hasLockedChapters = computed(() => Boolean(firstLockedChapter.value));
+const isPerTrack = computed(() => pricing.value?.priceType === '0201');
+const pricingLabel = computed(() => !pricing.value ? '' : pricing.value.payType === '0101' ? '免费收听' : pricing.value.payType === '0102' ? 'VIP 免费' : isPerTrack.value ? '单曲付费' : '整专辑付费');
+const priceText = computed(() => pricing.value?.price == null || !Number.isFinite(Number(pricing.value.price)) ? '—' : Number(pricing.value.price).toFixed(2));
+const pricingSummary = computed(() => {
+  if (!pricing.value) return '';
+  if (pricing.value.payType === '0101') return '所有公开声音免费收听。';
+  const trial = Number(pricing.value.tracksForFree || 0);
+  return `${pricing.value.payType === '0102' ? '有效会员免费，非会员可余额购买' : '余额购买'}${isPerTrack.value ? '单曲' : '整专辑'} · 原价 ¥${priceText.value}${trial > 0 ? ` · 前 ${trial} 曲免费试听` : ''}。实际金额以结算单为准。`;
+});
+const primaryLabel = computed(() => {
+  if (isCurrentAlbumPlaying.value) return '暂停收听';
+  if (isCurrentAlbum.value && player.chapter) return '继续收听';
+  if (album.value?.demo) return demoAudioUrl ? '体验播放器' : '仅供离线展示';
+  if (firstUnlockedIndex.value >= 0) return chapters.value[firstUnlockedIndex.value]?.accessState === 'PREVIEW' ? '播放免费试听' : '开始收听';
+  if (hasLockedChapters.value) return pricing.value?.payType === '0102' ? '开通 VIP 解锁' : '解锁收听';
+  return '暂无可播放声音';
+});
+const primaryDisabled = computed(() => isCurrentAlbum.value && player.chapter ? player.loading : loading.value || chapterLoading.value || !chapters.value.length || (!hasLockedChapters.value && firstUnlockedIndex.value < 0) || Boolean(album.value?.demo && !demoAudioUrl));
+const isAdminPreview = computed(() => Boolean(pricing.value && (pricing.value.isOpen !== '1' || pricing.value.status !== '0301')));
+const isCurrentChapter = (chapter: ListeningChapter) => isCurrentAlbum.value && String(player.chapter?.id) === String(chapter.id);
+
+function focusChapters() {
+  activeTab.value = 'chapters';
+  chapterList.value?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  chapterList.value?.focus({ preventScroll: true });
+}
+
+function handlePrimaryAction() {
+  if (!album.value || primaryDisabled.value) return;
+  if (isCurrentAlbum.value && player.chapter) { void player.toggle(); return; }
+  if (firstUnlockedIndex.value >= 0) { playChapter(firstUnlockedIndex.value); return; }
+  if (pricing.value?.payType === '0102') { void router.push('/membership'); return; }
+  if (firstLockedChapter.value) purchaseChapter(firstLockedChapter.value);
+}
 
 async function load() {
   const version = ++loadVersion;
@@ -49,6 +96,9 @@ async function load() {
   chapters.value = [];
   error.value = '';
   subscribed.value = false;
+  subscribing.value = false;
+  copied.value = false;
+  clearTimeout(copyTimer);
   pricing.value = null;
   chapterPage.value = 1;
   chapterTotal.value = 0;
@@ -99,84 +149,236 @@ async function loadChapters(page: number) {
 function playChapter(index: number) {
   if (!album.value || chapterLoading.value || loading.value) return;
   const chapter = chapters.value[index];
+  if (!chapter) return;
+  if (chapter.accessState === 'UNAVAILABLE') { library.notify(chapter.accessLabel || '内容暂不可用'); return; }
   if (chapter?.locked) {
-    if (pricing.value?.payType === '0102') { library.notify('可开通 VIP 或使用下方余额购买入口解锁。'); return; }
-    void router.push({ path: '/checkout', query: { itemType: pricing.value?.priceType === '0201' ? '1002' : '1001', itemId: pricing.value?.priceType === '0201' ? chapter.id : album.value.id, albumId: album.value.id } });
+    if (pricing.value?.payType === '0102') { library.notify('可通过列表上方开通 VIP，或使用该声音的余额购买入口解锁。'); return; }
+    purchaseChapter(chapter);
     return;
   }
+  if (isCurrentChapter(chapter)) { void player.toggle(); return; }
   const available = chapters.value.filter(item => !item.locked);
   const position = available.findIndex(item => item.id === chapter?.id);
   if (position >= 0) player.playAlbum(album.value, available, position, album.value.demo ? undefined : { page: chapterPage.value, pageSize: chapterPageSize, pages: chapterPages.value });
 }
 
 async function subscribe() {
-  if (!album.value) return;
+  if (!album.value || subscribing.value) return;
   if (album.value.demo) { library.toggleSaved(album.value); return; }
   if (!localStorage.getItem('token')) { library.loginOpen = true; return; }
   const next = !subscribed.value;
+  const version = loadVersion;
+  const id = album.value.id;
+  subscribing.value = true;
   try {
-    const response = await albumsService.setSubscribeAlbum(Number(album.value.id), next);
+    const response = await albumsService.setSubscribeAlbum(Number(id), next);
+    if (version !== loadVersion || album.value?.id !== id) return;
     subscribed.value = Boolean(response.data);
     library.notify(subscribed.value ? '已订阅专辑' : '已取消订阅');
   }
-  catch (failure) { library.notify(failure instanceof Error ? failure.message : '订阅未完成'); }
+  catch (failure) { if (version === loadVersion) library.notify(failure instanceof Error ? failure.message : '订阅未完成'); }
+  finally { if (version === loadVersion) subscribing.value = false; }
 }
 
 function purchaseChapter(chapter: ListeningChapter) {
-  if (!album.value) return;
+  if (!album.value || chapter.accessState === 'UNAVAILABLE') return;
   void router.push({ path: '/checkout', query: { itemType: pricing.value?.priceType === '0201' ? '1002' : '1001', itemId: pricing.value?.priceType === '0201' ? chapter.id : album.value.id, albumId: album.value.id } });
 }
 
 async function copyLink() {
-  try { await navigator.clipboard.writeText(location.href); library.notify('专辑链接已复制'); }
-  catch { library.notify('当前浏览器暂不支持复制链接'); }
+  const version = loadVersion;
+  try {
+    await navigator.clipboard.writeText(location.href);
+    if (version !== loadVersion) return;
+    copied.value = true;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => { copied.value = false; }, 1800);
+    library.notify('专辑链接已复制');
+  }
+  catch { if (version === loadVersion) library.notify('当前浏览器暂不支持复制链接'); }
 }
 
-watch([() => route.params.id, () => auth.isAuthenticated], () => { activeTab.value = 'chapters'; void load(); }, { immediate: true });
+watch([() => route.params.id, () => auth.profile?.id, () => auth.token], () => { activeTab.value = 'chapters'; void load(); }, { immediate: true });
+onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer); });
 </script>
 
 <template>
-  <div v-if="loading" class="loading-panel"><AppIcon name="LoaderCircle" class="spin" />专辑正在加载…</div>
+  <ContentSkeleton v-if="loading && !album" variant="album" label="正在加载专辑与章节目录" />
   <section v-if="error" class="empty-state"><AppIcon name="BookOpen" :size="38" /><h2>这段声音暂时无法抵达</h2><p>{{ error }}</p><RouterLink class="secondary-button" to="/">返回发现<AppIcon name="ArrowRight" :size="16" /></RouterLink></section>
-  <template v-if="album">
+  <div v-if="album" class="album-page">
     <nav class="breadcrumbs" aria-label="面包屑"><RouterLink to="/">发现</RouterLink><AppIcon name="ChevronRight" :size="13" /><RouterLink to="/categories">{{ album.category || '专辑' }}</RouterLink><AppIcon name="ChevronRight" :size="13" /><span>{{ album.title }}</span></nav>
-    <section class="album-hero"><div class="detail-cover"><img v-if="album.cover" :src="album.cover" :alt="album.title" /><span v-else>{{ album.title }}</span></div><div class="album-overview"><span class="eyebrow">{{ album.demo ? 'DEMO AUDIOBOOK' : 'AUDIOBOOK' }} / {{ album.category }}</span><h1>{{ album.title }}</h1><p class="album-intro">{{ album.description }}</p><div class="album-facts"><span class="creator-avatar"><AppIcon name="User" :size="13" /></span><span>{{ album.creator }}</span><span>·</span><span>{{ album.demo ? '演示专辑' : `${album.count} 个声音` }}</span><span v-if="pricing" class="quiet-tag">{{ pricing.payType === '0101' ? '免费' : pricing.payType === '0102' ? 'VIP 免费' : pricing.priceType === '0201' ? '按集付费' : '整专辑付费' }}</span></div><div class="detail-actions"><button class="primary-button" :disabled="!chapters.length" @click="playChapter(0)"><AppIcon name="Play" :size="19" />{{ album.demo ? '体验播放器' : chapters[0]?.locked ? '解锁收听' : '开始收听' }}</button><button class="secondary-button" :class="{ active: album.demo ? saved : subscribed }" @click="subscribe"><AppIcon :name="(album.demo ? saved : subscribed) ? 'Check' : 'Plus'" :size="18" />{{ album.demo ? saved ? '已加入本地书架' : '加入本地书架' : subscribed ? '已订阅' : '订阅专辑' }}</button><button class="icon-button round-more" aria-label="复制专辑链接" @click="copyLink"><AppIcon name="MoreHorizontal" /></button></div><p v-if="pricing && chapters.some(item => item.locked)" class="soft-note">{{ pricing.payType === '0102' ? '开通有效会员后可收听全部章节。' : `余额购买${pricing.priceType === '0201' ? '单集' : '整专辑'}，原价 ¥${Number(pricing.price).toFixed(2)}；实际金额以结算单为准。` }}</p></div></section>
-    <p v-if="album.demo" class="demo-notice"><AppIcon name="Headphones" :size="16" />本专辑为界面演示。播放器使用公共器乐示例，不是书籍正文；不会产生购买、订阅或服务端记录。</p>
-    <p v-if="pricing && (pricing.isOpen !== '1' || pricing.status !== '0301')" class="soft-note">管理预览 · {{ pricing.isOpen !== '1' ? '专辑未公开' : '专辑审核未通过' }}，普通听众不可访问。</p>
-    <div class="album-detail-grid">
-      <RouterLink v-if="album.creatorId" class="creator-profile-link text-link" :to="`/creator/${album.creatorId}`"><AppIcon name="User" :size="15" />查看 {{ album.creator }} 的主页</RouterLink>
-      <section>
-        <nav class="detail-tabs"><button :class="{ selected: activeTab === 'chapters' }" @click="activeTab = 'chapters'">章节目录<span>{{ chapterTotal }}</span></button><button :class="{ selected: activeTab === 'intro' }" @click="activeTab = 'intro'">专辑介绍</button></nav>
-        <template v-if="activeTab === 'chapters'">
+    <section class="album-hero-banner" aria-labelledby="album-title">
+      <AlbumHeroBackdrop :album-id="album.id" :cover="coverFailed ? '' : album.cover" />
+      <div class="album-hero-inner">
+        <div class="album-hero-cover">
+          <template v-if="album.cover && !coverFailed">
+            <ContentSkeleton v-if="!coverReady" variant="cover" label="正在加载专辑封面" />
+            <img ref="coverImage" :src="album.cover" :alt="album.title" :class="{ 'is-ready': coverReady }" @load="revealCover" @error="failCover" />
+          </template>
+          <div v-else class="album-cover-fallback"><AppIcon name="AudioLines" :size="42" /><span>{{ album.title }}</span></div>
+        </div>
+        <div class="album-hero-copy">
+          <span class="eyebrow">{{ album.demo ? '界面演示' : '专辑' }}<template v-if="album.category"> / {{ album.category }}</template></span>
+          <h1 id="album-title">{{ album.title }}</h1>
+          <p v-if="album.description" class="album-hero-description">{{ album.description }}</p>
+          <div class="album-hero-facts">
+            <RouterLink v-if="album.creatorId" class="album-creator-link" :to="`/creator/${album.creatorId}`"><AppIcon name="User" :size="15" />{{ album.creator }}</RouterLink>
+            <span v-else>{{ album.creator }}</span>
+            <span aria-hidden="true">·</span><span>{{ album.demo ? '演示专辑' : `${album.count} 个声音` }}</span>
+            <span v-if="pricing" class="album-pricing-tag">{{ pricingLabel }}</span>
+          </div>
+          <div class="album-hero-actions">
+            <button class="primary-button" :disabled="primaryDisabled" @click="handlePrimaryAction"><AppIcon :name="isCurrentAlbumPlaying ? 'Pause' : hasLockedChapters && firstUnlockedIndex < 0 ? 'Lock' : 'Play'" :size="19" />{{ primaryLabel }}</button>
+            <button class="secondary-button" :class="{ active: album.demo ? saved : subscribed }" :disabled="subscribing || loading" :aria-pressed="album.demo ? saved : subscribed" @click="subscribe"><AppIcon :name="(album.demo ? saved : subscribed) ? 'Check' : 'Plus'" :size="18" />{{ subscribing ? '正在更新…' : album.demo ? saved ? '已加入本地书架' : '加入本地书架' : subscribed ? '已订阅' : '订阅专辑' }}</button>
+            <button class="icon-button album-share" :aria-label="copied ? '专辑链接已复制' : '复制专辑链接'" :title="copied ? '已复制' : '复制专辑链接'" @click="copyLink"><AppIcon :name="copied ? 'Check' : 'MoreHorizontal'" /></button>
+          </div>
+          <p v-if="pricingSummary" class="album-pricing-summary">{{ pricingSummary }}</p>
+        </div>
+      </div>
+    </section>
+    <p v-if="album.demo" class="demo-notice"><AppIcon name="Headphones" :size="16" />{{ demoAudioUrl ? '本专辑为界面演示，配置的演示音源不是书籍正文。' : '本专辑仅供界面展示，未配置演示音源。' }}收藏仅保存在本地，不产生服务端订阅或购买记录。</p>
+    <p v-if="isAdminPreview" class="soft-note">管理预览 · {{ pricing?.isOpen !== '1' ? '专辑未公开' : '专辑审核未通过' }}，普通听众不可访问。</p>
+    <div class="album-stage-grid">
+      <section ref="chapterList" class="album-main" tabindex="-1" aria-label="专辑内容">
+        <nav class="album-tabs" aria-label="专辑内容切换"><button :class="{ selected: activeTab === 'chapters' }" :aria-pressed="activeTab === 'chapters'" @click="activeTab = 'chapters'">章节目录<span>{{ chapterLoading ? '…' : chapterTotal }}</span></button><button :class="{ selected: activeTab === 'intro' }" :aria-pressed="activeTab === 'intro'" @click="activeTab = 'intro'">专辑介绍</button></nav>
+        <Transition name="album-pane" mode="out-in">
+        <div v-if="activeTab === 'chapters'" key="chapters" class="album-chapters" :aria-busy="chapterLoading">
+          <div v-if="hasLockedChapters && !chapterLoading && !chapterError" class="album-unlock-strip">
+            <AppIcon name="Lock" :size="17" />
+            <p>{{ pricing?.payType === '0102' ? '部分声音需有效会员或余额购买后收听。' : isPerTrack ? '可单独购买喜欢的声音，试听内容仍可直接播放。' : '余额购买专辑后，可收听其中已公开的声音。' }}</p>
+            <div class="album-unlock-links">
+              <RouterLink v-if="pricing?.payType === '0102'" to="/membership">开通 VIP</RouterLink>
+              <button v-if="isPerTrack" @click="focusChapters">选择声音购买</button>
+              <button v-else-if="firstLockedChapter" @click="purchaseChapter(firstLockedChapter)">余额购买专辑</button>
+            </div>
+          </div>
           <p v-if="chapterError" class="error-panel" role="alert">{{ chapterError }} <button @click="loadChapters(requestedChapterPage)">重新加载</button></p>
-          <div class="chapter-table-heading"><span>#</span><span>声音</span><span>{{ album.demo ? '试听' : '时长' }}</span></div>
-          <p v-if="chapterLoading" class="empty-copy" role="status">正在读取章节…</p>
+          <div class="album-track-heading" aria-hidden="true"><span>#</span><span>声音</span><span>时长 / 权限</span></div>
+          <ContentSkeleton v-if="chapterLoading" variant="rows" :count="6" label="正在读取章节" />
           <template v-else>
-            <div v-for="(chapter, index) in chapters" :key="chapter.id">
-            <div class="chapter-row" :class="{ selected: player.chapter?.id === chapter.id }">
-              <button class="chapter-index" :aria-label="`${chapter.locked ? '解锁' : '播放'}${chapter.title}`" @click="playChapter(index)"><span>{{ String((chapterPage - 1) * chapterPageSize + index + 1).padStart(2, '0') }}</span><AppIcon :name="chapter.locked ? 'Lock' : player.chapter?.id === chapter.id && player.playing ? 'AudioLines' : 'Play'" :size="16" /></button>
-              <span><RouterLink class="chapter-title-link" :to="`/track/${chapter.id}`"><strong>{{ chapter.title }}</strong></RouterLink><AccessBadge v-if="!album.demo" :state="chapter.accessState" :label="chapter.accessLabel" :pay-type="pricing?.payType" :price-type="pricing?.priceType" /><small v-else>播放器体验 · 非书籍正文</small><small v-if="chapter.isOpen === '0' || chapter.status && chapter.status !== '0501'">{{ chapter.isOpen === '0' ? '未公开' : '' }} {{ chapter.status && chapter.status !== '0501' ? '审核未通过' : '' }}</small></span>
-              <span class="chapter-duration">{{ chapter.duration ? formatTime(chapter.duration) : '—' }}</span>
-            </div>
-            <div v-if="chapter.locked && pricing?.payType === '0102'" class="vip-unlock-actions">
-              <RouterLink class="text-link" to="/membership">开通 VIP 免费收听</RouterLink>
-              <button class="text-link" @click="purchaseChapter(chapter)">余额购买{{ pricing.priceType === '0201' ? '本曲' : '专辑' }}</button>
-            </div>
+            <div v-for="(chapter, index) in chapters" :key="chapter.id" class="album-track-row" :class="{ 'is-current': isCurrentChapter(chapter), 'is-locked': chapter.locked }">
+              <button class="album-track-index" :disabled="chapter.accessState === 'UNAVAILABLE' || player.loading || Boolean(album.demo && !demoAudioUrl)" :aria-label="`${chapter.accessState === 'UNAVAILABLE' ? '暂不可用' : chapter.locked ? '解锁' : isCurrentChapter(chapter) && player.playing ? '暂停' : '播放'}：${chapter.title}`" @click="playChapter(index)">
+                <span>{{ String((chapterPage - 1) * chapterPageSize + index + 1).padStart(2, '0') }}</span>
+                <AppIcon :name="chapter.locked ? 'Lock' : isCurrentChapter(chapter) && player.playing ? 'Pause' : 'Play'" :size="16" />
+              </button>
+              <div class="album-track-content">
+                <RouterLink class="album-track-title" :to="`/track/${chapter.id}`">{{ chapter.title }}</RouterLink>
+                <div class="album-track-labels"><AccessBadge v-if="!album.demo" :state="chapter.accessState" :label="chapter.accessLabel" :pay-type="pricing?.payType" :price-type="pricing?.priceType" /><small v-else>界面演示 · 非书籍正文</small><small v-if="chapter.isOpen === '0' || chapter.status && chapter.status !== '0501'">{{ chapter.isOpen === '0' ? '未公开' : '' }} {{ chapter.status && chapter.status !== '0501' ? '审核未通过' : '' }}</small></div>
+              </div>
+              <div class="album-track-tail"><span class="album-track-duration">{{ chapter.duration ? formatTime(chapter.duration) : '—' }}</span><button v-if="chapter.locked && chapter.accessState !== 'UNAVAILABLE'" class="album-row-unlock" :aria-label="`余额购买${isPerTrack ? chapter.title : '专辑'}`" @click="purchaseChapter(chapter)">{{ isPerTrack ? '购买本曲' : '购买专辑' }}</button></div>
             </div>
             <p v-if="!chapters.length" class="empty-copy">暂时没有可播放的章节。</p>
           </template>
           <PaginationControls v-if="!album.demo" :page="chapterPage" :page-size="chapterPageSize" :total="chapterTotal" :disabled="chapterLoading || loading" label="个声音" @change="loadChapters" />
-        </template>
-        <div v-else class="long-intro"><h2>关于《{{ album.title }}》</h2><p>{{ album.description }}</p><p v-if="album.demo">这些文字和章节仅用于演示内容平台的页面布局。真实专辑内容将在后端服务接通后加载。</p></div>
+        </div>
+        <div v-else key="intro" class="album-long-intro"><span class="eyebrow">专辑介绍</span><h2>关于《{{ album.title }}》</h2><p>{{ album.description || '创作者尚未补充专辑介绍。' }}</p><p v-if="album.demo">这些文字和章节仅用于演示内容平台的页面布局。</p></div>
+        </Transition>
       </section>
-      <aside class="album-about"><span class="eyebrow">ABOUT THIS ALBUM</span><h2>关于这张专辑</h2><p>{{ album.description }}</p><div class="about-divider"></div><span class="tiny-label">{{ album.demo ? '内容说明' : '创作者' }}</span><p>{{ album.demo ? '演示文字与封面来自本次设计流程。播放、收藏和进度体验仅作用于本地浏览器。' : album.creator }}</p></aside>
+      <aside class="album-info-card" aria-labelledby="album-info-title"><span class="eyebrow">专辑档案</span><h2 id="album-info-title">关于这张专辑</h2><p>{{ album.description || '创作者尚未补充专辑介绍。' }}</p><dl><div><dt>分类</dt><dd>{{ album.category || '暂无分类' }}</dd></div><div><dt>声音</dt><dd>{{ album.count ?? chapterTotal }} 个</dd></div><template v-if="pricing"><div><dt>收听方式</dt><dd>{{ pricingLabel }}</dd></div><div v-if="pricing.payType !== '0101'"><dt>{{ isPerTrack ? '单曲原价' : '专辑原价' }}</dt><dd>¥{{ priceText }}</dd></div></template></dl><RouterLink v-if="album.creatorId" class="album-creator-link" :to="`/creator/${album.creatorId}`"><AppIcon name="User" :size="16" />{{ album.creator }}<AppIcon name="ArrowRight" :size="15" /></RouterLink><p v-else class="album-info-footer">{{ album.demo ? '演示内容仅保存在本地。' : album.creator }}</p></aside>
     </div>
     <section v-if="related.length" class="content-section"><header class="section-heading"><h2>下一段旅程，从这里开始</h2><RouterLink to="/categories">更多好声音<AppIcon name="ArrowRight" :size="16" /></RouterLink></header><div class="album-grid related-grid"><AlbumCard v-for="item in related" :key="item.id" :album="item" compact /></div></section>
-  </template>
+  </div>
 </template>
 
 <style scoped>
-.creator-profile-link{grid-column:1/-1}
-.chapter-index{display:grid;place-items:center;min-height:32px;color:inherit}.chapter-title-link:hover{text-decoration:underline}.chapter-title-link:focus-visible,.chapter-index:focus-visible{outline:2px solid var(--primary);outline-offset:4px}
-.vip-unlock-actions { display: flex; flex-wrap: wrap; gap: 18px; padding: 0 18px 14px 60px; font-size: 12px; }
+.album-page { min-width: 0; }
+.album-hero-banner { position: relative; isolation: isolate; overflow: hidden; border-radius: var(--radius-panel); background: var(--input-bg); }
+.album-hero-inner { position: relative; z-index: 1; display: flex; align-items: flex-end; gap: 30px; padding: clamp(22px, 3vw, 38px); }
+.album-hero-cover { position: relative; flex: 0 0 auto; width: clamp(160px, 19vw, 232px); aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-sm); background: var(--surface-elevated); box-shadow: var(--shadow-card); }
+.album-hero-cover > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--motion-reveal) ease; }
+.album-hero-cover > img.is-ready { opacity: 1; }
+.album-hero-cover :deep(.content-skeleton) { margin: 0; width: 100%; height: 100%; }
+.album-cover-fallback { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 18px; height: 100%; padding: 20px; text-align: center; color: var(--muted); }
+.album-cover-fallback span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; }
+.album-hero-copy { flex: 1; min-width: 0; }
+.album-hero-copy h1 { margin: 12px 0; font-size: clamp(30px, 3.5vw, 54px); font-weight: 800; line-height: 1.12; letter-spacing: -.045em; overflow-wrap: anywhere; }
+.album-hero-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 14px 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
+.album-hero-facts, .album-hero-actions, .album-creator-link { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.album-hero-facts { color: var(--muted); font-size: 12px; }
+.album-creator-link { width: fit-content; max-width: 100%; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.album-creator-link:hover, .album-track-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.album-pricing-tag { padding: 4px 9px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); color: var(--text); background: var(--input-bg); font-size: 11px; }
+.album-hero-actions { margin-top: 24px; gap: 12px; }
+.album-hero-actions .primary-button, .album-hero-actions .secondary-button { min-height: 44px; border-radius: var(--radius-pill); }
+.album-share { flex-shrink: 0; border-radius: var(--radius-round); }
+.album-pricing-summary { margin: 18px 0 0; color: var(--muted); font-size: 12px; line-height: 1.8; }
+.album-stage-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 28px; margin-top: 32px; align-items: start; }
+.album-main { min-width: 0; scroll-margin-top: 90px; }
+.album-main:focus { outline: none; }
+.album-main:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 5px; }
+.album-tabs { display: flex; gap: 24px; margin-bottom: 22px; border-bottom: 1px solid var(--border-subtle); }
+.album-tabs button { display: flex; align-items: center; gap: 8px; padding: 0 0 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 14px; font-weight: 600; }
+.album-tabs button:hover { color: var(--text); }
+.album-tabs button.selected { border-bottom-color: var(--primary); color: var(--text); }
+.album-tabs button span { padding: 2px 7px; border-radius: var(--radius-pill); background: var(--surface-elevated); font-size: 11px; color: var(--muted); }
+.album-unlock-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; padding: 14px 16px; background: var(--surface-elevated); border-radius: var(--radius-md); }
+.album-unlock-strip > svg { flex-shrink: 0; color: var(--muted); }
+.album-unlock-strip p { flex: 1 1 210px; margin: 0; font-size: 12px; color: var(--muted); line-height: 1.7; }
+.album-unlock-links { display: flex; flex-wrap: wrap; gap: 14px; }
+.album-unlock-links a, .album-unlock-links button { padding: 0; border: 0; background: none; color: var(--text); font-size: 12px; font-weight: 600; }
+.album-unlock-links a:hover, .album-unlock-links button:hover { color: var(--primary); }
+.album-track-heading, .album-track-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 14px; align-items: center; }
+.album-track-heading { padding: 0 12px 12px; border-bottom: 1px solid var(--border-subtle); font-size: 11px; color: var(--muted); }
+.album-track-heading > :last-child { text-align: right; }
+.album-track-row { min-height: 72px; padding: 12px; border-radius: var(--radius-sm); transition: background-color var(--motion-hover) ease; }
+.album-track-row:hover, .album-track-row:focus-within { background: var(--surface-elevated); }
+.album-track-row.is-current { background: var(--accent-soft); }
+.album-track-row.is-current .album-track-title, .album-track-row.is-current .album-track-index { color: var(--primary); }
+.album-track-index { display: grid; place-items: center; min-width: 32px; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.album-track-index > * { grid-area: 1 / 1; }
+.album-track-index > svg { opacity: 0; }
+.album-track-row:hover .album-track-index > span, .album-track-row:focus-within .album-track-index > span, .album-track-row.is-current .album-track-index > span { opacity: 0; }
+.album-track-row:hover .album-track-index > svg, .album-track-row:focus-within .album-track-index > svg, .album-track-row.is-current .album-track-index > svg { opacity: 1; }
+.album-track-index:disabled { cursor: not-allowed; }
+.album-track-content { min-width: 0; }
+.album-track-title { display: block; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 14px; font-weight: 600; }
+.album-track-row.is-locked .album-track-title { color: var(--muted); }
+.album-track-labels { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; color: var(--muted); }
+.album-track-labels small { font-size: 10px; }
+.album-track-labels :deep(.access-badge) { border-color: transparent; padding: 2px 5px; border-radius: var(--radius-xs); font-size: 10px; }
+.album-track-tail { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.album-track-duration { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.album-row-unlock { padding: 5px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: transparent; color: var(--muted); font-size: 11px; white-space: nowrap; transition: color var(--motion-hover); }
+.album-row-unlock:hover { color: var(--text); border-color: var(--border-interactive); }
+.album-long-intro { padding: 12px 4px 28px; }
+.album-long-intro h2 { margin: 12px 0 20px; font-size: 22px; overflow-wrap: anywhere; }
+.album-long-intro p { color: var(--muted); font-size: 14px; line-height: 1.95; white-space: pre-wrap; overflow-wrap: anywhere; }
+.album-info-card { position: sticky; top: 84px; min-width: 0; padding: 24px; background: var(--surface-elevated); border-radius: var(--radius-panel); }
+.album-info-card h2 { margin: 12px 0; font-size: 19px; }
+.album-info-card > p { color: var(--muted); font-size: 12px; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
+.album-info-card dl { display: grid; gap: 14px; margin: 22px 0; padding: 20px 0; border-block: 1px solid var(--border-subtle); font-size: 12px; }
+.album-info-card dl > div { display: flex; justify-content: space-between; gap: 18px; }
+.album-info-card dt { color: var(--muted); }
+.album-info-card dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.album-info-card .album-creator-link { font-size: 12px; }
+.album-info-footer { margin-bottom: 0; }
+.album-pane-enter-active, .album-pane-leave-active { transition: opacity var(--motion-view) ease, transform var(--motion-view) ease; }
+.album-pane-enter-from { opacity: 0; transform: translateY(5px); }
+.album-pane-leave-to { opacity: 0; transform: translateY(-5px); }
+.album-page :is(button, a):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
+@media (max-width: 1120px) {
+  .album-stage-grid { grid-template-columns: minmax(0, 1fr); }
+  .album-info-card { position: static; }
+}
+@media (max-width: 720px) {
+  .album-hero-inner { flex-direction: column; align-items: flex-start; gap: 22px; padding: 22px 18px; }
+  .album-hero-cover { width: 156px; }
+  .album-hero-copy { width: 100%; }
+  .album-hero-copy h1 { font-size: clamp(28px, 7vw, 40px); }
+  .album-hero-actions { gap: 8px; }
+  .album-hero-actions .primary-button, .album-hero-actions .secondary-button { padding-inline: 16px; font-size: 12px; }
+  .album-stage-grid { gap: 24px; margin-top: 24px; }
+  .album-track-row, .album-track-heading { grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; padding-inline: 4px; }
+  .album-track-title { font-size: 13px; }
+  .album-track-tail { flex-direction: column; align-items: flex-end; gap: 8px; }
+  .album-info-card { padding: 20px; }
+}
+@media (hover: none) {
+  .album-track-index > span { opacity: 0; }
+  .album-track-index > svg { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .album-pane-enter-active, .album-pane-leave-active, .album-hero-cover > img, .album-track-row, .album-row-unlock { transition: none; }
+  .album-pane-enter-from, .album-pane-leave-to { transform: none; }
+}
 </style>
