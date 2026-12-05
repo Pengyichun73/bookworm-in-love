@@ -16,8 +16,12 @@ const last = computed(() => Math.min(props.total, props.page * props.pageSize));
 </template>
 
 <style scoped>
-.pagination-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; margin: 24px 0; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
-.pagination-controls div { display: flex; align-items: center; gap: 14px; }
-button { border: 1px solid var(--line); border-radius: 7px; padding: 8px 12px; color: var(--text); }
-button:disabled { opacity: .4; cursor: not-allowed; }
+.pagination-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 20px 0; padding-top: 16px; border-top: 1px solid var(--border-default, var(--line)); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pagination-controls div { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+button { border: 1px solid var(--border-default, var(--line)); border-radius: 999px; padding: 7px 14px; font-size: 12px; color: var(--text); background: var(--surface); transition: background-color var(--motion-hover) var(--ease-standard), transform var(--motion-press) var(--ease-press); }
+button:hover:not(:disabled) { background: var(--raised); border-color: var(--border-strong, var(--muted)); }
+button:active:not(:disabled) { transform: scale(.97); }
+button:focus-visible { outline: 2px solid var(--focus-ring, var(--primary)); outline-offset: 3px; }
+button:disabled { opacity: .36; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }
 </style>
