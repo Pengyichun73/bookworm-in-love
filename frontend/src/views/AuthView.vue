@@ -160,18 +160,16 @@ onMounted(() => {
       </div>
 
       <section class="auth-card" aria-labelledby="auth-heading">
-        <div class="auth-tabs" role="tablist" aria-label="登录或注册">
+        <div class="auth-tabs" role="group" aria-label="登录或注册">
           <button
             type="button"
-            role="tab"
-            :aria-selected="mode === 'login'"
+            :aria-pressed="mode === 'login'"
             :class="{ active: mode === 'login' }"
             @click="switchMode('login')"
           >账号登录</button>
           <button
             type="button"
-            role="tab"
-            :aria-selected="mode === 'register'"
+            :aria-pressed="mode === 'register'"
             :class="{ active: mode === 'register' }"
             @click="switchMode('register')"
           >新用户注册</button>
@@ -243,8 +241,8 @@ onMounted(() => {
             </label>
           </template>
 
-          <TurnstileChallenge v-if="!isDemoMode" :key="mode" ref="challenge" :action="mode === 'register' ? 'signup' : 'login'" @token="turnstileToken = $event" />
-          <p v-if="errorMessage" class="error-panel auth-error">{{ errorMessage }}</p>
+          <div v-if="!isDemoMode" class="auth-challenge"><TurnstileChallenge :key="mode" ref="challenge" :action="mode === 'register' ? 'signup' : 'login'" @token="turnstileToken = $event" /></div>
+          <p v-if="errorMessage" class="error-panel auth-error" role="alert">{{ errorMessage }}</p>
 
           <button class="primary-button auth-submit" type="submit" :disabled="auth.loading || isDemoMode || !turnstileToken">
             <span>{{ auth.loading ? '正在提交…' : (mode === 'login' ? '登录恋上听书' : '创建账号并登录') }}</span>
@@ -284,3 +282,12 @@ onMounted(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.auth-page{max-width:1280px;min-width:0;margin:auto;display:grid;gap:26px}.auth-topbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:0}.auth-back-link{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}.auth-service-pill{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border:1px solid var(--border-subtle);border-radius:var(--radius-pill);font-size:10px;color:var(--muted);background:var(--surface-elevated)}.auth-service-pill i{width:5px;height:5px;border-radius:50%;background:var(--primary)}.auth-service-pill i.offline{background:var(--subdued)}
+.auth-split{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:42px;align-items:start;padding:28px 0}.auth-editorial{min-width:0;padding:36px 20px 36px 0;background:radial-gradient(ellipse at 0 0,var(--surface-hover),transparent 70%)}.auth-editorial h1{font-size:clamp(32px,4vw,58px);line-height:1.22;letter-spacing:-.045em;margin:22px 0}.auth-subtitle{font-size:13px;line-height:1.9;color:var(--muted);max-width:420px}.auth-features{display:grid;gap:24px;margin-top:36px}.auth-feature-row{display:flex;align-items:flex-start;gap:14px}.auth-feature-icon{display:grid;place-items:center;width:38px;height:38px;flex-shrink:0;border-radius:var(--radius-md);background:var(--surface-elevated);color:var(--muted)}.auth-feature-row strong{font-size:13px}.auth-feature-row p{font-size:11px;line-height:1.9;color:var(--muted);margin-top:6px}
+.auth-card{min-width:0;padding:28px;border:1px solid var(--border-subtle);border-radius:var(--radius-panel);background:var(--surface-elevated);box-shadow:none}.auth-tabs{display:flex;gap:4px;padding:4px;margin-bottom:24px;border:0;border-radius:var(--radius-pill);background:var(--input-bg)}.auth-tabs button{flex:1;padding:10px;border:0;border-radius:var(--radius-pill);font-size:12px;font-weight:600;background:transparent;color:var(--muted);transition:background-color var(--motion-hover),color var(--motion-hover)}.auth-tabs button.active{background:var(--selected-bg);color:var(--selected-text)}.auth-form{display:grid;gap:18px}.auth-field{display:grid;gap:9px;font-size:12px;color:var(--muted)}.auth-field input{width:100%;min-width:0;min-height:46px;padding:12px 14px;border:1px solid var(--border-default);border-radius:var(--radius-control);background:var(--input-bg);color:var(--text);font-size:13px;transition:background-color var(--motion-hover)}.auth-field input:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--accent-soft)}.auth-password-wrap{position:relative;display:flex;align-items:center}.auth-password-wrap input{padding-right:48px}.auth-eye-btn{position:absolute;right:8px;display:grid;place-items:center;width:34px;height:34px;border:0;background:transparent;color:var(--muted);border-radius:var(--radius-control)}.auth-eye-btn:hover{color:var(--text)}.auth-submit{display:flex;justify-content:space-between;width:100%;min-height:46px;border-radius:var(--radius-pill);gap:12px}.auth-challenge{min-height:90px;min-width:0;max-width:100%;overflow-wrap:anywhere}.auth-challenge :deep(.cf-turnstile),.auth-challenge :deep(iframe){max-width:100%}.auth-error{margin:0;overflow-wrap:anywhere}.auth-demo-note{margin-bottom:20px}
+.auth-divider{display:flex;align-items:center;gap:12px;margin:26px 0 18px;font-size:10px;color:var(--subdued)}.auth-divider:before,.auth-divider:after{content:'';height:1px;flex:1;background:var(--border-subtle)}.oauth-grid{display:grid;grid-template-columns:1fr;gap:10px}.oauth-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px;border:1px solid var(--border-default);border-radius:var(--radius-md);background:var(--input-bg);color:var(--text);transition:background-color var(--motion-hover)}.oauth-card:hover{background:var(--surface-hover)}.oauth-card.unconfigured{opacity:.75}.oauth-name{display:inline-flex;align-items:center;gap:8px;font-size:12px}.oauth-badge{font-size:10px;white-space:nowrap;color:var(--muted)}.oauth-badge.ready{color:var(--primary)}.auth-oauth-note{margin-top:18px;font-size:10px;line-height:1.9;color:var(--subdued);overflow-wrap:anywhere}.auth-oauth-note code{font-size:inherit}.auth-page :is(a,button,input):focus-visible{outline:2px solid var(--focus-ring);outline-offset:4px}
+@media(max-width:1000px){.auth-split{gap:24px}.auth-card{padding:24px}.auth-editorial{padding-top:24px}}@media(max-width:780px){.auth-split{grid-template-columns:1fr;padding:0;gap:22px}.auth-editorial{padding:24px 18px;border-radius:var(--radius-panel)}.auth-editorial h1{font-size:34px;margin:16px 0}.auth-features{display:none}.auth-card{padding:24px 18px}.auth-field input{font-size:16px}.auth-challenge{min-height:90px}}@media(prefers-reduced-motion:reduce){.auth-tabs button,.auth-field input,.oauth-card{transition:none}}
+.auth-submit{scroll-margin-bottom:calc(var(--player) + 100px)}
+</style>
