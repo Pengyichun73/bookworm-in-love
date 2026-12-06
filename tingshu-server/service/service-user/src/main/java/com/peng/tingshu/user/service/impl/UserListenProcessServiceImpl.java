@@ -45,6 +45,16 @@ public class UserListenProcessServiceImpl implements UserListenProcessService {
 
 	@Override
 	public BigDecimal getTrackBreakSecond(Long trackId) {
+		UserListenProcess process = findTrackProgress(trackId);
+		return process == null ? new BigDecimal("0.00") : process.getBreakSecond();
+	}
+
+	@Override
+	public Map<Object, Object> getTrackProgress(Long trackId) {
+		return progressMetadata(findTrackProgress(trackId));
+	}
+
+	private UserListenProcess findTrackProgress(Long trackId) {
 		Long userId = AuthContextHolder.getUserId();
 
 		// 1.构建条件对象
@@ -70,12 +80,7 @@ public class UserListenProcessServiceImpl implements UserListenProcessService {
 		 * 真正的表明：userListenProcess_1（1,101,201,301,1001...） userListenProcess_2（2,102,202,302...）
 		 */
 		String collectionName = MongoUtil.getCollectionName(MongoUtil.MongoCollectionEnum.USER_LISTEN_PROCESS, userId);
-		UserListenProcess userListenProcess = mongoTemplate.findOne(query, UserListenProcess.class, collectionName);
-		if (userListenProcess == null) {
-			// 这个声音以前没有播放过
-			return new BigDecimal("0.00");
-		}
-		return userListenProcess.getBreakSecond();
+		return mongoTemplate.findOne(query, UserListenProcess.class, collectionName);
 	}
 
 	@Override
@@ -174,9 +179,16 @@ public class UserListenProcessServiceImpl implements UserListenProcessService {
 			// 当前用户没有播放过任何声音
 			return null;
 		}
-		Map<Object, Object> map = new HashMap<Object, Object>();
-		map.put("albumId", userListenProcess.getAlbumId());
-		map.put("trackId", userListenProcess.getTrackId());
-		return map;
+		return progressMetadata(userListenProcess);
+	}
+
+	private Map<Object, Object> progressMetadata(UserListenProcess process) {
+		if (process == null) return null;
+		Map<Object, Object> metadata = new HashMap<>();
+		metadata.put("albumId", process.getAlbumId());
+		metadata.put("trackId", process.getTrackId());
+		metadata.put("breakSecond", process.getBreakSecond());
+		metadata.put("updatedAt", process.getUpdateTime() == null ? null : process.getUpdateTime().getTime());
+		return metadata;
 	}
 }

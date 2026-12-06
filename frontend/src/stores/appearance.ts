@@ -7,6 +7,8 @@ export const listeningScenes = [
   { id: 'fluted-glass', name: '长虹折光', caption: '纵向棱镜折光，缓慢穿过夜色', color: '#3f5d5a' },
   { id: 'velvet-drift', name: '丝绒暗褶', caption: '低饱和斜向柔光，如织物般舒展', color: '#5c4b51' },
   { id: 'nocturne-grain', name: '暗房胶片', caption: '细腻胶片颗粒，留一处安静阅读', color: '#3b4252' },
+  { id: 'vinyl-turntable', name: '黑胶唱片', caption: '唱片刻纹与中心封面，转动只随当前收听', color: '#4c554b' },
+  { id: 'gallery-frame', name: '装框画廊', caption: '窄框、留白与展墙侧光，静静陈列真实封面', color: '#665b4e' },
 ] as const;
 
 export type ListeningScene = typeof listeningScenes[number]['id'];

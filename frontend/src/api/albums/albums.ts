@@ -1,4 +1,5 @@
 import Service from "../../utils/request"
+import type { RequestSession } from '../../utils/request'
 import {
   AlbumDetailInterface,
   AlbumInfoInterface,
@@ -16,10 +17,11 @@ import {
   WorksInfoPageInterface,
   ProcessParams
 } from "../albums/interfaces"
+import type { ListeningProgressMetadata } from './interfaces'
 
 class CateGory extends Service {
-  getTrackDetail(id: number) {
-    return this.get<TrackDetailInterface>({ url: `/api/album/trackInfo/detail/${id}` })
+  getTrackDetail(id: number, options: { session?: RequestSession; signal?: AbortSignal } = {}) {
+    return this.get<TrackDetailInterface>({ url: `/api/album/trackInfo/detail/${id}`, ...options })
   }
   getPurchases(page: number, size: number) {
     return this.get<PageResponseInterface<{ itemType: string; albumId: number; itemId: number; orderNo: string; purchasedAt: string; title: string; available: boolean }[]>>({
@@ -56,9 +58,10 @@ class CateGory extends Service {
    * @return {*}
    * @docs http://139.198.163.91:8501/doc.html
    */
-  getAlbumInfo(id: number) {
+  getAlbumInfo(id: number, options: { session?: RequestSession; signal?: AbortSignal } = {}) {
     return this.get<AlbumInfoInterface>({
       url: `/api/album/albumInfo/getAlbumInfo/${id}`,
+      ...options,
     })
   }
   /**
@@ -78,15 +81,18 @@ class CateGory extends Service {
    * @return {*}
    * @docs http://139.198.163.91:8501/doc.html
    */
-  getTrackInfo(id: number) {
+  getTrackInfo(id: number, options: { session?: RequestSession; signal?: AbortSignal } = {}) {
     return this.get<TrackInfoInterface>({
       url: `/api/album/trackInfo/getTrackInfo/${id}`,
+      ...options,
     })
   }
 
-  getPlayback(id: number) {
+  getPlayback(id: number, signal?: AbortSignal, session?: RequestSession) {
     return this.get<{ trackId: number; mediaUrl: string; mediaDuration: number }>({
       url: `/api/album/trackInfo/play/${id}`,
+      signal,
+      session,
     })
   }
   /**
@@ -126,10 +132,11 @@ class CateGory extends Service {
    * @param {TrackInfoInterface} trackInfo
    * @return {*}
    */
-  addTrackInfo(trackInfo: TrackInfoInterface) {
+  addTrackInfo(trackInfo: TrackInfoInterface, signal?: AbortSignal) {
     return this.post<number>({
       url: `/api/album/trackInfo/saveTrackInfo`,
       data: trackInfo,
+      signal,
     })
   }
   /**
@@ -148,10 +155,11 @@ class CateGory extends Service {
    * @param {WorksInfoPageInterface} trackListInfoPage
    * @return {*}
    */
-  getTrackList(trackListInfoPage:WorksInfoPageInterface) {
+  getTrackList(trackListInfoPage:WorksInfoPageInterface, options: { session?: RequestSession; signal?: AbortSignal } = {}) {
     return this.post<PageResponseInterface<TrackInfoListInterface[]>>({
       url: `/api/album/trackInfo/findUserTrackPage/${trackListInfoPage.page}/${trackListInfoPage.limit}`,
-      data:trackListInfoPage
+      data:trackListInfoPage,
+      ...options,
     })
   }
   /**
@@ -169,9 +177,10 @@ class CateGory extends Service {
    * @param {QueryTrackInterface} trackListInfoPage
    * @return {*}
    */
-  getAlbumTrackList(trackListInfoPage:QueryTrackInterface) {
+  getAlbumTrackList(trackListInfoPage:QueryTrackInterface, signal?: AbortSignal) {
     return this.get<PageResponseInterface<TrackInterface[]>>({
       url: `/api/album/trackInfo/findAlbumTrackPage/${trackListInfoPage.albumId}/${trackListInfoPage.page}/${trackListInfoPage.limit}`,
+      signal,
     })
   }
 
@@ -267,9 +276,10 @@ getTrackStaVo(trackId: number) {
    * @description: 获取最近的一次播放历史
    * @returns {*}
    */
-  getLatelyTrack() {
-    return this.get({
-      url: '/api/user/userListenProcess/getLatelyTrack'
+  getLatelyTrack(options: { session?: RequestSession; signal?: AbortSignal } = {}) {
+    return this.get<ListeningProgressMetadata | null>({
+      url: '/api/user/userListenProcess/getLatelyTrack',
+      ...options,
     })
   }
 
@@ -277,9 +287,12 @@ getTrackStaVo(trackId: number) {
    * @description: 更新播放进度
    * @returns {*}
    */
-  updateListenProcess(data: ProcessParams) {
+  updateListenProcess(data: ProcessParams, keepalive = false, options: { session?: RequestSession; signal?: AbortSignal } = {}) {
     return this.post({
       url: '/api/user/userListenProcess/updateListenProcess',
+      keepalive,
+      session: options.session,
+      signal: options.signal,
       data,
       loading:false
     })
@@ -290,8 +303,16 @@ getTrackStaVo(trackId: number) {
    * @returns {*}
    */
   getTrackBreakSecond(trackId: number) {
-    return this.get({
+    return this.get<number>({
       url: `/api/user/userListenProcess/getTrackBreakSecond/${trackId}`,
+    })
+  }
+
+  getTrackProgress(trackId: number, options: { session?: RequestSession; signal?: AbortSignal } = {}) {
+    return this.get<ListeningProgressMetadata | null>({
+      url: `/api/user/userListenProcess/getTrackBreakSecond/${trackId}`,
+      data: { includeMetadata: true },
+      ...options,
     })
   }
 

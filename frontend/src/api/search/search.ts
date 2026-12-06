@@ -20,10 +20,11 @@ class CateGory extends Service {
    * @param {string} keyword 搜索关键字
    * @return {*}
    */
-  getSearchSuggestions(keyword: string) {
+  getSearchSuggestions(keyword: string, signal?: AbortSignal) {
     return this.get<string[]>({
       url: `/api/search/albumInfo/completeSuggest/${encodeURIComponent(keyword)}`,
-      loading:false
+      loading:false,
+      signal,
     })
   }
 

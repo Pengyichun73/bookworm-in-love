@@ -3,6 +3,7 @@ package com.peng.tingshu.album.api;
 import com.peng.tingshu.common.minio.service.FileUploadService;
 import com.peng.tingshu.common.login.annotation.TingshuLogin;
 import com.peng.tingshu.common.result.Result;
+import com.peng.tingshu.album.service.CoverPaletteService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
@@ -10,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.multipart.MultipartFile;
 
 @Tag(name = "上传管理接口")
@@ -20,6 +22,9 @@ public class FileUploadApiController {
 
     @Autowired
     private FileUploadService fileUploadService;
+
+    @Autowired
+    private CoverPaletteService coverPaletteService;
 
     @PostMapping("/avatarUpload")
     @TingshuLogin
@@ -35,10 +40,10 @@ public class FileUploadApiController {
     @PostMapping("/fileUpload")
     @TingshuLogin
     @Operation(summary = "文件上传")
-    public Result fileUpload(MultipartFile file) {
+    public Result fileUpload(MultipartFile file, @RequestParam(required = false) String paletteColor) {
         // VPNBmOhtQbRp629d4aae872b694bbdc3da9b522ace5d.jpg
         String picUrl = fileUploadService.fileUploadService(file);
-        log.info("文件地址：{}", picUrl);
+        coverPaletteService.save(file, picUrl, paletteColor);
         return Result.ok(picUrl);
     }
 }

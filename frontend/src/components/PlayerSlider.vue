@@ -1,9 +1,30 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
-const props = withDefaults(defineProps<{ value: number; max: number; label: string; step?: number; disabled?: boolean; commitOnInput?: boolean; resetKey?: string | number; formatValue?: (value: number) => string }>(), { step: .1, disabled: false, commitOnInput: false });
+const props = withDefaults(defineProps<{ value: number; max: number; label: string; step?: number; disabled?: boolean; commitOnInput?: boolean; resetKey?: string | number; formatValue?: (value: number) => string; readLiveValue?: () => number; live?: boolean }>(), { step: .1, disabled: false, commitOnInput: false });
 const emit = defineEmits<{ preview: [value: number | null]; commit: [value: number] }>();
 const input = ref<HTMLInputElement>();
+const root = ref<HTMLElement>();
+let paintFrame = 0;
+function paint() {
+  if (!props.live || !props.readLiveValue || document.hidden) return;
+  if (!interacting.value && input.value && root.value) {
+    const value = clamp(props.readLiveValue());
+    root.value.style.setProperty('--slider-ratio', String(value / maximum.value));
+    input.value.value = String(value);
+    if (props.formatValue) input.value.setAttribute('aria-valuetext', props.formatValue(value));
+  }
+  paintFrame = requestAnimationFrame(paint);
+}
+function restoreDisplay() {
+  const value = displayed.value;
+  root.value?.style.setProperty('--slider-ratio', String(value / maximum.value));
+  if (input.value) {
+    input.value.value = String(value);
+    if (props.formatValue) input.value.setAttribute('aria-valuetext', props.formatValue(value));
+  }
+}
+function startPaint() { cancelAnimationFrame(paintFrame); paint(); }
 const interacting = ref(false);
 const draft = ref(0);
 const maximum = computed(() => Number.isFinite(props.max) && props.max > 0 ? props.max : 1);
@@ -15,9 +36,9 @@ let releaseFrame = 0;
 let lastCommitted: number | undefined;
 
 function begin() {
-  if (disabled.value) return;
+  if (disabled.value || interacting.value) return;
   interacting.value = true;
-  draft.value = clamp(props.value);
+  draft.value = clamp(props.live && props.readLiveValue ? props.readLiveValue() : props.value);
   lastCommitted = undefined;
 }
 
@@ -47,6 +68,7 @@ function cancel() {
   cancelAnimationFrame(releaseFrame);
   interacting.value = false;
   emit('preview', null);
+  restoreDisplay();
 }
 
 function release() {
@@ -56,23 +78,32 @@ function release() {
 function cancelKey(event: KeyboardEvent) {
   if (!interacting.value) return;
   event.preventDefault();
+  event.stopPropagation();
   cancel();
 }
 
 watch([() => props.resetKey, () => props.max, disabled], cancel);
 onMounted(() => {
+  startPaint();
+  document.addEventListener('visibilitychange', startPaint);
   window.addEventListener('pointerup', release);
   window.addEventListener('pointercancel', cancel);
+  window.addEventListener('blur', cancel);
 });
 onBeforeUnmount(() => {
+  cancelAnimationFrame(paintFrame);
+  document.removeEventListener('visibilitychange', startPaint);
   cancelAnimationFrame(releaseFrame);
   window.removeEventListener('pointerup', release);
   window.removeEventListener('pointercancel', cancel);
+  window.removeEventListener('blur', cancel);
+  if (interacting.value) emit('preview', null);
 });
+watch(() => props.live, startPaint);
 </script>
 
 <template>
-  <div class="player-slider" :class="{ 'is-interacting': interacting, 'is-disabled': disabled }" :style="{ '--slider-ratio': ratio }">
+  <div ref="root" class="player-slider" :class="{ 'is-interacting': interacting, 'is-disabled': disabled }" :style="{ '--slider-ratio': ratio }">
     <div class="slider-rail" aria-hidden="true"><span class="slider-fill"></span></div>
     <input ref="input" type="range" min="0" :max="maximum" :step="step" :value="displayed" :disabled="disabled" :aria-label="label" :aria-valuetext="formatValue?.(displayed)" @pointerdown="begin" @input="move" @change="finish" @blur="finish" @keydown.esc="cancelKey" />
   </div>

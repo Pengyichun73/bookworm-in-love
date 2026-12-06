@@ -12,6 +12,10 @@ import AvatarPicker from '../components/AvatarPicker.vue';
 import ListeningAppearanceSettings from '../components/ListeningAppearanceSettings.vue';
 import { resolveMediaUrl } from '../utils/media';
 import ContentSkeleton from '../components/ContentSkeleton.vue';
+import PlaybackSpeedControl from '../components/PlaybackSpeedControl.vue';
+import { playbackSpeeds } from '../utils/playback';
+import SleepTimerControl from '../components/SleepTimerControl.vue';
+import SleepCountdown from '../components/SleepCountdown.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -115,7 +119,17 @@ function changePage(next: number) {
   <div class="account-page">
   <section class="page-heading"><div><span class="eyebrow">MAKE ROOM FOR YOURSELF</span><h1>{{ title }}</h1><p>{{ isSettings ? '让声音，按照你喜欢的方式发生。' : '一段属于你的声音时光。' }}</p></div><span class="quiet-tag">{{ isDemoMode ? '离线体验' : (auth.isAuthenticated ? '已登录网页账号' : '未登录') }}</span></section>
   <ListeningAppearanceSettings v-if="isSettings" />
-  <template v-if="isSettings"><section class="settings-panel"><h2>播放偏好</h2><div class="setting-row"><div><strong>播放倍速</strong><p>适合自己的速度，听得更自在。</p></div><button class="secondary-button" @click="player.cycleSpeed()">{{ player.speed }}×<AppIcon name="ChevronDown" :size="15" /></button></div><div class="setting-row"><div><strong>默认音量</strong><p>仅保存在当前浏览器。</p></div><input aria-label="设置音量" type="range" min="0" max="1" step="0.01" :value="player.volume" @input="player.setVolume(Number(($event.target as HTMLInputElement).value))" /></div><div class="setting-row"><div><strong>定时暂停</strong><p>让好声音陪你入眠。</p></div><button class="secondary-button" @click="player.cycleTimer()">{{ player.timerMinutes ? `${player.timerMinutes} 分钟` : '已关闭' }}</button></div><div class="setting-row"><div><strong>快速搜索</strong><p>在任何页面开始寻找好声音。</p></div><kbd>Ctrl / ⌘ + K</kbd></div></section><section class="settings-panel"><h2>关于此版本</h2><p>恋上听书 Web · Vue 3 + TypeScript</p><p class="soft-note">界面沿用本项目的 Stitch 与 Figma 设计。离线内容不代表真实媒体；演示音源未配置时不提供演示播放。账号、会员与支付以实际服务端状态为准。</p></section></template>
+  <template v-if="isSettings">
+    <section class="settings-panel"><h2>播放偏好</h2>
+      <div class="setting-row"><div><strong>浏览器默认倍速</strong><p>仅此浏览器保存；专辑单独记忆的倍速优先。</p></div><select class="secondary-button" aria-label="浏览器默认播放倍速" :value="player.defaultSpeed" @change="player.setDefaultSpeed(Number(($event.target as HTMLSelectElement).value))"><option v-for="value in playbackSpeeds" :key="value" :value="value">{{ value }}×</option></select></div>
+      <div v-if="player.album" class="setting-row"><div><strong>当前专辑倍速</strong><p>{{ player.album.title }} · {{ player.hasAlbumSpeed ? '使用专辑覆盖' : '跟随浏览器默认' }}</p></div><PlaybackSpeedControl /></div>
+      <div class="setting-row"><div><strong>默认音量</strong><p>仅保存在当前浏览器。</p></div><input aria-label="设置音量" type="range" min="0" max="1" step="0.01" :value="player.volume" @input="player.setVolume(Number(($event.target as HTMLInputElement).value))" /></div>
+      <div class="setting-row"><div><strong>智能回退</strong><p>仅恢复同一声音暂停时生效：暂停 30 秒～5 分钟回退 5 秒，5～30 分钟回退 10 秒，30 分钟及以上回退 30 秒；手动定位不叠加。仅此浏览器记忆。</p></div><button class="secondary-button" :aria-pressed="player.smartResumeEnabled" @click="player.setSmartResume(!player.smartResumeEnabled)">{{ player.smartResumeEnabled ? '已开启' : '已关闭' }}</button></div>
+      <div class="setting-row"><div><strong>睡眠暂停</strong><p>自定义 1～180 分钟，或当前章节结束时暂停。</p><SleepCountdown /></div><SleepTimerControl /></div>
+      <div class="setting-row"><div><strong>快速搜索</strong><p>在任何页面开始寻找好声音。</p></div><kbd>Ctrl / ⌘ + K</kbd></div>
+    </section>
+    <section class="settings-panel"><h2>关于此版本</h2><p>恋上听书 Web · Vue 3 + TypeScript</p><p class="soft-note">界面沿用本项目的 Stitch 与 Figma 设计。离线内容不代表真实媒体；演示音源未配置时不提供演示播放。账号、会员与支付以实际服务端状态为准。</p></section>
+  </template>
   <template v-else-if="route.path === '/settings' && route.query.section === 'account'">
     <section class="profile-banner">
       <span class="avatar large"><img v-if="auth.profile?.avatarUrl && !avatarFailed" :src="resolveMediaUrl(auth.profile.avatarUrl)" alt="个人头像" width="88" height="88" decoding="async" @error="avatarFailed = true" /><AppIcon v-else name="User" :size="36" /></span>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
 import { usePlayerStore } from '../stores/player';
 import { useAuthStore } from '../stores/auth';
 import { albumsService } from '../api';
@@ -12,6 +12,11 @@ import AppIcon from './AppIcon.vue';
 import ListeningBackdrop from './ListeningBackdrop.vue';
 import ContentSkeleton from './ContentSkeleton.vue';
 import { useAppearanceStore, useListeningScene } from '../stores/appearance';
+import { useOverlay } from '../composables/useOverlay';
+import OverlayBackdrop from './OverlayBackdrop.vue';
+import type { LyricsPosterSource } from '../utils/lyricsPoster';
+import type { TranscriptEditorDraft } from './TranscriptEditor.vue';
+const TranscriptEditor = defineAsyncComponent(() => import('./TranscriptEditor.vue'));
 
 const player = usePlayerStore();
 const auth = useAuthStore();
@@ -36,11 +41,21 @@ const source = ref('');
 const rights = ref(false);
 const selected = ref<File | null>(null);
 const sourceName = ref('');
+const publishedRevision = ref<number>();
 const reviewReason = ref('');
+const editorOpen = ref(false);
+const editorLoading = ref(false);
+const editorDraft = ref<TranscriptEditorDraft | null>(null);
+const editorRevisionId = ref<number | ''>('');
+const editorDurationMs = computed(() => Math.trunc(Number(metadata.value?.mediaDuration || 0) * 1000));
+let editorVersion = 0;
+let editorIdentity = '';
+let editorController: AbortController | undefined;
 const previewing = ref(false);
 const coverFailed = ref(false);
 const triggerEl = ref<HTMLButtonElement>();
 const panelEl = ref<HTMLElement>();
+const overlay = useOverlay({ open: () => open.value, close: () => { open.value = false; }, panel: () => panelEl.value, trigger: () => triggerEl.value, initialFocus: () => panelEl.value, modal: 'mobile' });
 const fileEl = ref<HTMLInputElement>();
 const trackId = computed(() => props.trackId ?? (player.album?.demo ? 0 : Number(player.chapter?.id || 0)));
 const appearance = useAppearanceStore();
@@ -54,6 +69,8 @@ const cover = computed(() => metadata.value?.coverUrl || metadata.value?.albumCo
 const creator = computed(() => String(player.album?.id) === String(albumId.value) ? player.album?.creator || '' : '');
 const description = computed(() => metadata.value?.trackIntro || '');
 const duration = computed(() => connected.value && player.duration ? player.duration : metadata.value?.mediaDuration || 0);
+const posterSource = computed<LyricsPosterSource | undefined>(() => !previewing.value && metadata.value?.playable && publishedRevision.value
+  ? { trackId: trackId.value, revisionId: publishedRevision.value, title: title.value, albumTitle: albumTitle.value, sourceName: sourceName.value, cover: coverFailed.value ? '' : cover.value } : undefined);
 const pending = computed(() => revisions.value.filter(item => item.status === 'pending').length);
 const queue = computed(() => connected.value ? player.chapters.slice(player.chapterIndex + 1, player.chapterIndex + 4) : []);
 const labels: Record<string, string> = { pending: '待审核', approved: '已发布', rejected: '已驳回', superseded: '旧版本', withdrawn: '已撤回' };
@@ -81,6 +98,7 @@ async function load() {
   revisions.value = [];
   metadata.value = null;
   sourceName.value = '';
+  publishedRevision.value = undefined;
   canReview.value = false;
   previewing.value = false;
   coverFailed.value = false;
@@ -96,12 +114,14 @@ async function load() {
     if (!valid(request, id)) return;
     cues.value = published.data.cues;
     sourceName.value = published.data.sourceName || '';
+    publishedRevision.value = published.data.available === false ? undefined : published.data.revisionId;
   } catch (failure) {
     if (valid(request, id)) error.value = failure instanceof Error ? failure.message : '字幕暂时无法读取';
   } finally { if (valid(request, id)) loading.value = false; }
 }
 
 watch([trackId, () => auth.token], () => {
+  editorIdentity = ''; editorVersion++; editorController?.abort(); editorLoading.value = false; editorOpen.value = false; editorDraft.value = null; editorRevisionId.value = '';
   generation++;
   lyricsCollapsed.value = false;
   lyricsExpanded.value = false;
@@ -109,19 +129,53 @@ watch([trackId, () => auth.token], () => {
   revisions.value = [];
   metadata.value = null;
   selected.value = null;
+  publishedRevision.value = undefined;
   rights.value = false;
   source.value = '';
   reviewReason.value = '';
   notice.value = '';
   if (fileEl.value) fileEl.value.value = '';
   if (open.value) void load();
-});
-watch(open, async visible => {
-  if (visible) { tab.value = 'listening'; void load(); await nextTick(); panelEl.value?.focus(); }
-  else generation++;
+}, { flush: 'sync' });
+watch(open, visible => {
+  if (visible) { tab.value = 'listening'; void load(); }
+  else { generation++; editorVersion++; editorController?.abort(); editorLoading.value = false; editorOpen.value = false; }
 });
 
-async function close() { open.value = false; await nextTick(); triggerEl.value?.focus(); }
+async function editCopy(kind: 'empty' | 'published' | 'revision', revisionId?: number) {
+  if (!auth.isAuthenticated || !trackId.value || busy.value || editorLoading.value || editorDurationMs.value <= 0) return;
+  if (kind === 'revision' && !revisions.value.some(item => item.id === revisionId)) return;
+  if (editorDraft.value && !window.confirm('替换当前本页字幕编辑副本？服务端版本不会改变。')) return;
+  const id = trackId.value;
+  const request = generation;
+  const version = ++editorVersion;
+  const operation = new AbortController(); editorController = operation; editorLoading.value = true; managementError.value = '';
+  try {
+    let draft: TranscriptEditorDraft = { cues: [], source: '' };
+    if (kind !== 'empty') {
+      const response = kind === 'revision' ? await transcriptsService.preview(revisionId!, operation.signal) : await transcriptsService.published(id, operation.signal);
+      if (!valid(request, id) || version !== editorVersion) return;
+      if (response.data.trackId !== id || !Array.isArray(response.data.cues) || kind === 'published' && response.data.available === false) throw new Error('当前没有可复制的字幕，或版本对应声音不一致。');
+      draft = { cues: response.data.cues.map(cue => ({ ...cue })), source: response.data.sourceName || '' };
+    }
+    if (!valid(request, id) || version !== editorVersion) return;
+    editorIdentity = `${id}:${auth.token}`; editorDraft.value = draft; editorOpen.value = true;
+  } catch (failure) { if (valid(request, id) && version === editorVersion) managementError.value = failure instanceof Error ? failure.message : '字幕副本读取失败'; }
+  finally { if (version === editorVersion) { editorLoading.value = false; editorController = undefined; } }
+}
+
+function editorSubmitted(revisionId: number) {
+  notice.value = `编辑副本已提交为审核版本 #${revisionId}，尚未发布。`;
+  void loadManagement(trackId.value, generation);
+}
+
+function saveEditorDraft(draft: TranscriptEditorDraft) {
+  if (auth.isAuthenticated && editorIdentity === `${trackId.value}:${auth.token}`) editorDraft.value = draft;
+}
+
+onBeforeUnmount(() => { editorIdentity = ''; generation++; editorVersion++; editorController?.abort(); });
+
+function close() { open.value = false; }
 function manage() { tab.value = 'manage'; }
 function selectFile(event: Event) { selected.value = (event.target as HTMLInputElement).files?.[0] || null; }
 
@@ -182,10 +236,11 @@ async function review(id: number, decision: string) {
 </script>
 
 <template>
+  <OverlayBackdrop :visible="open && overlay.modal.value && overlay.blocking.value" :layer="overlay.layer.value" />
   <button ref="triggerEl" class="transcript-toggle" :class="{ active: open }" :aria-expanded="open" :aria-controls="panelId" aria-label="打开歌词字幕侧栏" @click="open = !open"><AppIcon name="Mic" :size="15" /><span>{{ triggerLabel }}</span></button>
   <Teleport to="body">
     <Transition name="transcript-slide">
-      <aside v-if="open" :id="panelId" ref="panelEl" class="transcript-panel" role="dialog" :aria-labelledby="`${panelId}-heading`" tabindex="-1" @keydown.esc.stop="close">
+      <aside v-if="open" :id="panelId" ref="panelEl" class="transcript-panel" :style="overlay.style.value" role="dialog" :aria-modal="overlay.modal.value || undefined" :aria-labelledby="`${panelId}-heading`" tabindex="-1">
         <header class="transcript-header"><div><span class="sidebar-eyebrow">{{ connected && player.playing ? 'NOW PLAYING' : 'YOUR LISTENING SPACE' }}</span><strong :id="`${panelId}-heading`">{{ tab === 'manage' ? '字幕管理' : '歌词与字幕' }}</strong></div><RouterLink v-if="trackId" class="sidebar-icon" :to="`/track/${trackId}`" aria-label="打开完整声音页" title="打开声音详情" @click="close"><AppIcon name="ArrowUpRight" :size="18" /></RouterLink><button class="sidebar-icon" aria-label="关闭字幕侧栏" @click="close"><AppIcon name="X" :size="18" /></button></header>
         <div class="transcript-tabs" role="group" aria-label="字幕面板内容"><button :aria-pressed="tab === 'listening'" @click="tab = 'listening'">正在聆听</button><button :aria-pressed="tab === 'manage'" :disabled="!trackId" @click="manage">字幕管理<span v-if="pending" class="transcript-count">{{ pending }}</span></button></div>
         <div class="transcript-scroll">
@@ -193,11 +248,11 @@ async function review(id: number, decision: string) {
           <template v-if="tab === 'listening'">
             <section class="now-playing-card"><div class="sidebar-cover"><img v-if="cover && !coverFailed" :src="cover" :alt="title" @error="coverFailed = true" /><div v-else class="sidebar-cover-empty"><AppIcon name="AudioLines" :size="60" /><span>把声音留在这里</span></div><span v-if="connected && player.playing" class="sidebar-playing"><AppIcon name="AudioLines" :size="13" />正在播放</span></div><div class="sidebar-track-heading"><div><RouterLink v-if="trackId" :to="`/track/${trackId}`" @click="close"><h2>{{ title }}</h2></RouterLink><h2 v-else>{{ title }}</h2><p>{{ creator || albumTitle || '选一段喜欢的声音，慢慢听。' }}</p></div><button v-if="connected" class="sidebar-round-play" :aria-label="player.playing ? '暂停当前声音' : '继续播放当前声音'" @click="player.toggle"><AppIcon :name="player.loading ? 'LoaderCircle' : player.playing ? 'Pause' : 'Play'" :size="18" :class="{ spin: player.loading }" /></button></div></section>
             <section class="sidebar-lyrics-card" :class="{ 'with-lyrics': cues.length, 'preview-card': previewing, 'lyrics-expanded': lyricsExpanded, 'lyrics-collapsed': lyricsCollapsed }"><header><h3><AppIcon name="Mic" :size="16" />{{ previewing ? '版本预览' : '歌词与字幕' }}</h3><div class="sidebar-lyrics-actions"><button class="sidebar-icon" :aria-expanded="!lyricsCollapsed" :aria-controls="`${panelId}-lyrics`" :aria-label="lyricsCollapsed ? '展开歌词卡片' : '收起歌词卡片'" :title="lyricsCollapsed ? '展开歌词卡片' : '收起歌词卡片'" @click="lyricsCollapsed = !lyricsCollapsed"><AppIcon name="ChevronDown" :size="17" :class="{ 'collapse-chevron': !lyricsCollapsed }" /></button><RouterLink v-if="trackId" class="sidebar-icon" :to="{ path: `/track/${trackId}`, query: { view: 'lyrics' } }" aria-label="在主区域打开已发布歌词" title="在主区域打开已发布歌词" @click="close"><AppIcon name="Maximize2" :size="15" /></RouterLink></div></header>
-              <ListeningBackdrop :scene="scene" :cover="coverFailed ? '' : cover" :motion="appearance.motion" :active="!lyricsCollapsed && tab === 'listening'" lyrics />
+              <ListeningBackdrop :scene="scene" :cover="coverFailed ? '' : cover" :motion="appearance.motion" :active="open && connected && player.playing && !player.loading && !lyricsCollapsed && tab === 'listening'" lyrics />
               <div v-show="!lyricsCollapsed" :id="`${panelId}-lyrics`" class="sidebar-lyrics-content">
               <ContentSkeleton v-if="loading" variant="lyrics" label="正在寻找已发布字幕" />
               <div v-else-if="error" class="sidebar-lyrics-empty" role="alert"><span class="sidebar-empty-icon"><AppIcon name="RotateCw" :size="25" /></span><h4>文字暂时没能抵达</h4><p>{{ error }}</p><button class="sidebar-light-button" @click="load">重新读取</button></div>
-              <template v-else-if="cues.length"><p v-if="previewing" class="sidebar-preview-note">仅供预览，此版本尚不代表当前已发布字幕。<button @click="load">返回已发布版本</button></p><SyncedLyrics :cues="cues" :position="connected ? player.position : 0" :connected="connected" :seekable="connected && player.duration > 0" @seek="player.seek" /><footer class="sidebar-lyrics-footer"><span>{{ sourceName ? `来源：${sourceName}` : '跟随音频时间轴' }}</span><button :aria-expanded="lyricsExpanded" @click="lyricsExpanded = !lyricsExpanded">{{ lyricsExpanded ? '收起' : '展开歌词' }}<AppIcon :name="lyricsExpanded ? 'Minimize2' : 'Maximize2'" :size="12" /></button></footer></template>
+              <template v-else-if="cues.length"><p v-if="previewing" class="sidebar-preview-note">仅供预览，此版本尚不代表当前已发布字幕。<button @click="load">返回已发布版本</button></p><SyncedLyrics :cues="cues" :position="connected ? player.position : 0" :connected="connected" :seekable="connected && player.duration > 0" :poster-source="posterSource" @seek="player.seek" /><footer class="sidebar-lyrics-footer"><span>{{ sourceName ? `来源：${sourceName}` : '跟随音频时间轴' }}</span><button :aria-expanded="lyricsExpanded" @click="lyricsExpanded = !lyricsExpanded">{{ lyricsExpanded ? '收起' : '展开歌词' }}<AppIcon :name="lyricsExpanded ? 'Minimize2' : 'Maximize2'" :size="12" /></button></footer></template>
               <div v-else class="sidebar-lyrics-empty"><span class="sidebar-empty-icon"><AppIcon name="Mic" :size="27" /></span><h4>{{ !trackId ? '先放一段喜欢的声音' : pending ? '字幕正在等候审核' : '这一段，先听声音' }}</h4><p>{{ !trackId ? '开始收听后，封面与字幕会在这里陪着你。' : pending ? '已有字幕提交，审核通过后即可跟随播放滚动。' : '还没有已发布的字幕。先让封面陪你听，也可以为这段声音补上文字。' }}</p><button v-if="trackId" class="sidebar-light-button" @click="manage"><AppIcon :name="pending ? 'ShieldCheck' : 'Plus'" :size="15" />{{ pending ? '查看审核记录' : '添加歌词与字幕' }}</button><RouterLink v-else class="sidebar-light-button" to="/" @click="close">发现好声音<AppIcon name="ArrowUpRight" :size="14" /></RouterLink><small v-if="trackId">LRC / SRT / VTT · 审核后展示</small></div>
               </div>
             </section>
@@ -208,18 +263,23 @@ async function review(id: number, decision: string) {
             <div class="sidebar-manage-intro"><span class="sidebar-empty-icon"><AppIcon name="Upload" :size="24" /></span><h2>让文字跟上声音</h2><p>为《{{ title }}》提交时间轴字幕。<br />审核通过后，所有有收听权限的用户都能看到。</p></div>
             <p v-if="managementError" class="transcript-error" role="alert">{{ managementError }}</p>
             <template v-if="auth.isAuthenticated && trackId">
+              <div class="transcript-editor-entry"><p class="sidebar-muted">编辑本地时间轴副本：打点、偏移、片段试听及导出；仍需提交新版本审核。</p><div class="revision-actions"><button :disabled="busy || editorLoading || editorDurationMs <= 0" @click="editCopy('empty')">新建字幕副本</button><button :disabled="busy || editorLoading || editorDurationMs <= 0" @click="editCopy('published')">复制已发布字幕</button><button v-if="editorDraft" :disabled="busy || editorLoading" @click="editorOpen = true">恢复本页副本</button></div><p v-if="editorLoading" class="sidebar-muted" role="status">正在读取字幕副本…</p><p v-if="editorDurationMs <= 0" class="sidebar-muted">声音详情或服务端时长尚未就绪，暂不能打开编辑器。</p></div>
+              <div v-if="revisions.length" class="transcript-editor-entry"><label class="sidebar-field">复制可访问的审核版本<select v-model="editorRevisionId" :disabled="busy || editorLoading"><option value="">选择版本</option><option v-for="item in revisions" :key="item.id" :value="item.id">#{{ item.id }} · {{ labels[item.status] }}</option></select></label><button class="sidebar-secondary" :disabled="busy || editorLoading || !editorRevisionId || editorDurationMs <= 0" @click="editCopy('revision', Number(editorRevisionId))">打开版本的编辑副本</button></div>
               <form class="transcript-form" @submit.prevent="submit"><label class="sidebar-file-drop"><AppIcon name="Upload" :size="24" /><strong>{{ selected?.name || '选择字幕文件' }}</strong><small>{{ selected ? `${(selected.size / 1024).toFixed(1)} KB` : 'LRC、SRT 或 VTT，最大 1 MB' }}</small><input ref="fileEl" type="file" accept=".lrc,.srt,.vtt" :disabled="busy" @change="selectFile" /></label><label class="sidebar-field">来源说明<input v-model="source" required maxlength="200" placeholder="填写字幕来源或制作说明" :disabled="busy" /></label><label class="sidebar-rights"><input v-model="rights" type="checkbox" required :disabled="busy" /><span>我确认有权提交并在本平台展示这些文字</span></label><button class="sidebar-submit" :disabled="busy || !selected || !rights || !source.trim()"><AppIcon :name="busy ? 'LoaderCircle' : 'Upload'" :size="15" :class="{ spin: busy }" />{{ busy ? '正在处理…' : '提交审核' }}</button></form>
               <section class="sidebar-review-section"><header><h3>{{ canReview ? '审核工作台' : '我的提交' }}</h3><span v-if="!managementLoading">{{ revisions.length }} 个版本</span></header><p v-if="managementLoading" class="sidebar-muted" role="status">正在读取审核记录…</p><button v-else-if="managementError" class="sidebar-secondary" @click="loadManagement(trackId, generation)">重试读取审核记录</button><p v-else-if="!revisions.length" class="sidebar-muted">还没有字幕提交。上传后，可在这里查看审核进度。</p><label v-if="canReview && revisions.length" class="sidebar-field">审核说明<textarea v-model="reviewReason" rows="2" maxlength="500" placeholder="记录音频版本、时间轴与文本核对结论" :disabled="busy" /></label><article v-for="revision in revisions" :key="revision.id" class="transcript-revision"><header><strong>#{{ revision.id }} <small>{{ revision.format.toUpperCase() }}</small></strong><span class="revision-status" :class="revision.status">{{ labels[revision.status] }}</span></header><p>{{ revision.source_name }}</p><small v-if="revision.review_reason" class="revision-reason">{{ revision.review_reason }}</small><div class="revision-actions"><button :disabled="busy || previewLoading" @click="preview(revision.id)"><AppIcon name="Eye" :size="13" />预览</button><template v-if="canReview && revision.status === 'pending'"><button class="approve" :disabled="busy || !reviewReason.trim()" @click="review(revision.id, 'approved')">通过</button><button :disabled="busy || !reviewReason.trim()" @click="review(revision.id, 'rejected')">驳回</button></template><button v-if="canReview && revision.status === 'approved'" :disabled="busy || !reviewReason.trim()" @click="review(revision.id, 'withdrawn')">撤回发布</button></div></article></section>
             </template>
             <div v-else class="sidebar-sign-in"><AppIcon name="Lock" :size="22" /><p>登录后即可提交字幕，并查看自己的审核记录。</p><RouterLink class="sidebar-light-button" to="/login" @click="close">登录账号<AppIcon name="ArrowUpRight" :size="14" /></RouterLink></div>
           </template>
         </div>
+        <TranscriptEditor v-if="editorOpen && editorDraft && auth.isAuthenticated" :track-id="trackId" :title="title" :duration-ms="editorDurationMs" :can-submit="metadata?.playable === true" :draft="editorDraft" @close="editorOpen = false" @change="saveEditorDraft" @submitted="editorSubmitted" />
       </aside>
     </Transition>
   </Teleport>
 </template>
 
 <style scoped>
+.transcript-editor-entry{padding:0 2px 22px}.transcript-editor-entry button{min-height:34px;padding:5px 8px;border:1px solid var(--line);border-radius:8px}
+.transcript-editor-entry select{min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--input-bg);color:var(--text);font:inherit;padding:7px}.transcript-editor-entry select:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
 .sidebar-lyrics-card{position:relative;isolation:isolate;color:#fff}.sidebar-lyrics-card>header,.sidebar-lyrics-content{position:relative;z-index:1}.sidebar-lyrics-card.preview-card{outline:1px solid #d6aa5a80}.sidebar-lyrics-card .sidebar-icon{color:#ffffffb8}.sidebar-lyrics-card .sidebar-icon:hover{background:#ffffff14}
 .sidebar-lyrics-actions{display:flex;align-items:center;gap:3px}.collapse-chevron{transform:rotate(180deg)}.sidebar-lyrics-card.lyrics-collapsed>header{padding-bottom:17px}.sidebar-lyrics-card.lyrics-expanded :deep(.lyrics-reader){height:510px}.sidebar-lyrics-footer>button{display:flex;align-items:center;gap:5px;white-space:nowrap;color:#fff;font-size:11px}.transcript-panel .sidebar-lyrics-card:not(.preview-card){background:var(--lyrics-bg)}
 .transcript-toggle{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--line);border-radius:18px;padding:5px 9px;color:var(--muted);font-size:11px;white-space:nowrap}.transcript-toggle:hover,.transcript-toggle.active{color:var(--primary);border-color:var(--accent-line);background:var(--accent-soft)}
@@ -227,7 +287,7 @@ async function review(id: number, decision: string) {
 .transcript-tabs{display:flex;gap:7px;padding:0 16px 16px;flex-shrink:0}.transcript-tabs>button{display:flex;gap:6px;align-items:center;padding:7px 13px;border-radius:18px;background:var(--surface);color:var(--muted);font-size:11px}.transcript-tabs>button[aria-pressed=true]{background:var(--selected-bg);color:var(--selected-text);font-weight:650}.transcript-count{display:grid;place-items:center;min-width:17px;height:17px;border-radius:50%;font-size:9px;background:var(--primary);color:var(--on-primary)}.transcript-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent;padding:0 16px 20px}
 .sidebar-cover{position:relative;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--surface)}.sidebar-cover>img{width:100%;height:100%;object-fit:cover}.sidebar-cover-empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;color:#ffffff73;background:linear-gradient(145deg,#344c3e,#19271f)}.sidebar-cover-empty>span{font-size:12px;letter-spacing:.12em}.sidebar-playing{position:absolute;bottom:12px;left:12px;display:flex;align-items:center;gap:5px;padding:6px 9px;border-radius:20px;background:var(--surface-overlay);color:var(--primary);font-size:10px}.sidebar-track-heading{display:flex;gap:12px;align-items:center;padding:16px 1px 20px}.sidebar-track-heading>div{min-width:0;flex:1}.sidebar-track-heading h2{font-size:20px;letter-spacing:-.04em;line-height:1.4;overflow-wrap:anywhere}.sidebar-track-heading a:hover{text-decoration:underline}.sidebar-track-heading p{margin-top:7px;font-size:12px;color:var(--muted);line-height:1.6}.sidebar-round-play{display:grid;place-items:center;background:var(--primary);color:var(--on-primary);border-radius:50%;width:36px;height:36px;flex-shrink:0}
 .sidebar-lyrics-card{border-radius:10px;background:linear-gradient(145deg,#254d39,#1a3025);overflow:hidden;margin-bottom:16px}.sidebar-lyrics-card>header,.sidebar-about-card>header,.sidebar-queue-card>header,.sidebar-review-section>header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:17px 18px 0}.sidebar-lyrics-card h3,.sidebar-about-card h3,.sidebar-queue-card h3,.sidebar-review-section h3{display:flex;align-items:center;gap:7px;font-size:13px;letter-spacing:-.01em}.sidebar-pill{font-size:9px;color:#ffffffbf;padding:4px 7px;border:1px solid #ffffff30;border-radius:20px;white-space:nowrap}.sidebar-lyrics-empty{display:flex;flex-direction:column;align-items:flex-start;padding:27px 20px 21px}.sidebar-empty-icon{display:grid;place-items:center;width:47px;height:47px;border-radius:14px;border:1px solid #ffffff25;color:#ffffffe0;background:#ffffff0d}.sidebar-lyrics-empty h4{font-size:22px;font-weight:750;letter-spacing:-.04em;line-height:1.4;margin:19px 0 10px;color:#fff}.sidebar-lyrics-empty>p{font-size:12px;line-height:1.9;color:#ffffffb5;overflow-wrap:anywhere}.sidebar-lyrics-empty>small{display:block;font-size:9px;color:#ffffff86;margin-top:12px}.sidebar-light-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;margin-top:20px;padding:10px 15px;border-radius:22px;background:#fff;color:#15271d;font-size:11px;font-weight:650}.sidebar-light-button:hover{background:#eee;transform:translateY(-1px)}
-.sidebar-lyrics-card :deep(.lyrics-reader){height:320px}.sidebar-lyrics-card :deep(.lyrics-lines){padding-inline:20px;gap:19px}.sidebar-lyrics-card :deep(.lyrics-lines button){font-size:23px}.sidebar-lyrics-card :deep(.lyrics-follow){padding:10px 16px;font-size:9px;min-height:42px}.sidebar-lyrics-footer{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:0 18px 17px;font-size:9px;color:var(--text-secondary)}.sidebar-lyrics-footer>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sidebar-lyrics-footer a{display:flex;align-items:center;gap:3px;white-space:nowrap;color:var(--text-primary)}.sidebar-preview-note{padding:14px 18px 0;font-size:10px;color:var(--text-secondary);line-height:1.8}.sidebar-preview-note button{display:block;text-decoration:underline;margin-top:4px}.preview-card{background:var(--surface-elevated)}
+.sidebar-lyrics-card :deep(.lyrics-reader){height:320px;--lyrics-base-font:23px}.sidebar-lyrics-card :deep(.lyrics-lines){padding-inline:20px;gap:19px}.sidebar-lyrics-card :deep(.lyrics-follow){padding:10px 16px;font-size:9px;min-height:42px}.sidebar-lyrics-footer{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:0 18px 17px;font-size:9px;color:var(--text-secondary)}.sidebar-lyrics-footer>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sidebar-lyrics-footer a{display:flex;align-items:center;gap:3px;white-space:nowrap;color:var(--text-primary)}.sidebar-preview-note{padding:14px 18px 0;font-size:10px;color:var(--text-secondary);line-height:1.8}.sidebar-preview-note button{display:block;text-decoration:underline;margin-top:4px}.preview-card{background:var(--surface-elevated)}
 .sidebar-about-card,.sidebar-queue-card{border-radius:10px;background:var(--surface);margin-bottom:16px;padding-bottom:18px}.sidebar-about-card>header>svg{color:var(--muted)}.sidebar-description{margin:14px 18px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;line-height:1.9;color:var(--muted);max-height:170px;overflow-y:auto}.sidebar-about-card dl{margin:16px 18px 0;display:grid;grid-template-columns:55px minmax(0,1fr);gap:12px;font-size:11px;line-height:1.7}.sidebar-about-card dt{color:var(--muted)}.sidebar-about-card dd{margin:0;overflow-wrap:anywhere}.sidebar-about-card dd>a:hover{text-decoration:underline}.sidebar-about-card dd>a>svg{display:inline;vertical-align:middle;margin-left:5px}.sidebar-queue-card>header{margin-bottom:14px}.sidebar-queue-card header>button{font-size:9px;color:var(--muted)}.sidebar-queue-item{display:flex;align-items:center;gap:10px;padding:10px 18px;font-size:11px}.sidebar-queue-item>svg{color:var(--muted);flex-shrink:0}.sidebar-queue-item>span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sidebar-queue-item>small{font-size:9px;color:var(--muted)}.sidebar-queue-item:hover{background:var(--hover)}
 .transcript-notice{display:flex;align-items:flex-start;gap:7px;padding:12px;border-radius:8px;background:var(--success-bg);color:var(--success-text);font-size:11px;line-height:1.8;margin-bottom:14px}.transcript-notice>svg{flex-shrink:0;margin-top:2px}.sidebar-manage-intro{padding:20px 8px 24px}.sidebar-manage-intro h2{font-size:24px;letter-spacing:-.04em;margin:20px 0 10px}.sidebar-manage-intro p{color:var(--muted);font-size:11px;line-height:1.9;overflow-wrap:anywhere}.transcript-form{display:grid;gap:18px;padding:0 2px 24px}.sidebar-file-drop{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:11px;border:1px dashed var(--line);border-radius:10px;min-height:145px;padding:20px;background:var(--surface);cursor:pointer}.sidebar-file-drop:hover{border-color:var(--primary)}.sidebar-file-drop>svg{color:var(--primary)}.sidebar-file-drop>strong{font-size:12px;max-width:100%;overflow-wrap:anywhere;text-align:center}.sidebar-file-drop>small{font-size:10px;color:var(--muted)}.sidebar-file-drop input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.sidebar-file-drop:focus-within{outline:2px solid var(--focus-ring);outline-offset:3px}.sidebar-field{display:grid;gap:8px;font-size:11px;line-height:1.7}.sidebar-field>input,.sidebar-field>textarea{width:100%;padding:10px 11px;border:1px solid var(--line);border-radius:7px;background:var(--input-bg);color:var(--text);font:inherit;font-size:11px}.sidebar-field>textarea{resize:vertical;min-height:70px}.sidebar-rights{display:flex;align-items:flex-start;gap:9px;font-size:10px;color:var(--muted);line-height:1.8}.sidebar-rights>input{accent-color:var(--primary);margin-top:3px;flex-shrink:0}.sidebar-submit{display:flex;align-items:center;justify-content:center;gap:7px;border-radius:22px;padding:12px;background:var(--primary);color:var(--on-primary);font-size:12px;font-weight:650}.sidebar-submit:disabled{opacity:.4;cursor:default}.sidebar-review-section{border-top:1px solid var(--line);padding-top:19px}.sidebar-review-section>header{padding:0 0 18px}.sidebar-review-section>header>span{font-size:10px;color:var(--muted)}.sidebar-review-section>.sidebar-field{margin:16px 0}.sidebar-muted{font-size:11px;color:var(--muted);line-height:1.9}.transcript-revision{border:1px solid var(--line);background:var(--surface);border-radius:9px;padding:14px;margin-top:12px}.transcript-revision>header{display:flex;align-items:center;justify-content:space-between;gap:9px}.transcript-revision strong{font-size:12px}.transcript-revision strong>small{font-size:9px;font-weight:400;color:var(--muted);margin-left:4px}.revision-status{padding:4px 7px;border-radius:12px;background:var(--raised);font-size:9px;color:var(--muted)}.revision-status.pending{background:var(--warning-bg);color:var(--warning)}.revision-status.approved{background:var(--success-bg);color:var(--success-text)}.transcript-revision>p{font-size:11px;color:var(--muted);line-height:1.8;margin-top:12px;overflow-wrap:anywhere}.revision-reason{display:block;font-size:10px;color:var(--muted);margin-top:7px;line-height:1.8}.revision-actions{display:flex;flex-wrap:wrap;gap:14px;margin-top:13px}.revision-actions>button{display:flex;align-items:center;gap:4px;font-size:10px;color:var(--muted)}.revision-actions>button.approve{color:var(--primary)}.revision-actions>button:disabled{opacity:.4;cursor:default}.sidebar-secondary{font-size:11px;color:var(--primary);padding:8px 0}.transcript-error{font-size:11px;line-height:1.8;overflow-wrap:anywhere;color:var(--danger);padding:12px;border-radius:8px;background:var(--danger-bg);margin-bottom:16px}.sidebar-sign-in{padding:30px 14px;text-align:center;border:1px solid var(--line);border-radius:10px;background:var(--surface)}.sidebar-sign-in>svg{color:var(--muted)}.sidebar-sign-in>p{font-size:12px;color:var(--muted);line-height:1.8;margin-top:16px}.transcript-panel button:focus-visible,.transcript-panel a:focus-visible,.transcript-toggle:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
 .transcript-slide-enter-active,.transcript-slide-leave-active{transition:transform var(--motion-panel) var(--ease-out-expo),opacity var(--motion-panel) var(--ease-out-expo);will-change:transform,opacity}.transcript-slide-enter-from,.transcript-slide-leave-to{transform:translate3d(20px,0,0);opacity:0}.transcript-slide-leave-active{pointer-events:none}

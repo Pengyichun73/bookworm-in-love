@@ -1,0 +1,57 @@
+import { computed, onMounted, onScopeDispose, ref, watch, type Ref } from 'vue';
+import { readLocal, saveLocal } from '../utils/storage';
+
+export function useSidebarResize(collapsed: Ref<boolean>) {
+  const saved = readLocal<number>('bookworm.sidebar-width', 244);
+  const width = ref(Number.isFinite(saved) ? Math.max(180, Math.min(360, saved)) : 244);
+  const originalWidth = document.documentElement.style.getPropertyValue('--sidebar');
+  const desktop = matchMedia('(min-width:721px)');
+  let stop: (() => void) | undefined;
+  function apply() {
+    if (desktop.matches) document.documentElement.style.setProperty('--sidebar', `${collapsed.value ? 88 : width.value}px`);
+    else document.documentElement.style.removeProperty('--sidebar');
+  }
+  function reset() { stop?.(); collapsed.value = false; width.value = 244; saveLocal('bookworm.sidebar-width', width.value); apply(); }
+  function resize(event: PointerEvent) {
+    if (!desktop.matches || event.button !== 0) return;
+    event.preventDefault();
+    stop?.();
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== event.pointerId || !desktop.matches) return;
+      collapsed.value = next.clientX < 130;
+      if (!collapsed.value) width.value = Math.max(180, Math.min(360, next.clientX));
+      apply();
+    };
+    stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      window.removeEventListener('blur', finish);
+    };
+    const finish = () => { stop?.(); saveLocal('bookworm.sidebar-width', width.value); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish, { once: true });
+    window.addEventListener('pointercancel', finish, { once: true });
+    window.addEventListener('blur', finish, { once: true });
+  }
+  function keyboard(event: KeyboardEvent) {
+    if (!desktop.matches) return;
+    if (event.key === 'Home') { event.preventDefault(); reset(); }
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'ArrowLeft' && (collapsed.value || width.value <= 180)) collapsed.value = true;
+    else { const base = collapsed.value ? 170 : width.value; collapsed.value = false; width.value = Math.max(180, Math.min(360, base + (event.key === 'ArrowRight' ? 10 : -10))); }
+    saveLocal('bookworm.sidebar-width', width.value);
+    apply();
+  }
+  watch(collapsed, apply);
+  function breakpointChanged() { stop?.(); apply(); }
+  onMounted(() => { apply(); desktop.addEventListener('change', breakpointChanged); });
+  onScopeDispose(() => {
+    stop?.(); desktop.removeEventListener('change', breakpointChanged);
+    if (originalWidth) document.documentElement.style.setProperty('--sidebar', originalWidth);
+    else document.documentElement.style.removeProperty('--sidebar');
+  });
+  return { resize, reset, keyboard, currentWidth: computed(() => collapsed.value ? 88 : width.value) };
+}

@@ -1,4 +1,5 @@
 import Service from '../../utils/request'
+import type { RequestSession } from '../../utils/request'
 import {
   LoginResponseInterface,
   OAuthAuthorizeResponse,
@@ -13,8 +14,8 @@ import {
 } from './interfaces'
 
 class UserApi extends Service {
-  getProfileOverview() {
-    return this.get<ProfileOverview>({ url: '/api/user/profile/overview' })
+  getProfileOverview(options: { session?: RequestSession; signal?: AbortSignal } = {}) {
+    return this.get<ProfileOverview>({ url: '/api/user/profile/overview', ...options })
   }
   getCloudListens(page: number, size: number) {
     return this.get<{ records: ProfileListen[]; total: number; pages: number }>({ url: `/api/user/profile/listens/${page}/${size}` })

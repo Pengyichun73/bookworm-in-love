@@ -8,6 +8,8 @@ import { useContentStore } from '../stores/content';
 import { usePlayerStore } from '../stores/player';
 import AppIcon from './AppIcon.vue';
 import ContentSkeleton from './ContentSkeleton.vue';
+import { useOverlay } from '../composables/useOverlay';
+import OverlayBackdrop from './OverlayBackdrop.vue';
 
 interface Message {
   key: number;
@@ -31,6 +33,8 @@ const messages = ref<Message[]>([]);
 const listEl = ref<HTMLElement>();
 const inputEl = ref<HTMLTextAreaElement>();
 const launchEl = ref<HTMLButtonElement>();
+const panelEl = ref<HTMLElement>();
+const overlay = useOverlay({ open: () => open.value, close: () => { open.value = false; }, panel: () => panelEl.value, trigger: () => launchEl.value, initialFocus: () => inputEl.value, modal: 'mobile', dismissOutside: false });
 const newSession = () => `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const sessionId = ref(newSession());
 let sequence = 0;
@@ -44,11 +48,9 @@ function scrollToBottom() {
   void nextTick(() => { if (listEl.value) listEl.value.scrollTop = listEl.value.scrollHeight; });
 }
 
-async function togglePanel(value: boolean) {
+function togglePanel(value: boolean) {
   open.value = value;
-  await nextTick();
-  if (value) { inputEl.value?.focus(); scrollToBottom(); }
-  else launchEl.value?.focus();
+  if (value) scrollToBottom();
 }
 
 function reset() {
@@ -108,7 +110,7 @@ async function submit(question = input.value.trim(), previous?: Message) {
   } finally {
     sending.value = false;
     scrollToBottom();
-    if (open.value) void nextTick(() => inputEl.value?.focus());
+    if (open.value) void nextTick(() => { if (overlay.top.value) inputEl.value?.focus(); });
   }
 }
 
@@ -143,9 +145,10 @@ function metricLabel(dimension: string) { return ({ playStatNum: '播放', subsc
 </script>
 
 <template>
+  <OverlayBackdrop :visible="open && overlay.modal.value && overlay.blocking.value" :layer="overlay.layer.value" />
   <button ref="launchEl" class="ai-fab" :aria-expanded="open" aria-controls="ai-support-panel" :aria-label="open ? '关闭公开资料助手' : '打开公开资料助手'" @click="togglePanel(!open)"><AppIcon :name="open ? 'X' : 'MessageCircle'" :size="22" /></button>
   <Transition name="ai-drawer">
-    <section v-if="open" id="ai-support-panel" class="ai-panel" role="dialog" aria-labelledby="ai-support-title" @keydown.esc.stop="togglePanel(false)">
+    <section v-if="open" id="ai-support-panel" ref="panelEl" class="ai-panel" :style="overlay.style.value" role="dialog" :aria-modal="overlay.modal.value || undefined" aria-labelledby="ai-support-title">
       <header class="ai-header">
         <span class="ai-mark"><AppIcon name="MessageCircle" :size="20" /></span>
         <div class="ai-heading"><strong id="ai-support-title">公开资料助手</strong><small>排行榜 · 专辑资料 · 审核知识</small></div>

@@ -1,4 +1,4 @@
-import { onScopeDispose, ref, watch } from 'vue';
+import { nextTick, onScopeDispose, ref, watch } from 'vue';
 
 export interface AlbumPalette {
   base: string;
@@ -26,21 +26,34 @@ function rgbToHsl(red: number, green: number, blue: number): [number, number] {
   return [Math.round(hue), Math.round(saturation * 100)];
 }
 
+async function storedPalette(cover: string): Promise<AlbumPalette | undefined> {
+  try {
+    const url = new URL(cover, location.href);
+    if (url.origin !== location.origin || !/^\/media\/tingshu\/[a-f0-9]{32}\.(png|jpe?g|webp|gif)$/i.test(url.pathname)) return;
+    url.pathname += '.palette.json';
+    const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
+    if (!response.ok) return;
+    const value: unknown = await response.json();
+    const hex = (value as { color?: unknown })?.color;
+    if (typeof hex !== 'string' || !/^#[a-f0-9]{6}$/i.test(hex)) return;
+    const [hue, saturation] = rgbToHsl(parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16));
+    const muted = Math.min(saturation * .65, 40);
+    return { base: `hsl(${hue}, ${Math.round(muted * .78)}%, 11%)`, accent: `hsl(${hue}, ${Math.round(muted * 1.15)}%, 25%)`, edge: `hsl(${(hue + 12) % 360}, ${Math.round(muted * .85)}%, 16%)`, isFallback: false };
+  } catch { return; }
+}
+
 function extractPalette(url: string): Promise<AlbumPalette> {
   return new Promise(resolve => {
-    const image = new Image();
-    image.crossOrigin = 'anonymous';
     let settled = false;
     const finish = (result: AlbumPalette) => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
-      image.onload = null;
-      image.onerror = null;
+      document.removeEventListener('load', loaded, true);
       resolve(result);
     };
-    const timeout = setTimeout(() => { finish(defaultPalette); image.src = ''; }, 6000);
-    image.onload = () => {
+    const timeout = setTimeout(() => finish(defaultPalette), 6000);
+    const sample = (image: HTMLImageElement) => {
       try {
         const canvas = document.createElement('canvas');
         canvas.width = 16;
@@ -70,8 +83,16 @@ function extractPalette(url: string): Promise<AlbumPalette> {
         finish({ base: `hsl(${hue}, ${Math.round(muted * .78)}%, 11%)`, accent: `hsl(${hue}, ${Math.round(muted * 1.15)}%, 25%)`, edge: `hsl(${(hue + 12) % 360}, ${Math.round(muted * .85)}%, 16%)`, isFallback: false });
       } catch { finish(defaultPalette); }
     };
-    image.onerror = () => finish(defaultPalette);
-    image.src = url;
+    const expected = new URL(url, location.href).href;
+    const loaded = (event: Event) => {
+      const image = event.target;
+      if (image instanceof HTMLImageElement && (image.currentSrc || image.src) === expected) sample(image);
+    };
+    document.addEventListener('load', loaded, true);
+    void nextTick(() => {
+      const image = [...document.images].find(item => (item.currentSrc || item.src) === expected && item.complete && item.naturalWidth > 0);
+      if (image && !settled) sample(image);
+    });
   });
 }
 
@@ -80,7 +101,11 @@ function requestPalette(key: string, cover: string): Promise<AlbumPalette> {
   if (cached) return Promise.resolve(cached);
   const pending = pendingPalettes.get(key);
   if (pending) return pending;
-  const request = extractPalette(cover).then(result => {
+  const extraction = extractPalette(cover);
+  const request = Promise.any([
+    storedPalette(cover).then(stored => { if (!stored) throw new Error('No stored palette'); return stored; }),
+    extraction.then(sampled => { if (sampled.isFallback) throw new Error('No sampled palette'); return sampled; }),
+  ]).catch(() => defaultPalette).then(result => {
     if (!result.isFallback) {
       if (paletteCache.size >= 64) paletteCache.delete(paletteCache.keys().next().value!);
       paletteCache.set(key, result);

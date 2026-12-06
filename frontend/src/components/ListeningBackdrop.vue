@@ -1,23 +1,20 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed } from 'vue';
 import { listeningScenes, type ListeningScene } from '../stores/appearance';
 import { useAlbumPalette } from '../composables/useAlbumPalette';
+import { useListeningMotion } from '../composables/useListeningMotion';
 
-const props = withDefaults(defineProps<{ scene: ListeningScene; cover?: string; motion?: boolean; active?: boolean; lyrics?: boolean }>(), { cover: '', motion: true, active: true, lyrics: false });
+const props = withDefaults(defineProps<{ scene: ListeningScene; cover?: string; motion?: boolean; active?: boolean; lyrics?: boolean }>(), { cover: '', motion: true, active: false, lyrics: false });
 const palette = useAlbumPalette(() => undefined, () => props.cover);
-const hidden = ref(document.hidden);
-const running = computed(() => props.motion && props.active && !hidden.value);
+const { running } = useListeningMotion(() => props.active, () => props.motion);
 const styleVars = computed(() => {
   const fallback = listeningScenes.find(scene => scene.id === props.scene)!.color;
   return { '--atm-base': palette.value.base, '--atm-accent': palette.value.isFallback ? fallback : palette.value.accent, '--atm-edge': palette.value.isFallback ? `color-mix(in srgb, ${fallback}, #101218 40%)` : palette.value.edge };
 });
-function visibility() { hidden.value = document.hidden; }
-onMounted(() => document.addEventListener('visibilitychange', visibility));
-onBeforeUnmount(() => document.removeEventListener('visibilitychange', visibility));
 </script>
 
 <template>
-  <div class="listening-backdrop" :class="{ 'is-running': running, 'for-lyrics': lyrics, 'motion-disabled': !motion }" :style="styleVars" aria-hidden="true">
+  <div class="listening-backdrop" :class="{ 'is-running': running, 'for-lyrics': lyrics, 'motion-disabled': !running }" :style="styleVars" aria-hidden="true">
     <Transition name="ambience-fade">
       <div :key="scene" class="ambience-scene" :class="`scene-${scene}`">
         <template v-if="scene === 'gallery-mat'">
@@ -34,6 +31,16 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', visibilit
           <div class="velvet-first"></div>
           <div class="velvet-second"></div>
           <div class="ambience-grain"></div>
+        </template>
+        <template v-else-if="scene === 'vinyl-turntable'">
+          <div class="vinyl-room-light"></div>
+          <div class="vinyl-room-rings"></div>
+          <div class="gallery-floor"></div>
+        </template>
+        <template v-else-if="scene === 'gallery-frame'">
+          <div class="gallery-wall-seams"></div>
+          <div class="gallery-exhibit-light"></div>
+          <div class="gallery-floor"></div>
         </template>
         <template v-else>
           <div class="nocturne-halo"></div>
@@ -71,6 +78,15 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', visibilit
 .ambience-fade-enter-active,.ambience-fade-leave-active{transition:opacity .65s ease}
 .ambience-fade-enter-from,.ambience-fade-leave-to{opacity:0}
 .motion-disabled *{transition:none!important}
+.scene-vinyl-turntable{background:color-mix(in srgb,var(--atm-base) 86%,#080a09)}
+.vinyl-room-light{position:absolute;inset:-20%;background:radial-gradient(ellipse at 24% 30%,color-mix(in srgb,var(--atm-accent) 50%,transparent),transparent 65%);animation:vinyl-room-drift 28s ease-in-out infinite alternate paused}
+.vinyl-room-rings{position:absolute;inset:10% -20% -45% 12%;border-radius:50%;opacity:.18;background:repeating-radial-gradient(circle at center,transparent 0 20px,#ffffff12 21px,transparent 22px 42px);transform:rotate(-18deg)}
+.scene-gallery-frame{background:color-mix(in srgb,var(--atm-base) 72%,#27231e)}
+.gallery-wall-seams{position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(33.333% - 1px),#ffffff05 calc(33.333% - 1px) 33.333%)}
+.gallery-exhibit-light{position:absolute;inset:-18%;background:radial-gradient(ellipse at 50% 0%,color-mix(in srgb,var(--atm-accent) 54%,#ffffff14),transparent 68%);animation:gallery-exhibit-breathe 30s ease-in-out infinite alternate paused}
+.is-running .vinyl-room-light,.is-running .gallery-exhibit-light{animation-play-state:running}
+@keyframes vinyl-room-drift{from{transform:translate3d(-2%,1%,0);opacity:.6}to{transform:translate3d(2%,-1%,0);opacity:.9}}
+@keyframes gallery-exhibit-breathe{from{transform:scale(1);opacity:.7}to{transform:scale(1.04);opacity:.9}}
 @keyframes gallery-breathe{from{transform:rotate(-1.5deg) scale(1);opacity:.78}to{transform:rotate(2.1deg) scale(1.04);opacity:.94}}
 @keyframes fluted-pan{from{transform:translate3d(-4%,0,0)}to{transform:translate3d(4%,-2%,0)}}
 @keyframes velvet-first-drift{from{transform:translate3d(-3%,-2%,0) rotate(-1deg)}to{transform:translate3d(3%,2%,0) rotate(1.5deg)}}

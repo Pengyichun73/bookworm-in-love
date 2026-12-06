@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { Transform } from 'node:stream';
 import { businessHeaders, classifyRequest, maximumRequestBytes } from './routes.mjs';
+import { responseCacheControl } from './cache-policy.mjs';
 
 const port = 18750;
 
@@ -26,7 +27,7 @@ http.createServer((request, response) => {
     path: route.originPath + target.search,
     headers: Object.fromEntries(headers),
   }, incoming => {
-    const outgoing = { ...incoming.headers, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
+    const outgoing = { ...incoming.headers, 'cache-control': responseCacheControl(request.method, target.pathname, incoming.statusCode), 'cdn-cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
     delete outgoing['set-cookie'];
     incoming.on('error', () => response.destroy());
     response.writeHead(incoming.statusCode || 502, outgoing);

@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.HashMap;
 
 @Service
 @org.springframework.transaction.annotation.Transactional(readOnly = true, timeout = 5)
@@ -47,9 +48,26 @@ public class PublicCreatorService {
         Long total = jdbc.queryForObject("SELECT COUNT(DISTINCT u.id)" + scope() + filter, Long.class, params.toArray());
         params.add(size);
         params.add((page - 1) * size);
-        var records = jdbc.query(columns() + scope() + filter + " GROUP BY u.id ORDER BY play_count DESC,album_count DESC,u.id ASC LIMIT ? OFFSET ?",
-                (row, index) -> new PublicCreatorVo(row.getLong("id"), row.getString("nickname"), row.getString("avatar_url"), row.getString("intro"),
-                        row.getLong("album_count"), row.getLong("track_count"), row.getLong("play_count")), params.toArray());
+        var pageRows = jdbc.queryForList("SELECT u.id,u.nickname,u.avatar_url,u.intro,COUNT(DISTINCT a.id) AS album_count,"
+                + "COALESCE(SUM(s.play_count),0) AS play_count FROM user_info u JOIN " + catalog + "album_info a ON a.user_id=u.id AND " + VISIBLE
+                + " LEFT JOIN (SELECT album_id,MAX(stat_num) AS play_count FROM " + catalog
+                + "album_stat WHERE stat_type='0401' AND is_deleted=0 GROUP BY album_id) s ON s.album_id=a.id"
+                + " WHERE " + ACTIVE + filter + " GROUP BY u.id ORDER BY play_count DESC,album_count DESC,u.id ASC LIMIT ? OFFSET ?", params.toArray());
+        Map<Long, Long> trackCounts = new HashMap<>();
+        if (!pageRows.isEmpty()) {
+            var identities = pageRows.stream().map(row -> ((Number) row.get("id")).longValue()).toList();
+            String placeholders = String.join(",", java.util.Collections.nCopies(identities.size(), "?"));
+            jdbc.query("SELECT a.user_id,COUNT(*) AS track_count FROM " + catalog + "album_info a JOIN " + catalog
+                    + "track_info t ON t.album_id=a.id AND " + TRACK_VISIBLE + " WHERE " + VISIBLE
+                    + " AND a.user_id IN (" + placeholders + ") GROUP BY a.user_id", row -> {
+                trackCounts.put(row.getLong("user_id"), row.getLong("track_count"));
+            }, identities.toArray());
+        }
+        var records = pageRows.stream().map(row -> {
+            long identity = ((Number) row.get("id")).longValue();
+            return new PublicCreatorVo(identity, (String) row.get("nickname"), (String) row.get("avatar_url"), (String) row.get("intro"),
+                    ((Number) row.get("album_count")).longValue(), trackCounts.getOrDefault(identity, 0L), ((Number) row.get("play_count")).longValue());
+        }).toList();
         return new CreatorPageVo(records, total, page, size, (total + size - 1) / size);
     }
 
@@ -64,16 +82,16 @@ public class PublicCreatorService {
 
     public Map<String, Object> albums(long id, int page, int size) {
         validatePage(page, size);
-        PublicCreatorVo creator = profile(id);
+        long albumCount = publicAlbumCount(id);
         var records = jdbc.queryForList("SELECT a.id,a.album_title AS albumTitle,a.cover_url AS coverUrl,a.album_intro AS albumIntro,"
                 + "a.pay_type AS payType,a.price_type AS priceType,a.create_time AS createTime,"
                 + "(SELECT COUNT(*) FROM " + catalog + "track_info t WHERE t.album_id=a.id AND " + TRACK_VISIBLE + ") AS includeTrackCount FROM "
                 + catalog + "album_info a WHERE a.user_id=? AND " + VISIBLE + " ORDER BY a.create_time DESC,a.id DESC LIMIT ? OFFSET ?", id, size, (page - 1) * size);
-        return Map.of("records", records, "total", creator.albumCount(), "current", page, "size", size, "pages", (creator.albumCount() + size - 1) / size);
+        return Map.of("records", records, "total", albumCount, "current", page, "size", size, "pages", (albumCount + size - 1) / size);
     }
 
     public List<Map<String, Object>> popularTracks(long id) {
-        profile(id);
+        publicAlbumCount(id);
         return jdbc.queryForList("SELECT t.id AS trackId,t.track_title AS trackTitle,t.media_duration AS mediaDuration,"
                 + "COALESCE(NULLIF(t.cover_url,''),a.cover_url) AS coverUrl,a.id AS albumId,a.album_title AS albumTitle,a.pay_type AS payType,"
                 + "a.price_type AS priceType,COALESCE(MAX(s.stat_num),0) AS playCount FROM " + catalog + "track_info t JOIN " + catalog
@@ -84,5 +102,12 @@ public class PublicCreatorService {
 
     private void validatePage(int page, int size) {
         if (page < 1 || size < 1 || size > 50 || (long) page * size > 10000) throw new GuiguException(400, "创作者分页参数无效");
+    }
+
+    private long publicAlbumCount(long id) {
+        if (id <= 0) throw new GuiguException(400, "创作者编号无效");
+        Long count = jdbc.queryForObject("SELECT COUNT(DISTINCT a.id)" + scope() + " AND u.id=?", Long.class, id);
+        if (count == null || count == 0) throw new GuiguException(404, "创作者不存在或暂无公开作品");
+        return count;
     }
 }

@@ -13,6 +13,8 @@ import type { ListeningAlbum } from '../data/catalog';
 import AppIcon from '../components/AppIcon.vue';
 import AlbumCard from '../components/AlbumCard.vue';
 import ContentSkeleton from '../components/ContentSkeleton.vue';
+import PersonalStatisticsScope from '../components/PersonalStatisticsScope.vue';
+import { personalMetricCount, personalMetrics } from '../utils/personalStatistics';
 
 const auth = useAuthStore();
 const library = useLibraryStore();
@@ -24,16 +26,14 @@ const error = ref('');
 const avatarFailed = ref(false);
 const failedCovers = reactive(new Set<string>());
 const resuming = ref<number | null>(null);
+const loadedAt = ref<number | null>(null);
+let overviewController: AbortController | undefined;
+let resumeController: AbortController | undefined;
 let generation = 0;
 const vipActive = computed(() => Boolean(auth.profile?.isVip && auth.profile.vipExpireTime && new Date(auth.profile.vipExpireTime).getTime() > Date.now()));
-const metrics = [
-  { key: 'subscriptions', title: '云端订阅', icon: 'Library', to: '/library?tab=remote' },
-  { key: 'collections', title: '收藏声音', icon: 'Heart', to: '/activity?tab=collections' },
-  { key: 'listeningRecords', title: '播放记录', icon: 'History', to: '/activity?tab=history' },
-  { key: 'purchases', title: '已购内容', icon: 'ShieldCheck', to: '/library?tab=purchases' },
-  { key: 'createdAlbums', title: '创作专辑', icon: 'Mic', to: '/studio' },
-] as const;
+const metrics = personalMetrics;
 const services = [
+  { title: '收听记录报告', subtitle: '账号快照、最近断点与统计覆盖', icon: 'BarChart3', to: '/listening-report' },
   { title: '会员权益', subtitle: '查看有效期与续费方案', icon: 'Headphones', to: '/membership' },
   { title: '我的订单', subtitle: '购买记录与订单状态', icon: 'BookOpen', to: '/orders' },
   { title: '余额钱包', subtitle: '账户余额和消费流水', icon: 'User', to: '/wallet' },
@@ -48,12 +48,14 @@ const works = computed<ListeningAlbum[]>(() => (overview.value?.publishedAlbums 
 
 async function load() {
   const request = ++generation;
+  overviewController?.abort(); resumeController?.abort(); resuming.value = null;
+  const operation = new AbortController(); overviewController = operation; loadedAt.value = null;
   overview.value = null; error.value = ''; loading.value = false; avatarFailed.value = false;
   if (!auth.isAuthenticated || isDemoMode) return;
   loading.value = true;
   try {
-    const response = await user.getProfileOverview();
-    if (request === generation) overview.value = response.data;
+    const response = await user.getProfileOverview({ signal: operation.signal, session: { token: auth.token, refreshToken: localStorage.getItem('refreshToken') || undefined } });
+    if (request === generation) { overview.value = response.data; loadedAt.value = Date.now(); }
   } catch (failure) {
     if (request === generation) error.value = failure instanceof Error ? failure.message : '云端资料暂时无法读取';
   } finally { if (request === generation) loading.value = false; }
@@ -62,9 +64,12 @@ async function load() {
 async function resume(item: ProfileListen) {
   if (!item.available) { library.notify('这段声音当前不可用，保留了你的历史进度。'); return; }
   if (resuming.value !== null) return;
+  const request = generation;
+  const operation = new AbortController(); resumeController = operation;
   resuming.value = item.trackId;
   try {
-    const detail = (await albumsService.getTrackDetail(item.trackId)).data;
+    const detail = (await albumsService.getTrackDetail(item.trackId, { signal: operation.signal, session: { token: auth.token, refreshToken: localStorage.getItem('refreshToken') || undefined } })).data;
+    if (request !== generation || operation.signal.aborted) return;
     if (!detail.playable) { await router.push(`/track/${item.trackId}`); return; }
     if (String(player.chapter?.id) === String(item.trackId)) {
       if (!player.playing) await player.toggle();
@@ -74,13 +79,18 @@ async function resume(item: ProfileListen) {
       cover: resolveMediaUrl(detail.albumCoverUrl || ''), creator: '', category: '', description: detail.albumIntro || '', count: 0, demo: false };
     await player.playAlbum(album, [{ id: item.trackId, title: detail.trackTitle, duration: Number(detail.mediaDuration || 0),
       resumePosition: Math.max(0, Number(item.position || 0)), accessState: detail.accessState, accessLabel: detail.accessLabel }]);
-  } catch (failure) { library.notify(failure instanceof Error ? failure.message : '这段声音暂时无法继续播放'); }
-  finally { resuming.value = null; }
+  } catch (failure) { if (request === generation && !operation.signal.aborted) library.notify(failure instanceof Error ? failure.message : '这段声音暂时无法继续播放'); }
+  finally { if (request === generation) { resuming.value = null; resumeController = undefined; } }
 }
 
+function metricValue(key: keyof ProfileOverview['counts']) {
+  const count = loading.value ? null : personalMetricCount(overview.value, key);
+  return count === null ? '—' : count.toLocaleString('zh-CN');
+}
 function progressRatio(item: ProfileListen) { const position = Number(item.position); const duration = Number(item.duration); return Number.isFinite(position) && Number.isFinite(duration) && duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0; }
-watch([() => auth.token, () => auth.isAuthenticated], load, { immediate: true });
-onBeforeUnmount(() => { generation++; });
+function progressText(value: number | null) { return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? formatTime(value) : '未知'; }
+watch([() => auth.token, () => auth.profile?.id, () => auth.isAuthenticated], load, { immediate: true, flush: 'sync' });
+onBeforeUnmount(() => { generation++; overviewController?.abort(); resumeController?.abort(); });
 </script>
 
 <template>
@@ -94,15 +104,17 @@ onBeforeUnmount(() => { generation++; });
     <template v-else>
       <div v-if="error" class="error-panel" role="alert">{{ error }}<button class="text-link" @click="load">重新读取</button></div>
       <p v-if="overview?.unavailableSections.length" class="soft-note" role="status">部分云端记录暂不可用，未使用零值替代。<button class="text-link" @click="load">重试</button></p>
-      <div class="personal-metrics" :aria-busy="loading"><RouterLink v-for="metric in metrics" :key="metric.key" :to="metric.to"><span><AppIcon :name="metric.icon" :size="16" />{{ metric.title }}</span><strong>{{ loading ? '—' : overview?.counts[metric.key]?.toLocaleString() ?? '—' }}</strong></RouterLink></div>
+      <div class="personal-metrics" :aria-busy="loading"><RouterLink v-for="metric in metrics" :key="metric.key" :to="metric.to"><span><AppIcon :name="metric.icon" :size="16" />{{ metric.title }}</span><strong>{{ metricValue(metric.key) }}</strong></RouterLink></div>
+      <PersonalStatisticsScope :overview="overview" :loaded-at="loadedAt" :loading="loading" />
       <p class="personal-storage-note">本地书架与本机收听历史独立保存；这里展示账号的云端记录。</p>
-      <div class="personal-columns">
+      <p v-if="!overview && !loading" class="soft-note">尚未取得云端资料，不能判断收听记录或作品是否为空。</p>
+      <div v-if="overview || loading" class="personal-columns">
         <div class="personal-main">
           <section class="personal-section"><header><h2>继续收听</h2><button class="text-link" :disabled="loading" @click="load"><AppIcon :name="loading ? 'LoaderCircle' : 'RotateCw'" :size="14" :class="{ spin: loading }" />刷新</button></header>
             <ContentSkeleton v-if="loading" variant="rows" :count="3" label="正在读取云端进度" />
-            <div v-else-if="overview?.unavailableSections.includes('recentListens')" class="personal-section-empty">云端收听记录暂不可用。</div>
+            <div v-else-if="!overview || overview.unavailableSections.includes('recentListens')" class="personal-section-empty">云端收听记录暂不可用或尚未读取。</div>
             <div v-else-if="!overview?.recentListens.length" class="personal-section-empty"><AppIcon name="AudioLines" :size="26" /><p>这里还没有收听记录</p><RouterLink to="/" class="text-link">发现一段好声音<AppIcon name="ArrowRight" :size="14" /></RouterLink></div>
-            <div v-else class="personal-history"><article v-for="item in overview.recentListens" :key="item.trackId"><RouterLink class="personal-listen-cover" :to="`/track/${item.trackId}`"><img v-if="item.coverUrl && !failedCovers.has(item.coverUrl)" :src="resolveMediaUrl(item.coverUrl)" alt="" width="52" height="52" loading="lazy" decoding="async" @error="failedCovers.add(item.coverUrl)" /><AppIcon v-else name="Headphones" :size="22" /></RouterLink><RouterLink class="personal-listen-title" :to="`/track/${item.trackId}`"><strong>{{ item.title }}</strong><small>{{ item.albumTitle }}</small><span v-if="Number(item.duration) > 0" class="personal-progress" aria-hidden="true"><i :style="{ transform: `scaleX(${progressRatio(item)})` }"></i></span></RouterLink><span class="personal-time">{{ formatTime(Number(item.position || 0)) }} / {{ item.duration ? formatTime(Number(item.duration)) : '—' }}</span><button class="personal-resume" :disabled="resuming !== null" :aria-label="`继续收听${item.title}`" @click="resume(item)"><AppIcon :name="resuming === item.trackId ? 'LoaderCircle' : 'Play'" :class="{ spin: resuming === item.trackId }" :size="19" /></button></article></div>
+            <div v-else class="personal-history"><article v-for="item in overview.recentListens" :key="item.trackId"><RouterLink class="personal-listen-cover" :to="`/track/${item.trackId}`"><img v-if="item.coverUrl && !failedCovers.has(item.coverUrl)" :src="resolveMediaUrl(item.coverUrl)" alt="" width="52" height="52" loading="lazy" decoding="async" @error="failedCovers.add(item.coverUrl)" /><AppIcon v-else name="Headphones" :size="22" /></RouterLink><RouterLink class="personal-listen-title" :to="`/track/${item.trackId}`"><strong>{{ item.title }}</strong><small>{{ item.albumTitle }}</small><span v-if="Number(item.duration) > 0 && item.position !== null" class="personal-progress" aria-hidden="true"><i :style="{ transform: `scaleX(${progressRatio(item)})` }"></i></span></RouterLink><span class="personal-time">{{ progressText(item.position) }} / {{ progressText(item.duration) }}</span><button class="personal-resume" :disabled="resuming !== null" :aria-label="`继续收听${item.title}`" @click="resume(item)"><AppIcon :name="resuming === item.trackId ? 'LoaderCircle' : 'Play'" :class="{ spin: resuming === item.trackId }" :size="19" /></button></article></div>
           </section>
           <section class="personal-section"><header><h2>我的公开作品</h2><RouterLink class="text-link" to="/studio">创作中心<AppIcon name="ArrowRight" :size="14" /></RouterLink></header><ContentSkeleton v-if="loading" variant="cards" :count="3" label="正在读取公开作品" /><div v-else-if="overview?.unavailableSections.includes('publishedAlbums')" class="personal-section-empty">作品资料暂不可用。</div><div v-else-if="!works.length" class="personal-section-empty"><AppIcon name="Mic" :size="26" /><p>为自己的声音留个位置</p><RouterLink to="/studio" class="text-link">开始创作<AppIcon name="ArrowRight" :size="14" /></RouterLink></div><div v-else class="personal-works"><AlbumCard v-for="album in works" :key="album.id" :album="album" /></div></section>
         </div>

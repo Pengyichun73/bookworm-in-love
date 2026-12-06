@@ -1,5 +1,9 @@
 # 本地开发：云端中间件 + 本机 Java 与 Vue
 
+## 当前推荐：本机 Docker 应用栈
+
+2026-12-06 已将网关及业务服务（共九个 Java 服务）、SSH 通道、受限代理和 Cloudflare Tunnel 迁入本机 Docker。统一使用 `Deploy-DockerStack.ps1` 发版、`Start-DockerStack.ps1` 手动启动和 `Stop-DockerStack.ps1` 停止，详见 [Docker 应用栈](docker/README.md)。所有容器保持 `restart: "no"`。下文宿主机 Java/Vite 方式保留为开发调试与回退说明，不与 Docker 应用栈并行启动。
+
 ## 显式受邀公网模式
 
 新增的受邀公网模式和动态公网 IP 说明见 `public-access/README.md`。默认本地开发方式仍然保留；公网入口仅由 `Start-PublicAccess.ps1` 显式启动。`Start-CloudTunnel.ps1` 现在每次从现有托管连接查询指定 ECS 的当前公网 IP，不再在查询失败时使用缓存；SSH 使用固定主机别名与既有可信密钥，保持严格校验。

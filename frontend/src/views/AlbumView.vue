@@ -16,6 +16,9 @@ import { useAuthStore } from '../stores/auth';
 import ContentSkeleton from '../components/ContentSkeleton.vue';
 import AlbumHeroBackdrop from '../components/AlbumHeroBackdrop.vue';
 import { useImageReveal } from '../composables/useImageReveal';
+import DetailStickyBar from '../components/DetailStickyBar.vue';
+import ContextMenu from '../components/ContextMenu.vue';
+import { useSubscriptionsStore } from '../stores/subscriptions';
 
 const route = useRoute();
 const router = useRouter();
@@ -37,8 +40,9 @@ const chapterPageSize = 20;
 let loadVersion = 0;
 let chapterVersion = 0;
 const error = ref('');
-const subscribed = ref(false);
-const subscribing = ref(false);
+const subscriptions = useSubscriptionsStore();
+const subscribed = computed(() => Boolean(subscriptions.values[String(album.value?.id)]));
+const subscribing = computed(() => Boolean(subscriptions.pending[String(album.value?.id)]));
 const copied = ref(false);
 const chapterList = ref<HTMLElement | null>(null);
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -95,8 +99,6 @@ async function load() {
   album.value = null;
   chapters.value = [];
   error.value = '';
-  subscribed.value = false;
-  subscribing.value = false;
   copied.value = false;
   clearTimeout(copyTimer);
   pricing.value = null;
@@ -114,14 +116,14 @@ async function load() {
     const info = detail.albumInfo;
     pricing.value = info;
     album.value = { id: info.id, title: info.albumTitle, creator: detail.announcer?.nickname || '创作者资料暂缺', creatorId: detail.announcer?.id, category: detail.baseCategoryView.category1Name, cover: info.coverUrl, description: info.albumIntro, count: info.includeTrackCount, demo: false, payType: info.payType, priceType: info.priceType };
-    if (localStorage.getItem('token')) {
+    const subscription = async () => {
+      if (!auth.isAuthenticated) return;
       try {
-        const subscribeResponse = await albumsService.isSubscribeAlbum(Number(info.id));
-        if (version === loadVersion) subscribed.value = Boolean(subscribeResponse.data);
-      } catch { if (version === loadVersion) subscribed.value = false; }
-    }
+        await subscriptions.load(Number(info.id));
+      } catch { }
+    };
     if (version !== loadVersion) return;
-    await loadChapters(1);
+    await Promise.all([subscription(), loadChapters(1)]);
   } catch (failure) { if (version === loadVersion) error.value = failure instanceof Error ? failure.message : '专辑暂时无法加载'; }
   finally { if (version === loadVersion) loading.value = false; }
 }
@@ -166,18 +168,14 @@ async function subscribe() {
   if (!album.value || subscribing.value) return;
   if (album.value.demo) { library.toggleSaved(album.value); return; }
   if (!localStorage.getItem('token')) { library.loginOpen = true; return; }
-  const next = !subscribed.value;
   const version = loadVersion;
   const id = album.value.id;
-  subscribing.value = true;
   try {
-    const response = await albumsService.setSubscribeAlbum(Number(id), next);
+    await subscriptions.toggle(Number(id));
     if (version !== loadVersion || album.value?.id !== id) return;
-    subscribed.value = Boolean(response.data);
     library.notify(subscribed.value ? '已订阅专辑' : '已取消订阅');
   }
   catch (failure) { if (version === loadVersion) library.notify(failure instanceof Error ? failure.message : '订阅未完成'); }
-  finally { if (version === loadVersion) subscribing.value = false; }
 }
 
 function purchaseChapter(chapter: ListeningChapter) {
@@ -238,6 +236,7 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
     </section>
     <p v-if="album.demo" class="demo-notice"><AppIcon name="Headphones" :size="16" />{{ demoAudioUrl ? '本专辑为界面演示，配置的演示音源不是书籍正文。' : '本专辑仅供界面展示，未配置演示音源。' }}收藏仅保存在本地，不产生服务端订阅或购买记录。</p>
     <p v-if="isAdminPreview" class="soft-note">管理预览 · {{ pricing?.isOpen !== '1' ? '专辑未公开' : '专辑审核未通过' }}，普通听众不可访问。</p>
+    <DetailStickyBar :title="album.title" :playing="isCurrentAlbumPlaying" :disabled="primaryDisabled" @play="handlePrimaryAction" />
     <div class="album-stage-grid">
       <section ref="chapterList" class="album-main" tabindex="-1" aria-label="专辑内容">
         <nav class="album-tabs" aria-label="专辑内容切换"><button :class="{ selected: activeTab === 'chapters' }" :aria-pressed="activeTab === 'chapters'" @click="activeTab = 'chapters'">章节目录<span>{{ chapterLoading ? '…' : chapterTotal }}</span></button><button :class="{ selected: activeTab === 'intro' }" :aria-pressed="activeTab === 'intro'" @click="activeTab = 'intro'">专辑介绍</button></nav>
@@ -256,7 +255,8 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
           <div class="album-track-heading" aria-hidden="true"><span>#</span><span>声音</span><span>时长 / 权限</span></div>
           <ContentSkeleton v-if="chapterLoading" variant="rows" :count="6" label="正在读取章节" />
           <template v-else>
-            <div v-for="(chapter, index) in chapters" :key="chapter.id" class="album-track-row" :class="{ 'is-current': isCurrentChapter(chapter), 'is-locked': chapter.locked }">
+            <ContextMenu v-for="(chapter, index) in chapters" :key="chapter.id" :items="[{ label: '播放', disabled: chapter.locked || player.loading, run: () => playChapter(index) }, { label: '加入队列', disabled: chapter.locked, run: () => player.enqueue(album!, chapter) }, { label: '查看声音', run: () => { router.push(`/track/${chapter.id}`); } }]">
+            <div class="album-track-row" :class="{ 'is-current': isCurrentChapter(chapter), 'is-locked': chapter.locked }">
               <button class="album-track-index" :disabled="chapter.accessState === 'UNAVAILABLE' || player.loading || Boolean(album.demo && !demoAudioUrl)" :aria-label="`${chapter.accessState === 'UNAVAILABLE' ? '暂不可用' : chapter.locked ? '解锁' : isCurrentChapter(chapter) && player.playing ? '暂停' : '播放'}：${chapter.title}`" @click="playChapter(index)">
                 <span>{{ String((chapterPage - 1) * chapterPageSize + index + 1).padStart(2, '0') }}</span>
                 <AppIcon :name="chapter.locked ? 'Lock' : isCurrentChapter(chapter) && player.playing ? 'Pause' : 'Play'" :size="16" />
@@ -266,7 +266,7 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
                 <div class="album-track-labels"><AccessBadge v-if="!album.demo" :state="chapter.accessState" :label="chapter.accessLabel" :pay-type="pricing?.payType" :price-type="pricing?.priceType" /><small v-else>界面演示 · 非书籍正文</small><small v-if="chapter.isOpen === '0' || chapter.status && chapter.status !== '0501'">{{ chapter.isOpen === '0' ? '未公开' : '' }} {{ chapter.status && chapter.status !== '0501' ? '审核未通过' : '' }}</small></div>
               </div>
               <div class="album-track-tail"><span class="album-track-duration">{{ chapter.duration ? formatTime(chapter.duration) : '—' }}</span><button v-if="chapter.locked && chapter.accessState !== 'UNAVAILABLE'" class="album-row-unlock" :aria-label="`余额购买${isPerTrack ? chapter.title : '专辑'}`" @click="purchaseChapter(chapter)">{{ isPerTrack ? '购买本曲' : '购买专辑' }}</button></div>
-            </div>
+            </div></ContextMenu>
             <p v-if="!chapters.length" class="empty-copy">暂时没有可播放的章节。</p>
           </template>
           <PaginationControls v-if="!album.demo" :page="chapterPage" :page-size="chapterPageSize" :total="chapterTotal" :disabled="chapterLoading || loading" label="个声音" @change="loadChapters" />

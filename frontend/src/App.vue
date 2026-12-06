@@ -4,20 +4,27 @@ import { useRoute, useRouter } from 'vue-router';
 import AppIcon from './components/AppIcon.vue';
 import PlayerBar from './components/PlayerBar.vue';
 import AiSupportDrawer from './components/AiSupportDrawer.vue';
+import CommandPalette from './components/CommandPalette.vue';
+import { useCommandsStore } from './stores/commands';
 import { useLibraryStore } from './stores/library';
-import { useContentStore } from './stores/content';
 import { useAuthStore } from './stores/auth';
 import { isDemoMode } from './config';
-import { search } from './api';
-import { creatorsApi } from './api/creators';
+import { getContentSuggestions, type ContentSuggestion } from './utils/contentSuggestions';
+import { isComposingKey, isEditingTarget } from './utils/keyboard';
 import { readLocal, saveLocal } from './utils/storage';
+import { useSidebarResize } from './composables/useSidebarResize';
+import { useOverlay, useOverlayHostStyle, useOverlayNoticeStyle } from './composables/useOverlay';
 
 const route = useRoute();
 const router = useRouter();
 const library = useLibraryStore();
-const content = useContentStore();
 const auth = useAuthStore();
+const commands = useCommandsStore();
+const mainContent = ref<HTMLElement>();
+const mainOverlayStyle = useOverlayHostStyle(() => mainContent.value, false);
+const noticeOverlayStyle = useOverlayNoticeStyle();
 const sidebarCollapsed = ref(readLocal<boolean>('bookworm-sidebar-collapsed', false) === true);
+const { resize: resizeSidebar, reset: resetSidebar, keyboard: sidebarKeyboard, currentWidth: sidebarWidth } = useSidebarResize(sidebarCollapsed);
 watch(sidebarCollapsed, collapsed => {
   document.documentElement.classList.toggle('library-sidebar-collapsed', collapsed);
   saveLocal('bookworm-sidebar-collapsed', collapsed);
@@ -25,33 +32,17 @@ watch(sidebarCollapsed, collapsed => {
 onUnmounted(() => document.documentElement.classList.remove('library-sidebar-collapsed'));
 const viewKey = computed(() => ['/login', '/register'].includes(route.path) ? 'web-auth' : route.matched[0]?.path || route.path);
 const loginDialog = ref<HTMLElement>();
-let loginReturn: HTMLElement | null = null;
-let previousBodyOverflow = '';
-onUnmounted(() => { if (library.loginOpen) document.body.style.overflow = previousBodyOverflow; });
-watch(() => library.loginOpen, async open => {
-  if (open) {
-    loginReturn = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    previousBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    await nextTick();
-    loginDialog.value?.querySelector<HTMLButtonElement>('button')?.focus();
-  } else {
-    document.body.style.overflow = previousBodyOverflow;
-    if (loginReturn?.isConnected) loginReturn.focus();
-  }
+const loginOverlay = useOverlay({
+  open: () => library.loginOpen,
+  close: () => { library.loginOpen = false; },
+  panel: () => loginDialog.value,
+  modal: true,
+  dismissOutside: true,
 });
-function trapLoginFocus(event: KeyboardEvent) {
-  const elements = Array.from(loginDialog.value?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), [tabindex="0"]') || []);
-  const first = elements[0];
-  const last = elements[elements.length - 1];
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-}
 const query = ref('');
 const searchInput = ref<HTMLInputElement>();
 const searchBox = ref<HTMLElement>();
-interface SearchSuggestion { key: string; title: string; path: string; creator: boolean }
-const suggestions = ref<SearchSuggestion[]>([]);
+const suggestions = ref<ContentSuggestion[]>([]);
 const suggestionIndex = ref(-1);
 const suggestionsLoading = ref(false);
 const suggestionsError = ref('');
@@ -60,8 +51,10 @@ const searchFocused = ref(false);
 const composing = ref(false);
 let suggestionsTimer: ReturnType<typeof setTimeout> | undefined;
 let suggestionsVersion = 0;
+let suggestionController: AbortController | undefined;
 const suggestionsOpen = computed(() => !isDemoMode && searchFocused.value && !composing.value && Boolean(query.value.trim())
   && (suggestionsLoading.value || suggestionsReady.value || Boolean(suggestionsError.value)));
+const searchOverlay = useOverlay({ open: () => suggestionsOpen.value, close: closeSuggestions, panel: () => searchBox.value, trigger: () => searchInput.value, autoFocus: false, dismissOutside: true });
 const navigation = [{ label: '发现', to: '/', icon: 'Compass' }, { label: '分类', to: '/categories', icon: 'LayoutGrid' }, { label: '排行榜', to: '/ranking', icon: 'BarChart3' }, { label: '创作者', to: '/creators', icon: 'User' }];
 const personal = [{ label: '我的书架', to: '/library', icon: 'Library' }, { label: '最近收听', to: '/history', icon: 'History' }, { label: '创作中心', to: '/studio', icon: 'Mic' }];
 const mobileNavigation = [...navigation.slice(0, 2), personal[0], { label: '我的', to: '/profile', icon: 'User' }];
@@ -74,6 +67,8 @@ function searchContent() {
 
 function closeSuggestions() {
   clearTimeout(suggestionsTimer);
+  suggestionController?.abort();
+  suggestionController = undefined;
   suggestionsVersion++;
   searchFocused.value = false;
   suggestionsLoading.value = false;
@@ -83,6 +78,8 @@ function closeSuggestions() {
 
 function scheduleSuggestions() {
   clearTimeout(suggestionsTimer);
+  suggestionController?.abort();
+  suggestionController = undefined;
   const version = ++suggestionsVersion;
   suggestions.value = [];
   suggestionIndex.value = -1;
@@ -93,15 +90,12 @@ function scheduleSuggestions() {
   const keyword = query.value.trim();
   suggestionsLoading.value = true;
   suggestionsTimer = setTimeout(async () => {
+    const operation = new AbortController();
+    suggestionController = operation;
     try {
-      const [albumResult, creatorResult] = await Promise.allSettled([search.getSearchSuggestions(keyword), creatorsApi.search(keyword, 1, 4)]);
+      const result = await getContentSuggestions(keyword, operation.signal);
       if (version !== suggestionsVersion || !searchFocused.value) return;
-      if (albumResult.status === 'rejected' && creatorResult.status === 'rejected') throw new Error('搜索建议不可用');
-      const albums = albumResult.status === 'fulfilled' ? [...new Set((Array.isArray(albumResult.value.data) ? albumResult.value.data : []).filter(item => typeof item === 'string' && item.trim()))].slice(0, 6) : [];
-      suggestions.value = [
-        ...albums.map(title => ({ key: `album-${title}`, title, path: `/search?q=${encodeURIComponent(title)}`, creator: false })),
-        ...(creatorResult.status === 'fulfilled' ? creatorResult.value.data.records.map(item => ({ key: `creator-${item.id}`, title: item.nickname, path: `/creator/${item.id}`, creator: true })) : []),
-      ];
+      suggestions.value = result;
       suggestionsReady.value = true;
     } catch {
       if (version === suggestionsVersion) suggestionsError.value = '搜索建议暂不可用，可按回车继续搜索。';
@@ -110,10 +104,10 @@ function scheduleSuggestions() {
 }
 
 function focusSearch() { searchFocused.value = true; scheduleSuggestions(); }
-function chooseSuggestion(value: SearchSuggestion) { closeSuggestions(); void router.push(value.path); }
+function chooseSuggestion(value: ContentSuggestion) { closeSuggestions(); void router.push(value.path); }
 function searchKey(event: KeyboardEvent) {
-  if (event.isComposing || composing.value) return;
-  if (event.key === 'Escape') { event.preventDefault(); closeSuggestions(); return; }
+  if (isComposingKey(event) || composing.value) return;
+  if (event.repeat && event.key === 'Enter') { event.preventDefault(); return; }
   if (suggestionsOpen.value && suggestions.value.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
     event.preventDefault();
     suggestionIndex.value = event.key === 'ArrowDown' ? (suggestionIndex.value + 1) % suggestions.value.length
@@ -122,22 +116,36 @@ function searchKey(event: KeyboardEvent) {
     event.preventDefault(); chooseSuggestion(suggestions.value[suggestionIndex.value]!);
   }
 }
-function outsideSearch(event: PointerEvent) { if (event.target instanceof Node && !searchBox.value?.contains(event.target)) closeSuggestions(); }
 function leaveSearch(event: FocusEvent) { if (!(event.relatedTarget instanceof Node) || !searchBox.value?.contains(event.relatedTarget)) closeSuggestions(); }
 watch(query, scheduleSuggestions);
 
+const unregisterSearchCommand = commands.registerHostCommand('search.focus', async () => {
+  closeSuggestions();
+  await nextTick();
+  searchInput.value?.focus({ preventScroll: true });
+});
+onUnmounted(unregisterSearchCommand);
+function openCommands() { closeSuggestions(); commands.openPalette(); }
+
 function handleKey(event: KeyboardEvent) {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); searchInput.value?.focus(); }
-  if (event.key === 'Escape') { library.loginOpen = false; closeSuggestions(); }
+  if (route.meta.embed || event.defaultPrevented || isComposingKey(event)) return;
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+    if (isEditingTarget(event.target)) return;
+    event.preventDefault();
+    if (!event.repeat) openCommands();
+    return;
+  }
 }
 
 watch(() => route.fullPath, () => {
   document.title = `${String(route.meta.title || '发现')} · 恋上听书`;
   closeSuggestions();
+  commands.closePalette();
   if (route.path === '/search') query.value = String(route.query.q || '');
 }, { immediate: true });
-onMounted(() => { void content.initialize(); void auth.initialize(); window.addEventListener('keydown', handleKey); document.addEventListener('pointerdown', outsideSearch); });
-onUnmounted(() => { closeSuggestions(); window.removeEventListener('keydown', handleKey); document.removeEventListener('pointerdown', outsideSearch); });
+onMounted(() => { void router.isReady().then(() => { if (!route.meta.embed) void auth.initialize(); }); window.addEventListener('keydown', handleKey); });
+watch(() => route.meta.embed, embed => { if (!embed) void auth.initialize(); });
+onUnmounted(() => { closeSuggestions(); window.removeEventListener('keydown', handleKey); });
 
 function openAccountEntry() {
   if (auth.isAuthenticated) {
@@ -160,6 +168,8 @@ async function copyNoticeTrace() {
 </script>
 
 <template>
+  <RouterView v-if="route.meta.embed" />
+  <template v-else>
   <a class="skip-link" href="#main-content">跳至主要内容</a>
   <RouterLink class="brand" to="/" aria-label="恋上听书首页"><span class="brand-mark"><AppIcon name="Headphones" :size="24" /></span><span><strong>恋上听书</strong><small>BOOKWORM AUDIO</small></span></RouterLink>
   <aside id="library-sidebar" class="sidebar">
@@ -179,11 +189,13 @@ async function copyNoticeTrace() {
     </button>
   </aside>
 
-  <header class="topbar">
+  <div class="sidebar-resizer" role="separator" tabindex="0" aria-label="调整侧栏宽度，左右键调整，Home 恢复" aria-orientation="vertical" aria-controls="library-sidebar" :aria-valuenow="sidebarWidth" :aria-valuetext="sidebarCollapsed ? '已折叠为图标侧栏' : `${sidebarWidth} 像素`" :aria-valuemin="88" :aria-valuemax="360" @pointerdown="resizeSidebar" @dblclick="resetSidebar" @keydown="sidebarKeyboard"></div>
+
+  <header class="topbar" :style="suggestionsOpen ? searchOverlay.style.value : undefined">
     <RouterLink class="mobile-brand" to="/"><span class="brand-mark"><AppIcon name="Headphones" :size="20" /></span><strong>恋上听书</strong></RouterLink>
     <div class="history-controls"><button class="icon-button" aria-label="后退" @click="router.back()"><AppIcon name="ArrowLeft" :size="16" /></button><button class="icon-button" aria-label="前进" @click="router.forward()"><AppIcon name="ArrowRight" :size="16" /></button></div>
     <form ref="searchBox" class="global-search" role="search" @submit.prevent="searchContent" @focusout="leaveSearch">
-      <AppIcon name="Search" :size="18" /><input ref="searchInput" v-model="query" role="combobox" aria-label="搜索专辑或创作者" placeholder="搜索专辑或创作者…" aria-autocomplete="list" aria-controls="search-suggestions" :aria-expanded="suggestionsOpen" :aria-activedescendant="suggestionsOpen && suggestionIndex >= 0 ? `search-suggestion-${suggestionIndex}` : undefined" autocomplete="off" @focus="focusSearch" @input="searchFocused = true" @keydown="searchKey" @compositionstart="composing = true; scheduleSuggestions()" @compositionend="composing = false; scheduleSuggestions()" /><kbd>Ctrl K</kbd>
+      <AppIcon name="Search" :size="18" /><input ref="searchInput" v-model="query" role="combobox" aria-label="搜索专辑或创作者" placeholder="搜索专辑或创作者…" aria-autocomplete="list" aria-controls="search-suggestions" :aria-expanded="suggestionsOpen" :aria-activedescendant="suggestionsOpen && suggestionIndex >= 0 ? `search-suggestion-${suggestionIndex}` : undefined" autocomplete="off" @focus="focusSearch" @input="searchFocused = true" @keydown="searchKey" @compositionstart="composing = true; scheduleSuggestions()" @compositionend="composing = false; scheduleSuggestions()" /><button type="submit" class="search-submit" aria-label="搜索专辑或创作者">搜索</button>
       <div v-if="suggestionsOpen" class="search-options">
         <p v-if="suggestionsLoading" role="status">正在读取搜索建议…</p>
         <p v-else-if="suggestionsError" role="status">{{ suggestionsError }}</p>
@@ -192,32 +204,35 @@ async function copyNoticeTrace() {
       </div>
     </form>
     <span class="mode-tag"><i></i>{{ isDemoMode ? '演示内容 · 离线体验' : '内容服务已配置' }}</span>
-    <div class="topbar-actions"><button class="icon-button notification-button" aria-label="消息通知" @click="library.notify(isDemoMode ? '通知服务尚未连接。' : '通知功能暂未开放。')"><AppIcon name="Bell" :size="19" /></button><RouterLink class="icon-button" to="/settings" aria-label="设置"><AppIcon name="Settings" :size="19" /></RouterLink><button class="avatar" :aria-label="auth.isAuthenticated ? '查看个人中心' : '前往登录或注册'" @click="openAccountEntry"><img v-if="auth.profile?.avatarUrl" :src="auth.profile.avatarUrl" alt="" /><AppIcon v-else name="User" :size="19" /></button></div>
+    <div class="topbar-actions"><button class="icon-button command-trigger" aria-label="打开命令与搜索面板" title="命令与搜索（Ctrl / ⌘ K）" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" :aria-expanded="commands.open" @click="openCommands"><AppIcon name="Menu" :size="19" /></button><button class="icon-button notification-button" aria-label="消息通知" @click="library.notify(isDemoMode ? '通知服务尚未连接。' : '通知功能暂未开放。')"><AppIcon name="Bell" :size="19" /></button><RouterLink class="icon-button" to="/settings" aria-label="设置"><AppIcon name="Settings" :size="19" /></RouterLink><button class="avatar" :aria-label="auth.isAuthenticated ? '查看个人中心' : '前往登录或注册'" @click="openAccountEntry"><img v-if="auth.profile?.avatarUrl" :src="auth.profile.avatarUrl" alt="" /><AppIcon v-else name="User" :size="19" /></button></div>
   </header>
 
-  <main id="main-content" class="main-content" tabindex="-1"><RouterView v-slot="{ Component }"><Transition name="page"><div :key="viewKey" class="route-surface"><component :is="Component" /></div></Transition></RouterView></main>
+  <main id="main-content" ref="mainContent" class="main-content" :style="mainOverlayStyle" tabindex="-1"><RouterView v-slot="{ Component }"><Transition name="page"><div :key="viewKey" class="route-surface"><component :is="Component" /></div></Transition></RouterView></main>
   <PlayerBar />
   <AiSupportDrawer />
+  <CommandPalette />
   <nav class="mobile-navigation" aria-label="移动端导航"><RouterLink v-for="item in mobileNavigation" :key="item.to" :to="item.to" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span></RouterLink></nav>
   <Transition name="toast">
-    <div v-if="library.notice" class="toast-message" :class="{ 'error-notice': library.noticeKind === 'error' }" :role="library.noticeKind === 'error' ? 'alert' : 'status'">
+    <div v-if="library.notice" class="toast-message" :style="noticeOverlayStyle" :class="{ 'error-notice': library.noticeKind === 'error' }" :role="library.noticeKind === 'error' ? 'alert' : 'status'">
       <AppIcon :name="library.noticeKind === 'error' ? 'X' : 'Check'" :size="17" />
       <span>{{ library.notice }}<code v-if="library.noticeTraceId" class="notice-trace">追溯号：{{ library.noticeTraceId }}</code></span>
       <button v-if="library.noticeTraceId" class="notice-copy" type="button" @click="copyNoticeTrace">复制追溯号</button>
     </div>
   </Transition>
 
-  <Transition name="dialog"><div v-if="library.loginOpen" class="modal-backdrop" @click.self="library.loginOpen = false">
-    <section ref="loginDialog" class="account-dialog" role="dialog" aria-modal="true" aria-labelledby="login-title" @keydown.tab="trapLoginFocus">
+  <Transition name="dialog"><div v-if="library.loginOpen" class="modal-backdrop" :style="loginOverlay.style.value">
+    <section ref="loginDialog" class="account-dialog" role="dialog" aria-modal="true" aria-labelledby="login-title">
       <button class="dialog-close icon-button" aria-label="关闭登录提示" @click="library.loginOpen = false"><AppIcon name="X" /></button>
       <span class="brand-mark large"><AppIcon name="Headphones" :size="30" /></span><span class="eyebrow">YOUR OWN LISTENING ROOM</span><h2 id="login-title">把喜欢的声音，<br />留在你的书架。</h2>
       <p>{{ isDemoMode ? '当前页面为离线展示。注册、登录和个人内容管理请在本地开发环境使用。' : '使用网页账号密码登录或注册，同步你的书架、购买记录与客服记录；支持配置微信/QQ 开放平台扫码。' }}</p>
       <button class="primary-button" @click="library.loginOpen = false; router.push('/login')"><AppIcon name="User" :size="18" />前往登录 / 注册</button><small>本地收藏与收听记录在未登录时仅保存在当前浏览器。</small>
     </section>
   </div></Transition>
+  </template>
 </template>
 
 <style scoped>
+.search-submit{flex-shrink:0;padding:5px 9px;border-radius:999px;color:var(--muted);font-size:12px}.search-submit:hover{color:var(--text);background:var(--surface-hover)}.search-submit:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
 .error-notice{border-color:var(--muted)}
 .notice-trace{display:block;overflow-wrap:anywhere;font-size:10px;user-select:text}
 .notice-copy{flex-shrink:0;text-decoration:underline;font-size:inherit}

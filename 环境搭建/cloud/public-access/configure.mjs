@@ -91,7 +91,7 @@ try { secrets = await read('origin-secrets.json'); } catch (error) {
   secrets = { vercelOriginKey: randomBytes(32).toString('hex') };
   await save('origin-secrets.json', secrets);
 }
-const modules = await Promise.all(['worker.mjs', 'routes.mjs', 'access.mjs'].map(async name => ({ name, content: await fs.readFile(path.join(directory, name), 'utf8') })));
+const modules = await Promise.all(['worker.mjs', 'routes.mjs', 'access.mjs', 'cache-policy.mjs'].map(async name => ({ name, content: await fs.readFile(path.join(directory, name), 'utf8') })));
 const metadata = {
   main_module: 'worker.mjs', compatibility_date: '2026-12-04', observability: { enabled: false },
   bindings: [

@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { coverColor } from '../utils/coverColor';
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { onBeforeRouteLeave } from 'vue-router';
 import { albumsService, courseService } from '../api';
 import type { CategoryTreeInterface } from '../api/category/interfaces';
 import type { TrackInfoInterface } from '../api/albums/interfaces';
@@ -12,10 +14,14 @@ import { readLocal, saveLocal } from '../utils/storage';
 import PaginationControls from '../components/PaginationControls.vue';
 import AppIcon from '../components/AppIcon.vue';
 import AccessBadge from '../components/AccessBadge.vue';
+import { useTrackUploadQueue, validateAudioFile } from '../composables/useTrackUploadQueue';
+import TrackUploadTasks from '../components/TrackUploadTasks.vue';
+import { inspectTrackUpload } from '../utils/trackUploadInspection';
 
 interface Draft { title: string; category: string; intro: string; savedAt?: number }
 interface OwnAlbum { id: number; title: string; count: number; cover: string; payType?: string; priceType?: string; price?: number; tracksForFree?: number }
 interface UploadedAudio { mediaFileId: string; mediaUrl: string }
+interface PendingAudio { key: string; file: File; title: string }
 
 const auth = useAuthStore();
 const player = usePlayerStore();
@@ -35,7 +41,7 @@ const draft = reactive(readLocal<Draft>('bookworm.creator-draft', { title: '', c
 const categories = ref<{ id: number; label: string }[]>([]);
 const ownAlbums = ref<OwnAlbum[]>([]);
 const coverFile = ref<File | null>(null);
-const audioFile = ref<File | null>(null);
+const pendingAudio = ref<PendingAudio[]>([]);
 const coverUrl = ref('');
 const publicAlbum = ref(false);
 const publicTrack = ref(true);
@@ -44,9 +50,7 @@ const priceType = ref('0202');
 const price = ref(1);
 const tracksForFree = ref(0);
 const selectedAlbumId = ref<number | ''>('');
-const trackTitle = ref('');
 const trackIntro = ref('');
-const uploadedAudio = ref<UploadedAudio | null>(null);
 const preview = ref<HTMLAudioElement | null>(null);
 const previewUrl = ref('');
 const savedTrackId = ref<number | null>(null);
@@ -56,6 +60,8 @@ const tracksTotal = ref(0);
 const tracksLoading = ref(false);
 const tracksPageSize = 20;
 let tracksVersion = 0;
+let pendingSequence = 0;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 const busy = ref('');
 const message = ref('');
 const error = ref('');
@@ -66,29 +72,79 @@ const selectedAlbum = computed(() => ownAlbums.value.find(item => item.id === Nu
 const coverPreview = computed(() => localCoverPreview.value || (coverUrl.value ? resolveMediaUrl(coverUrl.value) : ''));
 const payOptions = [{ value: '0101', label: '免费收听', description: '所有听众均可直接播放' }, { value: '0102', label: 'VIP 免费', description: '有效会员免费，非会员可购' }, { value: '0103', label: '付费内容', description: '购买后解锁完整收听' }];
 const current = (generation: number) => !disposed && generation === context && canWrite.value;
+const uploadQueue = useTrackUploadQueue({
+  concurrency: 2,
+  maxTasks: 20,
+  inspect: (task, signal) => inspectTrackUpload(task, Number(auth.profile?.id), {
+    signal, session: { token: auth.token, refreshToken: localStorage.getItem('refreshToken') || undefined },
+  }),
+  upload: async (file, signal) => {
+    const response = await uploadService.upload<UploadedAudio>('/api/album/trackInfo/uploadTrack', file, {}, { signal });
+    return { mediaFileId: response.data.mediaFileId, mediaUrl: response.data.mediaUrl };
+  },
+  save: async (task, signal) => {
+    const response = await albumsService.addTrackInfo({
+      albumId: task.input.albumId,
+      mediaFileId: task.mediaFileId,
+      trackTitle: task.input.title,
+      trackIntro: task.input.intro,
+      isOpen: task.input.isOpen,
+      coverUrl: task.input.coverUrl,
+    } as TrackInfoInterface, signal);
+    return Number(response.data);
+  },
+  onSaved: task => {
+    if (disposed) return;
+    message.value = `声音“${task.input.title}”已保存，编号 ${task.trackId}。`;
+    const generation = context;
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      if (!current(generation)) return;
+      void loadAlbums().catch(failure => { if (current(generation)) error.value = failure instanceof Error ? failure.message : '声音已保存，专辑列表刷新失败'; });
+      if (Number(selectedAlbumId.value) === task.input.albumId) void loadTracks(1);
+    }, 350);
+  },
+});
+const { tasks: queuedUploads, activeCount: uploadActiveCount, queuedCount: uploadQueuedCount, savedCount: uploadSavedCount, checkingId: uploadCheckingId } = uploadQueue;
 
 function clearCoverPreview() {
   if (localCoverPreview.value) URL.revokeObjectURL(localCoverPreview.value);
   localCoverPreview.value = '';
 }
 
-function applyFile(file: File, kind: 'cover' | 'audio') {
+function applyCover(file: File) {
   if (!canWrite.value || busy.value) return false;
-  const valid = kind === 'cover' ? /\.(png|jpe?g|webp|gif)$/i : /\.(mp3|m4a|wav|ogg|flac|aac)$/i;
-  if (!valid.test(file.name)) { error.value = kind === 'cover' ? '请选择 PNG、JPEG、WebP 或 GIF 图片。' : '请选择 MP3、M4A、WAV、OGG、FLAC 或 AAC 音频。'; return false; }
-  const maximumMb = kind === 'audio' ? 50 : 10;
-  if (!file.size || file.size > maximumMb * 1024 * 1024) { error.value = `文件不能为空，且不能超过 ${maximumMb} MB。`; return false; }
+  if (!/\.(png|jpe?g|webp|gif)$/i.test(file.name)) { error.value = '请选择 PNG、JPEG、WebP 或 GIF 图片。'; return false; }
+  if (!file.size || file.size > 10 * 1024 * 1024) { error.value = '文件不能为空，且不能超过 10 MB。'; return false; }
   error.value = '';
-  if (kind === 'cover') { clearCoverPreview(); coverFile.value = file; coverUrl.value = ''; localCoverPreview.value = URL.createObjectURL(file); }
-  else { audioFile.value = file; uploadedAudio.value = null; if (!trackTitle.value.trim()) trackTitle.value = file.name.replace(/\.[^.]+$/, '').slice(0, 100); }
+  clearCoverPreview(); coverFile.value = file; coverUrl.value = ''; localCoverPreview.value = URL.createObjectURL(file);
   return true;
+}
+
+function addPendingFiles(files: File[]) {
+  if (!canWrite.value || busy.value) return;
+  const rejected: string[] = [];
+  for (const file of files) {
+    const reason = validateAudioFile(file);
+    if (reason) { rejected.push(`${file.name}：${reason}`); continue; }
+    if (pendingAudio.value.length + queuedUploads.value.length >= uploadQueue.maxTasks) {
+      rejected.push(`${file.name}：待选文件与任务合计最多 ${uploadQueue.maxTasks} 条。`); continue;
+    }
+    if (pendingAudio.value.some(item => item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified)) {
+      rejected.push(`${file.name}：已经在待选文件中。`); continue;
+    }
+    pendingSequence++;
+    pendingAudio.value.push({ key: `pending-${pendingSequence}`, file, title: file.name.replace(/\.[^.]+$/, '').slice(0, 100) });
+  }
+  error.value = rejected.join('\n');
 }
 
 function selectFile(event: Event, kind: 'cover' | 'audio') {
   const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
+  const files = Array.from(input.files || []);
   input.value = '';
-  if (file) applyFile(file, kind);
+  if (kind === 'audio') addPendingFiles(files);
+  else if (files[0]) applyCover(files[0]);
 }
 
 function dropFile(event: DragEvent, kind: 'cover' | 'audio') {
@@ -96,8 +152,9 @@ function dropFile(event: DragEvent, kind: 'cover' | 'audio') {
   if (!canWrite.value || busy.value) return;
   const files = event.dataTransfer?.files;
   if (!files?.length) return;
-  if (files.length !== 1) { error.value = '每次请选择一个文件。'; return; }
-  applyFile(files[0]!, kind);
+  if (kind === 'audio') addPendingFiles(Array.from(files));
+  else if (files.length !== 1) error.value = '封面每次请选择一个文件。';
+  else applyCover(files[0]!);
 }
 
 function selectAlbum(id: number) {
@@ -168,13 +225,12 @@ async function initialize() {
   if (!canWrite.value) return;
   const generation = context;
   try {
-    const response = await courseService.getAllCategory();
+    const [response] = await Promise.all([courseService.getAllCategory(), loadAlbums()]);
     if (!current(generation)) return;
     const tree = response.data as unknown as CategoryTreeInterface[];
     categories.value = tree.flatMap(first => (first.categoryChild || []).flatMap(second =>
       (second.categoryChild || []).map(third => ({ id: third.categoryId, label: `${first.categoryName} / ${second.categoryName} / ${third.categoryName}` })),
     ));
-    await loadAlbums();
   } catch (failure) { if (current(generation)) error.value = failure instanceof Error ? failure.message : '创作资料加载失败'; }
 }
 
@@ -188,7 +244,8 @@ async function createAlbum() {
   let saving = false;
   try {
     if (!coverUrl.value && coverFile.value) {
-      const uploaded = await uploadService.upload<string>('/api/album/fileUpload', coverFile.value);
+      const color = await coverColor(coverFile.value);
+      const uploaded = await uploadService.upload<string>('/api/album/fileUpload', coverFile.value, color ? { paletteColor: color } : {});
       if (!current(generation)) return;
       coverUrl.value = uploaded.data;
     }
@@ -218,45 +275,48 @@ async function createAlbum() {
   finally { if (current(generation)) busy.value = ''; }
 }
 
-async function uploadTrack() {
+function queueTracks() {
   if (!canWrite.value || busy.value || unconfirmed.value) return;
-  if (!selectedAlbumId.value || !audioFile.value || !trackTitle.value.trim()) { error.value = '请选择所属专辑、音频文件并填写声音标题。'; return; }
-  busy.value = 'track'; error.value = ''; message.value = '';
-  const generation = context;
-  const albumId = Number(selectedAlbumId.value);
-  let savedId: number | null = null;
-  let saving = false;
-  try {
-    if (!uploadedAudio.value) {
-      const uploaded = await uploadService.upload<UploadedAudio>('/api/album/trackInfo/uploadTrack', audioFile.value);
-      if (!current(generation)) return;
-      uploadedAudio.value = uploaded.data;
-    }
-    if (!current(generation)) return;
-    saving = true;
-    const response = await albumsService.addTrackInfo({
-      albumId, mediaFileId: uploadedAudio.value.mediaFileId,
-      trackTitle: trackTitle.value.trim(), trackIntro: trackIntro.value.trim(), isOpen: publicTrack.value ? '1' : '0',
-      coverUrl: selectedAlbum.value?.cover || undefined,
-    } as TrackInfoInterface);
-    if (!current(generation)) return;
-    savedId = Number(response.data);
-    saving = false;
-    uploadedAudio.value = null;
-    audioFile.value = null; trackTitle.value = ''; trackIntro.value = '';
-    message.value = `声音已保存，编号 ${savedId}。可在下方载入试听。`;
-    await loadAlbums();
-    if (!current(generation)) return;
-    const currentAlbum = ownAlbums.value.find(item => item.id === Number(selectedAlbumId.value));
-    await loadTracks(Math.max(1, Math.ceil((currentAlbum?.count || 1) / tracksPageSize)));
-    if (current(generation) && selectedAlbumId.value === albumId) await previewTrack(savedId);
-  } catch (failure) {
-    if (!current(generation)) return;
-    if (saving) unconfirmed.value = '声音保存结果未确认';
-    error.value = savedId ? `声音 #${savedId} 已保存，列表刷新失败，请刷新后试听。` : failure instanceof Error ? failure.message : '声音上传或保存失败';
-  }
-  finally { if (current(generation)) busy.value = ''; }
+  if (!selectedAlbum.value || !pendingAudio.value.length) { error.value = '请选择本人专辑及音频文件。'; return; }
+  const snapshot = [...pendingAudio.value];
+  const result = uploadQueue.enqueue(snapshot.map(item => ({
+    file: item.file, albumId: selectedAlbum.value!.id, title: item.title, intro: trackIntro.value.trim(),
+    isOpen: publicTrack.value ? '1' : '0', coverUrl: selectedAlbum.value!.cover || undefined,
+  })));
+  const acceptedFiles = new Set(result.acceptedFiles);
+  pendingAudio.value = snapshot.filter(item => !acceptedFiles.has(item.file));
+  error.value = result.rejected.map(item => `${item.name}：${item.reason}`).join('\n');
+  message.value = result.accepted ? `已加入 ${result.accepted} 条任务。确认任务后点击“开始上传”。` : '';
 }
+
+function startUploads() {
+  if (canWrite.value && !busy.value) uploadQueue.startAll();
+}
+
+function retryUpload(id: string) {
+  if (canWrite.value && !busy.value) uploadQueue.retry(id);
+}
+
+function inspectUpload(id: string) {
+  if (canWrite.value && !busy.value) void uploadQueue.inspect(id);
+}
+
+function inspectUploadAlbum(id: number) {
+  if (!canWrite.value || busy.value) return;
+  activeWorkspace.value = 'tracks';
+  if (Number(selectedAlbumId.value) === id) void loadTracks(1);
+  else selectedAlbumId.value = id;
+}
+
+const hasPendingWork = computed(() => pendingAudio.value.length > 0 || queuedUploads.value.some(task => task.status !== 'saved'));
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (!hasPendingWork.value) return;
+  event.preventDefault();
+  event.returnValue = '';
+}
+
+onBeforeRouteLeave(() => !hasPendingWork.value || window.confirm('离开后将取消本页请求并丢失待选文件和任务记录，已上传的云端媒资不会删除；保存中或待核对的结果需要另行确认。仍要离开吗？'));
 
 async function refreshRecords() {
   const generation = context;
@@ -273,15 +333,21 @@ watch(() => player.playing, active => { if (active) preview.value?.pause(); });
 watch(activeWorkspace, mode => { if (mode === 'create') { preview.value?.pause(); playing.value = false; } });
 watch(selectedAlbumId, () => { previewVersion++; preview.value?.pause(); playing.value = false; previewLoading.value = false; previewUrl.value = ''; savedTrackId.value = null; tracksPage.value = 1; tracksTotal.value = 0; void loadTracks(); });
 watch([() => auth.profile?.id, () => auth.token], () => {
+  clearTimeout(refreshTimer); uploadQueue.reset(); pendingAudio.value = [];
   context++; albumsVersion++; tracksVersion++; previewVersion++;
   preview.value?.pause(); playing.value = false; previewUrl.value = ''; savedTrackId.value = null;
   ownAlbums.value = []; selectedAlbumId.value = ''; categories.value = []; savedTracks.value = [];
   albumsLoading.value = false; tracksLoading.value = false; previewLoading.value = false;
-  clearCoverPreview(); coverFile.value = null; audioFile.value = null; coverUrl.value = ''; uploadedAudio.value = null;
-  busy.value = ''; message.value = ''; error.value = ''; unconfirmed.value = ''; trackTitle.value = ''; trackIntro.value = '';
+  clearCoverPreview(); coverFile.value = null; coverUrl.value = '';
+  busy.value = ''; message.value = ''; error.value = ''; unconfirmed.value = ''; trackIntro.value = '';
   void initialize();
-}, { immediate: true });
-onBeforeUnmount(() => { disposed = true; context++; preview.value?.pause(); clearCoverPreview(); });
+}, { immediate: true, flush: 'sync' });
+window.addEventListener('beforeunload', beforeUnload);
+onBeforeUnmount(() => {
+  disposed = true; context++; clearTimeout(refreshTimer); uploadQueue.reset();
+  window.removeEventListener('beforeunload', beforeUnload);
+  preview.value?.pause(); clearCoverPreview();
+});
 </script>
 
 <template>
@@ -312,17 +378,18 @@ onBeforeUnmount(() => { disposed = true; context++; preview.value?.pause(); clea
             </fieldset>
           </form>
           <div v-else key="tracks" class="studio-track-stack">
-            <form class="studio-card" @submit.prevent="uploadTrack">
-              <header class="studio-card-heading"><div><span class="studio-kicker">UPLOAD YOUR SOUND</span><h2>上传并保存声音</h2></div><small>每次上传一条声音</small></header>
+            <form class="studio-card" @submit.prevent="queueTracks">
+              <header class="studio-card-heading"><div><span class="studio-kicker">UPLOAD YOUR SOUND</span><h2>批量上传声音</h2></div><small>最多 {{ uploadQueue.maxTasks }} 条 · 最多 2 并发</small></header>
               <fieldset class="studio-fields" :disabled="!canWrite || Boolean(busy)">
                 <label class="studio-field"><span>所属专辑</span><select v-model="selectedAlbumId" class="studio-input" required><option disabled value="">选择本人已有专辑</option><option v-for="album in ownAlbums" :key="album.id" :value="album.id">{{ album.title }}</option></select></label>
                 <p v-if="selectedAlbum?.payType" class="studio-rule"><AccessBadge :pay-type="selectedAlbum.payType" :price-type="selectedAlbum.priceType" /><template v-if="selectedAlbum.payType !== '0101'">{{ selectedAlbum.priceType === '0201' ? '按曲购买' : '整专辑购买' }} · 原价 ¥{{ Number(selectedAlbum.price).toFixed(2) }} · 前 {{ selectedAlbum.tracksForFree || 0 }} 曲免费试听</template><template v-else>所有听众均可直接收听。</template></p>
-                <label class="studio-audio-drop" :class="{ 'is-dragging': audioDragging, 'has-file': Boolean(audioFile) }" @dragover.prevent="audioDragging = canWrite && !busy" @dragleave.prevent="audioDragging = false" @drop.prevent="dropFile($event, 'audio')"><input class="studio-file-input" type="file" accept=".mp3,.m4a,.wav,.ogg,.flac,.aac" aria-label="选择音频文件" @change="selectFile($event, 'audio')" /><span class="studio-upload-symbol"><AppIcon :name="audioFile ? 'AudioLines' : 'Upload'" :size="25" /></span><span class="studio-file-description"><strong>{{ audioFile?.name || '将音频拖到这里，或点击选择' }}</strong><small>{{ audioFile ? `${(audioFile.size / 1024 / 1024).toFixed(2)} MB · 可重新选择文件` : 'MP3 / M4A / WAV / OGG / FLAC / AAC · 不超过 50 MB' }}</small></span><span class="studio-file-action">选择文件</span></label>
-                <label class="studio-field"><span>声音标题</span><input v-model="trackTitle" class="studio-input" required maxlength="100" placeholder="为这段声音命名" /></label><label class="studio-field"><span>声音简介</span><textarea v-model="trackIntro" class="studio-input" rows="2" maxlength="2000" placeholder="简要介绍这段声音" /></label>
+                <label class="studio-audio-drop" :class="{ 'is-dragging': audioDragging, 'has-file': pendingAudio.length > 0 }" @dragover.prevent="audioDragging = canWrite && !busy" @dragleave.prevent="audioDragging = false" @drop.prevent="dropFile($event, 'audio')"><input class="studio-file-input" type="file" multiple accept=".mp3,.m4a,.wav,.ogg,.flac,.aac" aria-label="选择一个或多个音频文件" @change="selectFile($event, 'audio')" /><span class="studio-upload-symbol"><AppIcon :name="pendingAudio.length ? 'AudioLines' : 'Upload'" :size="25" /></span><span class="studio-file-description"><strong>{{ pendingAudio.length ? `已选择 ${pendingAudio.length} 个文件，可继续添加` : '将多个音频拖到这里，或点击选择' }}</strong><small>MP3 / M4A / WAV / OGG / FLAC / AAC · 每个文件不超过 50 MB</small></span><span class="studio-file-action">选择文件</span></label>
+                <div v-if="pendingAudio.length" class="studio-pending-files" aria-label="待加入队列的文件"><div v-for="item in pendingAudio" :key="item.key" class="studio-pending-file"><label class="studio-field"><span>{{ item.file.name }} · {{ (item.file.size / 1024 / 1024).toFixed(2) }} MB</span><input v-model="item.title" class="studio-input" required maxlength="100" :aria-label="`${item.file.name} 的声音标题`" /></label><button type="button" class="icon-button" :aria-label="`移除待选文件 ${item.file.name}`" @click="pendingAudio = pendingAudio.filter(entry => entry.key !== item.key)"><AppIcon name="X" :size="16" /></button></div></div>
+                <label class="studio-field"><span>本批声音简介</span><textarea v-model="trackIntro" class="studio-input" rows="2" maxlength="2000" placeholder="应用于本次加入队列的所有声音" /></label>
                 <label class="studio-switch-row"><span><strong>公开声音</strong><small>仍受所属专辑公开状态与收费规则约束。</small></span><span class="studio-switch"><input v-model="publicTrack" type="checkbox" aria-label="公开声音" /><span aria-hidden="true"></span></span></label>
                 <p class="studio-hint">价格和 VIP 免费规则继承所属专辑；按集购买仅解锁所购声音，整专辑购买解锁该专辑。暂不支持同一专辑内各曲独立定价。</p>
-                <p v-if="uploadedAudio" class="studio-note">音频已上传。确认声音尚未保存后，可以复用该文件重试保存。</p>
-                <div class="studio-actions"><button class="primary-button" type="submit" :disabled="!selectedAlbumId || !audioFile || Boolean(unconfirmed)"><AppIcon name="Upload" :size="16" />{{ busy === 'track' ? '正在上传或保存…' : '上传并保存声音' }}</button></div>
+                <p class="studio-hint">加入队列会固定本批的所属专辑、封面、标题和公开状态。任务只保留在当前页面，离开或刷新会丢失；取消请求不会删除云端媒资。</p>
+                <div class="studio-actions"><button class="primary-button" type="submit" :disabled="!selectedAlbumId || !pendingAudio.length || Boolean(unconfirmed)"><AppIcon name="Plus" :size="16" />加入上传队列</button></div>
               </fieldset>
             </form>
             <section class="studio-card studio-track-list" :aria-busy="tracksLoading">
@@ -338,11 +405,13 @@ onBeforeUnmount(() => { disposed = true; context++; preview.value?.pause(); clea
       </div>
       <aside class="studio-library" :aria-busy="albumsLoading"><header class="studio-card-heading"><div><span class="studio-kicker">YOUR OWN LIBRARY</span><h2>我的专辑</h2></div><span class="quiet-tag">{{ ownAlbums.length }}</span></header><div v-if="albumsLoading" class="studio-skeleton-list" role="status" aria-label="正在加载专辑"><span v-for="index in 4" :key="index" class="studio-skeleton"></span></div><div v-else-if="ownAlbums.length" class="studio-library-scroll"><button v-for="album in ownAlbums" :key="album.id" type="button" class="studio-library-item" :class="{ 'is-selected': selectedAlbumId === album.id }" :aria-pressed="selectedAlbumId === album.id" :disabled="Boolean(busy)" @click="selectAlbum(album.id)"><span class="studio-library-cover"><img v-if="album.cover" :src="resolveMediaUrl(album.cover)" alt="" loading="lazy" /><AppIcon v-else name="AudioLines" :size="20" /></span><span class="studio-library-copy"><strong>{{ album.title }}</strong><small>{{ album.count }} 个声音 · {{ selectedAlbumId === album.id ? '当前选中' : '选择上传' }}</small><AccessBadge v-if="album.payType" :pay-type="album.payType" :price-type="album.priceType" /></span></button></div><p v-else class="studio-empty">{{ canWrite ? '还没有专辑，从新建专辑开始。' : '登录后读取本人真实专辑。' }}</p><footer><button class="text-link" type="button" :disabled="!canWrite || albumsLoading || Boolean(busy)" @click="refreshRecords">刷新专辑列表<AppIcon name="RotateCw" :size="14" /></button><p>普通用户管理自己的作品；管理员权限由服务端校验。不展示虚构收益或审核状态。</p></footer></aside>
     </div>
+    <TrackUploadTasks v-if="queuedUploads.length" :tasks="queuedUploads" :active-count="uploadActiveCount" :queued-count="uploadQueuedCount" :saved-count="uploadSavedCount" :checking-id="uploadCheckingId" :disabled="!canWrite || Boolean(busy)" @start="startUploads" @retry="retryUpload" @cancel="uploadQueue.cancel" @cancel-all="uploadQueue.cancelAll" @remove="uploadQueue.remove" @clear="uploadQueue.clearFinished" @inspect="inspectUploadAlbum" @check="inspectUpload" @cancel-check="uploadQueue.cancelInspection" />
   </div>
 </template>
 
 <style scoped>
 .studio-shell .studio-input:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
+.studio-pending-files{display:grid;gap:12px;max-height:420px;overflow-y:auto;overscroll-behavior:contain;padding:4px}.studio-pending-file{display:flex;align-items:center;gap:12px;min-width:0}.studio-pending-file>.studio-field{flex:1}.studio-pending-file .studio-field>span{overflow-wrap:anywhere}.studio-alert>span{white-space:pre-line;overflow-wrap:anywhere}
 .studio-shell{--st-surface:var(--surface-elevated);--st-input:var(--input-bg);--st-border:var(--border-default);display:grid;gap:20px;min-width:0}.studio-hero{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:26px 0 14px}.studio-hero h1{font-size:clamp(30px,3.3vw,44px);letter-spacing:-.04em;margin:12px 0}.studio-hero p{font-size:13px;color:var(--muted);line-height:1.8}.studio-hero-actions{display:grid;justify-items:end;gap:16px}.studio-modes{display:flex;gap:4px;padding:4px;background:var(--st-input);border:1px solid var(--st-border);border-radius:999px}.studio-modes button{display:flex;align-items:center;gap:6px;border-radius:999px;font-size:12px;padding:10px 15px;white-space:nowrap;color:var(--muted)}.studio-modes button[aria-pressed=true]{background:var(--selected-bg);color:var(--selected-text)}.studio-note,.studio-alert{padding:14px 18px;border-radius:10px;font-size:12px;line-height:1.8;border:1px solid var(--st-border);background:var(--st-surface)}.studio-note a,.studio-shell .text-link{display:inline-flex;align-items:center;gap:6px}.studio-note a{margin-left:12px;color:var(--primary)}.studio-alert{display:flex;align-items:center;justify-content:space-between;gap:16px}.studio-alert button{display:grid;place-items:center;flex-shrink:0}.studio-error{background:var(--error-bg,#3d2024);color:var(--error-text,#ffb4b4)}.studio-success{background:var(--success-bg,#173a24);color:var(--success-text,#b7f7cc)}
 .studio-workspace{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:22px;align-items:start}.studio-main,.studio-track-stack{display:grid;gap:22px;min-width:0}.studio-card,.studio-library{padding:24px;border-radius:14px;background:var(--st-surface);border:1px solid var(--border-subtle)}.studio-card-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px;padding-bottom:18px;border-bottom:1px solid var(--border-subtle)}.studio-kicker{display:block;font-size:9px;letter-spacing:.13em;color:var(--subdued);margin-bottom:8px}.studio-card h2,.studio-library h2{font-size:21px;letter-spacing:-.03em}.studio-card-heading small{font-size:11px;color:var(--muted)}.studio-shell fieldset{padding:0;margin:0;border:0;min-width:0}.studio-fields{display:grid;gap:22px}.studio-field,.studio-identity-fields{display:grid;gap:9px;min-width:0}.studio-field>span:first-child,.studio-choice-group legend{font-size:12px;font-weight:600;color:var(--muted)}.studio-input{width:100%;min-height:44px;padding:11px 13px;border:1px solid var(--st-border);border-radius:8px;background:var(--st-input);color:var(--text);font:inherit;font-size:13px}.studio-input:hover:not(:disabled){border-color:var(--border-strong)}.studio-input:focus{border-color:var(--primary);outline:2px solid var(--accent-soft);outline-offset:2px}.studio-input::placeholder{color:var(--subdued)}textarea.studio-input{resize:vertical;line-height:1.7}.studio-identity{display:grid;grid-template-columns:168px minmax(0,1fr);gap:22px;align-items:start}.studio-identity-fields{gap:16px}.studio-cover-drop{position:relative;display:grid;place-items:center;width:168px;aspect-ratio:1;overflow:hidden;border-radius:12px;border:1px dashed var(--border-strong);background:var(--st-input);cursor:pointer}.studio-cover-drop>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.studio-cover-caption{position:relative;display:grid;justify-items:center;gap:9px;padding:14px;text-align:center;color:var(--muted);font-size:12px}.studio-cover-caption small{font-size:10px}.studio-cover-drop.has-preview .studio-cover-caption{opacity:0;background:#000a;align-content:center;width:100%;height:100%;color:#fff;transition:opacity .15s}.studio-cover-drop.has-preview:hover .studio-cover-caption,.studio-cover-drop.has-preview:focus-within .studio-cover-caption{opacity:1}.studio-file-input,.studio-choice input,.studio-price-modes input{position:absolute;width:1px;height:1px;padding:0;opacity:0;overflow:hidden}.studio-cover-drop:focus-within,.studio-audio-drop:focus-within,.studio-choice:focus-within,.studio-price-modes label:focus-within{outline:2px solid var(--focus-ring);outline-offset:3px}.studio-cover-drop.is-dragging,.studio-audio-drop.is-dragging{border-color:var(--primary);background:var(--accent-soft)}
 .studio-choice-group legend{margin-bottom:10px}.studio-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.studio-choice{position:relative;padding:14px;border:1px solid var(--st-border);border-radius:9px;background:var(--st-input);cursor:pointer;min-width:0}.studio-choice span{display:grid;gap:7px}.studio-choice strong{font-size:13px}.studio-choice small{font-size:11px;color:var(--muted);line-height:1.6}.studio-choice.is-selected{background:var(--accent-soft);border-color:var(--primary)}.studio-pricing{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:14px;padding:16px;border-radius:10px;background:var(--st-input)}.studio-price-modes{display:flex;padding:3px;background:var(--st-surface);border:1px solid var(--st-border);border-radius:8px;min-height:44px}.studio-price-modes label{position:relative;flex:1;display:grid;place-items:center;font-size:11px;border-radius:6px;cursor:pointer;color:var(--muted)}.studio-price-modes .is-selected{background:var(--raised);color:var(--text)}.studio-switch-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px;border-radius:9px;background:var(--st-input);cursor:pointer}.studio-switch-row>span:first-child{display:grid;gap:6px}.studio-switch-row strong{font-size:12px}.studio-switch-row small{font-size:11px;color:var(--muted);line-height:1.6}.studio-switch{position:relative;width:42px;height:24px;flex-shrink:0}.studio-switch input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}.studio-switch>span{display:block;position:absolute;inset:0;border-radius:999px;background:var(--border-strong);transition:background-color var(--motion-hover) var(--ease-standard)}.studio-switch>span:after{content:'';position:absolute;left:2px;top:2px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform var(--motion-hover) var(--ease-standard)}.studio-switch input:checked+span{background:var(--primary)}.studio-switch input:checked+span:after{transform:translateX(18px)}.studio-switch input:focus-visible+span{outline:2px solid var(--focus-ring);outline-offset:3px}.studio-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.studio-note .studio-actions{margin-top:12px}.studio-shell fieldset:disabled{opacity:.55}.studio-shell input:disabled,.studio-shell button:disabled{cursor:not-allowed}.studio-shell button:disabled{opacity:.5}

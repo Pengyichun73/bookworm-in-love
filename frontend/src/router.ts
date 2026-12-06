@@ -1,24 +1,33 @@
 import { createRouter, createWebHistory } from 'vue-router';
-import DiscoveryView from './views/DiscoveryView.vue';
-import BrowseView from './views/BrowseView.vue';
-import AlbumView from './views/AlbumView.vue';
-import TrackView from './views/TrackView.vue';
-import LibraryView from './views/LibraryView.vue';
-import StudioView from './views/StudioView.vue';
-import AccountView from './views/AccountView.vue';
-import LiveUnavailableView from './views/LiveUnavailableView.vue';
-import CheckoutView from './views/CheckoutView.vue';
-import AuthView from './views/AuthView.vue';
-import AuthCallbackView from './views/AuthCallbackView.vue';
-import CreatorView from './views/CreatorView.vue';
-import CreatorsView from './views/CreatorsView.vue';
-import PersonalProfileView from './views/PersonalProfileView.vue';
-import CloudActivityView from './views/CloudActivityView.vue';
+const DiscoveryView = () => import('./views/DiscoveryView.vue');
+const BrowseView = () => import('./views/BrowseView.vue');
+const AlbumView = () => import('./views/AlbumView.vue');
+const TrackView = () => import('./views/TrackView.vue');
+const LibraryView = () => import('./views/LibraryView.vue');
+const StudioView = () => import('./views/StudioView.vue');
+const AccountView = () => import('./views/AccountView.vue');
+const LiveUnavailableView = () => import('./views/LiveUnavailableView.vue');
+const CheckoutView = () => import('./views/CheckoutView.vue');
+const AuthView = () => import('./views/AuthView.vue');
+const AuthCallbackView = () => import('./views/AuthCallbackView.vue');
+const CreatorView = () => import('./views/CreatorView.vue');
+const CreatorsView = () => import('./views/CreatorsView.vue');
+const PersonalProfileView = () => import('./views/PersonalProfileView.vue');
+const ListeningReportView = () => import('./views/ListeningReportView.vue');
+const CloudActivityView = () => import('./views/CloudActivityView.vue');
 
 export default createRouter({
   history: createWebHistory(),
-  scrollBehavior: () => ({ top: 0 }),
+  scrollBehavior: (to, from, savedPosition) => {
+    if (savedPosition) return savedPosition;
+    if (to.name === 'track-detail' && from.name === 'track-detail' && to.path === from.path && to.hash === from.hash) {
+      const queryKeys = Object.keys(to.query).filter(key => key !== 'view');
+      if (queryKeys.length === Object.keys(from.query).filter(key => key !== 'view').length && queryKeys.every(key => JSON.stringify(to.query[key]) === JSON.stringify(from.query[key]))) return false;
+    }
+    return { top: 0 };
+  },
   routes: [
+    { path: '/embed/track/:id', component: () => import('./views/EmbedTrackView.vue'), meta: { title: '声音分享', embed: true } },
     { path: '/', component: DiscoveryView, meta: { title: '发现' } },
     { path: '/categories', component: BrowseView, meta: { title: '分类' } },
     { path: '/ranking', component: BrowseView, meta: { title: '排行榜' } },
@@ -31,6 +40,7 @@ export default createRouter({
     { path: '/history', component: LibraryView, meta: { title: '最近收听' } },
     { path: '/studio', component: StudioView, meta: { title: '创作中心' } },
     { path: '/profile', component: PersonalProfileView, meta: { title: '个人主页' } },
+    { path: '/listening-report', component: ListeningReportView, meta: { title: '收听记录报告' } },
     { path: '/activity', component: CloudActivityView, meta: { title: '云端记录' } },
     { path: '/live/:pathMatch(.*)*', component: LiveUnavailableView, meta: { title: '直播已停用' } },
     { path: '/checkout', component: CheckoutView, meta: { title: '余额结算' } },

@@ -1,5 +1,6 @@
 import { businessHeaders, classifyRequest, maximumRequestBytes } from './routes.mjs';
 import { verifyAccess } from './access.mjs';
+import { responseCacheControl } from './cache-policy.mjs';
 
 const publicHost = 'listen.takagihub.online';
 const apiOrigin = 'https://listen-api.takagihub.online';
@@ -48,7 +49,9 @@ export default {
         cf: { cacheTtl: 0, cacheEverything: false },
       });
       const outgoing = new Headers(response.headers);
-      outgoing.set('Cache-Control', 'private, no-store');
+      outgoing.set('Cache-Control', responseCacheControl(request.method, url.pathname, response.status));
+      outgoing.set('CDN-Cache-Control', 'no-store');
+      outgoing.set('Cloudflare-CDN-Cache-Control', 'no-store');
       outgoing.set('X-Content-Type-Options', 'nosniff');
       outgoing.set('Referrer-Policy', 'strict-origin-when-cross-origin');
       outgoing.delete('set-cookie');

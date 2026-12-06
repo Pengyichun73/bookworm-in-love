@@ -258,6 +258,13 @@ export interface CollectTrackInterface {
   coverUrl?: string;
 }
 // 历史声音接口
+export interface ListeningProgressMetadata {
+  albumId: number;
+  trackId: number;
+  breakSecond: number | null;
+  updatedAt: number | null;
+}
+
 export interface HistoryTrackInterface {
   albumId?: number;
   albumTitle?: string;

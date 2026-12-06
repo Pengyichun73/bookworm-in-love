@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { search, albumsService } from '../api';
 import type { ListeningAlbum } from '../data/catalog';
@@ -16,6 +16,7 @@ import ContentSkeleton from '../components/ContentSkeleton.vue';
 const route = useRoute();
 const router = useRouter();
 const content = useContentStore();
+onMounted(() => { void content.loadCategories().catch(() => {}); });
 const selected = computed<number | string>(() => isDemoMode ? String(route.query.category || '') : Number(route.query.category) > 0 ? Number(route.query.category) : '');
 const page = computed(() => { const value = Number(route.query.page || 1); return Number.isSafeInteger(value) && value > 0 && value <= 500 ? value : 1; });
 const pageSize = 20;

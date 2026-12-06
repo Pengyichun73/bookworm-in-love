@@ -68,6 +68,13 @@ spring:
 creator:
   catalog-schema: ${CREATOR_CATALOG_SCHEMA:tingshu_album}
 
+listening:
+  statistics:
+    enabled: ${LISTENING_STATISTICS_ENABLED:false}
+    zone: ${LISTENING_STATISTICS_ZONE:Asia/Shanghai}
+    clock-skew-ms: ${LISTENING_CLOCK_SKEW_MS:5000}
+    position-tolerance-ms: ${LISTENING_POSITION_TOLERANCE_MS:1500}
+
 turnstile:
   secret: ${TURNSTILE_SECRET:}
   hostnames: ${TURNSTILE_HOSTNAMES:}

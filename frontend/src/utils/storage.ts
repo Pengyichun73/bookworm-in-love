@@ -8,7 +8,7 @@ export function readLocal<T>(key: string, fallback: T): T {
 }
 
 export function saveLocal(key: string, value: unknown) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+  try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
 }
 
 export function formatTime(seconds: number) {

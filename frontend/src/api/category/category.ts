@@ -3,6 +3,9 @@ import { AttributeListInterface, CategoryListInterface } from "../albums/interfa
 import { CategoryTreeInterface, CategoryTreePropsInterface, ChannelInterface } from "./interfaces"
 
 class CateGory extends Service {
+  private categoryRequest?: ReturnType<CateGory['getAllCategory']>;
+  private categoryCache?: Awaited<ReturnType<CateGory['getAllCategory']>>;
+  private categoryLoadedAt = 0;
   findAllCategory1() {
     return this.get({
       url: '/api/album/category/findAllCategory1'
@@ -12,17 +15,22 @@ class CateGory extends Service {
    * @description 获取全部分类信息
    */
   findAllCategory() {
-    return this.get<CategoryListInterface[]>({
-      url: '/api/album/category/getBaseCategoryList'
-    })
+    return this.getAllCategory()
   }
   /**
    * @description 获取所有分类信息
    */
-  getAllCategory() {
-    return this.get<CategoryListInterface[]>({
+  getAllCategory(): Promise<import('../../utils/request').RequestResponse<CategoryListInterface[]>> {
+    if (this.categoryCache && Date.now() - this.categoryLoadedAt < 60000) return Promise.resolve(this.categoryCache);
+    if (this.categoryRequest) return this.categoryRequest;
+    this.categoryRequest = this.get<CategoryListInterface[]>({
       url: '/api/album/category/getBaseCategoryList'
-    })
+    }).then(response => {
+      this.categoryCache = response;
+      this.categoryLoadedAt = Date.now();
+      return response;
+    }).finally(() => { this.categoryRequest = undefined; });
+    return this.categoryRequest;
   }
   /**
    * @description 根据一级分类Id 查询分类属性数据

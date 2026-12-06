@@ -1,0 +1,5 @@
+FROM alpine:3.22
+RUN apk add --no-cache openssh-client curl
+COPY 环境搭建/cloud/docker/ssh-entrypoint.sh /usr/local/bin/bookworm-ssh
+RUN sed -i 's/\r$//' /usr/local/bin/bookworm-ssh && chmod 755 /usr/local/bin/bookworm-ssh
+ENTRYPOINT ["/usr/local/bin/bookworm-ssh"]

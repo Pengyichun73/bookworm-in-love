@@ -17,10 +17,14 @@ export const useContentStore = defineStore('content', () => {
   const loading = ref(false);
   const error = ref('');
   let initialized = false;
+  let initialization: Promise<void> | undefined;
   let loadVersion = 0;
+  let categoryVersion = 0;
+  let discoveryVersion = 0;
 
-  async function loadCategory(categoryId?: number | string) {
+  async function loadCategory(categoryId?: number | string, options: { userInitiated?: boolean } = {}) {
     if (isDemoMode) return;
+    if (options.userInitiated) discoveryVersion++;
     const version = ++loadVersion;
     loading.value = true;
     error.value = '';
@@ -33,18 +37,33 @@ export const useContentStore = defineStore('content', () => {
     finally { if (version === loadVersion) loading.value = false; }
   }
 
-  async function initialize() {
-    if (initialized || isDemoMode) return;
-    initialized = true;
-    loading.value = true;
-    try {
-      const response = await courseService.getAllCategory();
-      const tree = response.data as unknown as CategoryTreeInterface[];
-      categoryOptions.value = tree.map(item => ({ id: item.categoryId, name: item.categoryName }));
-      await loadCategory(categoryOptions.value[0]?.id);
-    } catch (failure) { error.value = failure instanceof Error ? failure.message : '分类暂时无法加载'; }
-    finally { loading.value = false; }
+  async function loadCategories() {
+    if (isDemoMode) return;
+    const version = ++categoryVersion;
+    const response = await courseService.getAllCategory();
+    if (version !== categoryVersion) return;
+    const tree = response.data as unknown as CategoryTreeInterface[];
+    categoryOptions.value = tree.map(item => ({ id: item.categoryId, name: item.categoryName }));
   }
 
-  return { albums, categoryOptions, loading, error, initialize, loadCategory };
+  function initialize(): Promise<void> {
+    if (initialization) return initialization;
+    if (initialized || isDemoMode) return Promise.resolve();
+    initialization = initializeDiscovery().finally(() => { initialization = undefined; });
+    return initialization;
+  }
+
+  async function initializeDiscovery() {
+    const version = ++discoveryVersion;
+    loading.value = true;
+    try {
+      await loadCategories();
+      if (version !== discoveryVersion) return;
+      await loadCategory();
+      if (version === discoveryVersion) initialized = !error.value;
+    } catch (failure) { if (version === discoveryVersion) error.value = failure instanceof Error ? failure.message : '分类暂时无法加载'; }
+    finally { if (version === discoveryVersion) loading.value = false; }
+  }
+
+  return { albums, categoryOptions, loading, error, initialize, loadCategories, loadCategory };
 });

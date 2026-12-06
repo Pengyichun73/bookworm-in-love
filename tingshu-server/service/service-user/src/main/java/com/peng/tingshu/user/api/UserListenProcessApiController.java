@@ -25,7 +25,9 @@ public class UserListenProcessApiController {
 	@GetMapping("/getTrackBreakSecond/{trackId}")
 	@TingshuLogin
 	@Operation(summary = "查询已经登录用户的声音【暂停】描述")
-	public Result getTrackBreakSecond(@PathVariable(value = "trackId") Long trackId) {
+	public Result getTrackBreakSecond(@PathVariable(value = "trackId") Long trackId,
+			@RequestParam(value = "includeMetadata", defaultValue = "false") boolean includeMetadata) {
+		if (includeMetadata) return Result.ok(userListenProcessService.getTrackProgress(trackId));
 
 		BigDecimal breakSecond = userListenProcessService.getTrackBreakSecond(trackId);
 		return Result.ok(breakSecond);

@@ -1,0 +1,5 @@
+FROM node:24-alpine
+WORKDIR /app
+COPY 环境搭建/cloud/public-access/origin.mjs 环境搭建/cloud/public-access/routes.mjs 环境搭建/cloud/public-access/cache-policy.mjs ./
+USER node
+CMD ["node", "/app/origin.mjs"]
