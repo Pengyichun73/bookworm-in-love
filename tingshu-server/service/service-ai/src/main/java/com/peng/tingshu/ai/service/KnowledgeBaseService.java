@@ -81,7 +81,8 @@ public class KnowledgeBaseService {
                 return;
             }
             Map<String, Object> row = rows.get(0);
-            boolean eligible = row.get("owner_user_id") == null && "active".equals(row.get("status")) && ((Number) row.get("is_deleted")).intValue() == 0;
+            boolean eligible = row.get("owner_user_id") == null && "active".equals(row.get("status")) && ((Number) row.get("is_deleted")).intValue() == 0
+                    && !KnowledgeGovernance.isRetiredSeed((String) row.get("title"), (String) row.get("content"));
             if (eligible && row.get("source_album_id") != null) eligible = album(((Number) row.get("source_album_id")).longValue()).eligible();
             if (eligible && row.get("source_track_id") != null) {
                 long trackId = ((Number) row.get("source_track_id")).longValue();
@@ -141,28 +142,88 @@ public class KnowledgeBaseService {
         if (ids.isEmpty()) return List.of();
         List<Object> args = new ArrayList<>(ids.keySet());
         List<Map<String, Object>> rows = jdbc.queryForList(baseQuery(true) + " AND c.id IN (" + String.join(",", Collections.nCopies(ids.size(), "?")) + ")" + visibilityClause(), args.toArray());
-        return currentCandidates(rows, ids);
+        Map<Long, Integer> positions = new HashMap<>();
+        for (int index = 0; index < hits.size(); index++) positions.putIfAbsent(hits.get(index).getChunkId(), index);
+        return currentCandidates(rows, ids).stream().sorted(Comparator.comparingInt(candidate -> positions.get(candidate.getChunkId()))).toList();
     }
 
     public List<ChunkCandidate> keywordCandidates(String question, int limit) {
+        return keywordCandidates(question, limit, null);
+    }
+
+    public List<ChunkCandidate> keywordCandidates(String question, int limit, Long trackId) {
+        return keywordCandidates(question, limit, trackId, null);
+    }
+
+    public List<ChunkCandidate> publicFaqCandidates(String question, int limit, Set<String> categories) {
+        if (categories == null || categories.isEmpty() || categories.size() > 5) return List.of();
+        return keywordCandidates(question, limit, null, categories);
+    }
+
+    private List<ChunkCandidate> keywordCandidates(String question, int limit, Long trackId, Set<String> categories) {
         if (question == null || question.isBlank()) return List.of();
-        Set<String> terms = new LinkedHashSet<>();
-        for (String term : question.split("[\\s，。？！,?!]+")) if (!term.isBlank() && terms.size() < 8) terms.add(term.substring(0, Math.min(80, term.length())));
+        List<List<String>> groups = KnowledgeKeywords.groups(question);
         var quoted = java.util.regex.Pattern.compile("[《“\"]([^》”\"]{1,80})[》”\"]").matcher(question);
         String preferred = quoted.find() ? quoted.group(1) : question;
-        terms.add(preferred);
-        for (String term : List.of("会员", "订单", "支付", "专辑", "订阅", "声音", "余额", "登录", "歌曲", "歌手", "音质", "歌词", "字幕")) if (question.contains(term) && terms.size() < 12) terms.add(term);
-        if (terms.isEmpty()) return List.of();
+        if (groups.isEmpty()) return List.of();
         List<Object> args = new ArrayList<>();
+        List<Object> scoreArgs = new ArrayList<>();
         List<String> clauses = new ArrayList<>();
-        for (String term : terms) {
-            clauses.add("c.content LIKE ? ESCAPE '='");
-            args.add("%" + term.replace("=", "==").replace("%", "=%").replace("_", "=_") + "%");
+        List<String> scores = new ArrayList<>();
+        for (List<String> group : groups) {
+            List<String> alternatives = new ArrayList<>();
+            for (String term : group) {
+                alternatives.add("LOWER(c.content) LIKE ? ESCAPE '='");
+                String pattern = "%" + term.replace("=", "==").replace("%", "=%").replace("_", "=_") + "%";
+                args.add(pattern);
+                scoreArgs.add(pattern);
+            }
+            String condition = "(" + String.join(" OR ", alternatives) + ")";
+            clauses.add(condition);
+            scores.add("CASE WHEN " + condition + " THEN 1 ELSE 0 END");
+        }
+        String scope = "";
+        if (categories != null) {
+            scope += " AND r.source_kind='faq' AND d.source_type='faq' AND d.source_album_id IS NULL AND d.source_track_id IS NULL"
+                    + " AND s.active_revision=r.id AND r.state='active' AND d.category IN ("
+                    + String.join(",", Collections.nCopies(categories.size(), "?")) + ")";
+            args.addAll(categories);
+        }
+        if (trackId != null) {
+            scope += " AND (r.source_kind<>'transcript' OR r.source_id=?)";
+            args.add(trackId);
         }
         args.add("%" + preferred.replace("=", "==").replace("%", "=%").replace("_", "=_") + "%");
-        args.add(Math.min(100, Math.max(1, limit)));
-        return currentCandidates(jdbc.queryForList(baseQuery(false) + visibilityClause() + " AND (" + String.join(" OR ", clauses)
-                + ") ORDER BY CASE WHEN c.content LIKE ? ESCAPE '=' THEN 1 ELSE 0 END DESC,r.id DESC,c.chunk_no LIMIT ?", args.toArray()), null);
+        int pageSize = Math.min(100, Math.max(1, limit));
+        List<ChunkCandidate> candidates = new ArrayList<>();
+        for (int page = 0; page < 2 && candidates.size() < pageSize; page++) {
+            List<Object> pageArgs = new ArrayList<>(args);
+            pageArgs.addAll(scoreArgs);
+            pageArgs.add(pageSize);
+            pageArgs.add(page * pageSize);
+            List<Map<String, Object>> rows = jdbc.queryForList(baseQuery(false) + visibilityClause() + " AND (" + String.join(" OR ", clauses)
+                    + ")" + scope + " ORDER BY CASE WHEN c.content LIKE ? ESCAPE '=' THEN 1 ELSE 0 END DESC,(" + String.join(" + ", scores)
+                    + ") DESC,r.id DESC,c.chunk_no LIMIT ? OFFSET ?", pageArgs.toArray());
+            candidates.addAll(currentCandidates(rows, null));
+            if (rows.size() < pageSize) break;
+        }
+        return candidates.stream().collect(Collectors.toMap(ChunkCandidate::getChunkId, candidate -> candidate, (first, second) -> first, LinkedHashMap::new))
+                .values().stream().limit(pageSize).toList();
+    }
+
+    public Long currentPublicFaqRevision(ChunkCandidate candidate, Set<String> categories) {
+        if (!"faq".equals(candidate.getSourceKind()) || candidate.getSourceId() == null
+                || categories == null || categories.isEmpty() || categories.size() > 5) return null;
+        List<Object> args = new ArrayList<>(List.of(candidate.getChunkId(), candidate.getSourceId()));
+        args.addAll(categories);
+        List<Long> revisions = jdbc.queryForList("SELECT r.id FROM ai_kb_revision_chunk c JOIN ai_kb_revision r ON r.id=c.revision_id"
+                + " JOIN ai_kb_source_state s ON s.source_kind=r.source_kind AND s.source_id=r.source_id"
+                + " JOIN ai_kb_document d ON d.id=r.source_id WHERE c.id=? AND r.source_id=? AND r.source_kind='faq'"
+                + " AND s.active_revision=r.id AND s.desired_revision=r.id AND r.state='active' AND r.withdrawn=0 AND s.withdrawn=0"
+                + " AND d.status='active' AND d.is_deleted=0 AND d.source_type='faq' AND d.owner_user_id IS NULL"
+                + " AND d.source_album_id IS NULL AND d.source_track_id IS NULL AND d.category IN ("
+                + String.join(",", Collections.nCopies(categories.size(), "?")) + ")", Long.class, args.toArray());
+        return revisions.size() == 1 && currentIds(List.of(candidate)).contains(candidate.getChunkId()) ? revisions.get(0) : null;
     }
 
     public Set<Long> currentIds(List<ChunkCandidate> candidates) {
@@ -201,8 +262,10 @@ public class KnowledgeBaseService {
                 metrics.add("retrieval.source_unavailable", linkedTracks.size());
             }
         }
-        List<Long> albumIds = rows.stream().map(row -> "album".equals(row.get("source_kind")) ? ((Number) row.get("source_id")).longValue()
-                : row.get("source_album_id") == null ? null : ((Number) row.get("source_album_id")).longValue()).filter(Objects::nonNull).distinct().toList();
+        List<Long> albumIds = rows.stream().map(row -> {
+            Object identity = "album".equals(row.get("source_kind")) ? row.get("source_id") : row.get("source_album_id");
+            return identity instanceof Number number ? Long.valueOf(number.longValue()) : null;
+        }).filter(Objects::nonNull).distinct().toList();
         if (!albumIds.isEmpty()) {
             try {
                 var result = albums.knowledgeSnapshots(albumIds);
@@ -267,7 +330,9 @@ public class KnowledgeBaseService {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT title,content,status,is_deleted FROM ai_kb_document WHERE id=? AND source_type='faq' AND owner_user_id IS NULL", id);
         if (rows.isEmpty()) return null;
         var row = rows.get(0);
-        return new KnowledgeSourceSnapshot(id, (String) row.get("title"), (String) row.get("content"), "", "active".equals(row.get("status")) && ((Number) row.get("is_deleted")).intValue() == 0);
+        boolean eligible = "active".equals(row.get("status")) && ((Number) row.get("is_deleted")).intValue() == 0
+                && !KnowledgeGovernance.isRetiredSeed((String) row.get("title"), (String) row.get("content"));
+        return new KnowledgeSourceSnapshot(id, (String) row.get("title"), (String) row.get("content"), "", eligible);
     }
 
     private void validate(String title, String content) {

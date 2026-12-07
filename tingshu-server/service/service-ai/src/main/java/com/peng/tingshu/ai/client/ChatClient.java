@@ -14,6 +14,11 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import com.peng.tingshu.ai.service.AiExecution;
 
 /**
  * Magpie 本地网关（OpenAI 兼容 chat/completions）。
@@ -33,7 +38,8 @@ public class ChatClient {
     }
 
     public boolean isConfigured() {
-        return properties.isChatConfigured();
+        AiExecution execution = AiExecution.current();
+        return properties.isChatConfigured() && (execution == null || execution.providersAllowed());
     }
 
     public String chat(String systemPrompt, String userPrompt) {
@@ -91,6 +97,87 @@ public class ChatClient {
     public List<String> classify(String prompt) {
         String result = chat("你是一个意图分类器，只输出一个英文标签，不要解释。", prompt);
         return result == null ? List.of() : List.of(result.trim());
+    }
+
+    public String stream(String systemPrompt, String userPrompt, Consumer<String> delta) {
+        if (!isConfigured()) throw new IllegalStateException("Chat not configured");
+        AiProperties.Chat config = properties.getChat();
+        JSONObject body = new JSONObject();
+        body.put("model", config.getModel());
+        body.put("messages", List.of(message("system", systemPrompt), message("user", userPrompt)));
+        body.put("max_tokens", config.getMaxTokens());
+        body.put("temperature", 0.2);
+        body.put("stream", true);
+        body.put("stream_options", java.util.Map.of("include_usage", true));
+        AiExecution execution = AiExecution.current();
+        int seconds = Math.min(90, Math.max(5, config.getTimeoutSeconds()));
+        if (execution != null) execution.status("answering");
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(config.getBaseUrl() + "/chat/completions"))
+                .timeout(Duration.ofSeconds(seconds)).header("Content-Type", "application/json").header("Accept", "text/event-stream")
+                .header(com.peng.tingshu.common.trace.TraceContext.HEADER, com.peng.tingshu.common.trace.TraceContext.ensureId())
+                .POST(HttpRequest.BodyPublishers.ofString(body.toJSONString(), StandardCharsets.UTF_8));
+        if (config.getApiKey() != null && !config.getApiKey().isBlank()) builder.header("Authorization", "Bearer " + config.getApiKey());
+        metrics.attempted("chat");
+        Long inputTokens = null;
+        Long outputTokens = null;
+        var responseFuture = httpClient.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+        Runnable cancelFuture = () -> responseFuture.cancel(true);
+        if (execution != null) execution.onCancel(cancelFuture);
+        var timer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "ai-stream-deadline"); thread.setDaemon(true); return thread;
+        });
+        try {
+            var response = responseFuture.get(seconds, TimeUnit.SECONDS);
+            try (var stream = response.body()) {
+                Runnable close = () -> { try { stream.close(); } catch (java.io.IOException ignored) { } };
+                if (execution != null) execution.onCancel(close);
+                var deadline = timer.schedule(close, seconds, TimeUnit.SECONDS);
+                try {
+                    if (response.statusCode() / 100 != 2 || !response.headers().firstValue("content-type").orElse("").contains("text/event-stream")) throw new IllegalStateException("Streaming provider unavailable");
+                    BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
+                    StringBuilder data = new StringBuilder();
+                    StringBuilder answer = new StringBuilder();
+                    boolean finished = false;
+                    boolean stopped = false;
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (execution != null) execution.check();
+                        if (line.length() > 65536 || data.length() > 65536) throw new IllegalStateException("Provider event too large");
+                        if (line.startsWith("data:")) { if (!data.isEmpty()) data.append('\n'); data.append(line.substring(5).stripLeading()); }
+                        else if (line.isEmpty() && !data.isEmpty()) {
+                            String payload = data.toString(); data.setLength(0);
+                            if ("[DONE]".equals(payload)) { finished = true; break; }
+                            JSONObject event = JSON.parseObject(payload);
+                            if (event.getJSONObject("error") != null) throw new IllegalStateException("Provider stream error");
+                            JSONObject usage = event.getJSONObject("usage");
+                            if (usage != null) { inputTokens = usage.getLong("prompt_tokens"); outputTokens = usage.getLong("completion_tokens"); }
+                            JSONArray choices = event.getJSONArray("choices");
+                            if (choices == null || choices.isEmpty()) continue;
+                            JSONObject choice = choices.getJSONObject(0);
+                            String finish = choice.getString("finish_reason");
+                            if (finish != null && !"stop".equals(finish)) throw new IllegalStateException("Provider truncated answer");
+                            JSONObject content = choice.getJSONObject("delta");
+                            String text = content == null ? null : content.getString("content");
+                            if (text != null && !text.isEmpty()) {
+                                if (stopped || answer.length() + text.length() > 12000) throw new IllegalStateException("Invalid provider content");
+                                delta.accept(text); answer.append(text);
+                            }
+                            if (finish != null) stopped = true;
+                        }
+                    }
+                    if (!finished || !stopped || answer.isEmpty()) throw new IllegalStateException("Incomplete provider stream");
+                    return answer.toString();
+                } finally { deadline.cancel(false); if (execution != null) execution.removeCancellation(close); }
+            }
+        } catch (Exception failure) {
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            throw new IllegalStateException("Streaming generation incomplete", failure);
+        } finally {
+            responseFuture.cancel(true);
+            timer.shutdownNow();
+            if (execution != null) execution.removeCancellation(cancelFuture);
+            metrics.usage("chat", inputTokens, outputTokens);
+        }
     }
 
     private JSONObject message(String role, String content) {

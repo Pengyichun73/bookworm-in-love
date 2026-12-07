@@ -28,6 +28,13 @@ public class AiFeedbackApiController {
     @TingshuLogin(required = false)
     @com.peng.tingshu.common.trace.AuditLog(action = "AI_FEEDBACK", resourceType = "aiAnswer")
     public Result<Void> feedback(@RequestBody java.util.Map<String, Object> body) {
+        if (!(body.get("traceId") instanceof String trace) || !trace.matches("[a-fA-F0-9]{32}")
+                || !(body.get("question") instanceof String question) || question.length() > 500
+                || !(body.get("answerDigest") instanceof String digest) || digest.length() > 500
+                || !(body.get("helpful") instanceof Boolean)
+                || body.get("reason") != null && (!(body.get("reason") instanceof String reason) || reason.length() > 500)) {
+            throw new com.peng.tingshu.common.execption.GuiguException(400, "反馈格式无效，请检查追溯号、正文长度和反馈选项");
+        }
         AiFeedback feedback = new AiFeedback();
         feedback.setUserId(AuthContextHolder.getUserId());
         feedback.setTraceId(String.valueOf(body.get("traceId")));

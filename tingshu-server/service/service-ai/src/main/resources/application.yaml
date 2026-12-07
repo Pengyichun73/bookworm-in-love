@@ -39,6 +39,15 @@ mybatis-plus:
     log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 
 ai:
+  provider-proxy:
+    host: ${AI_PROVIDER_PROXY_HOST:}
+    port: ${AI_PROVIDER_PROXY_PORT:0}
+  management:
+    key: ${AI_OPS_KEY:}
+  content-analysis:
+    enabled: ${AI_CONTENT_ANALYSIS_ENABLED:true}
+    max-input-chars: ${AI_CONTENT_ANALYSIS_MAX_INPUT_CHARS:100000}
+    cache-seconds: ${AI_CONTENT_ANALYSIS_CACHE_SECONDS:3600}
   ingestion:
     enabled: ${AI_KNOWLEDGE_INGEST_ENABLED:false}
     events-enabled: ${AI_KNOWLEDGE_EVENTS_ENABLED:false}

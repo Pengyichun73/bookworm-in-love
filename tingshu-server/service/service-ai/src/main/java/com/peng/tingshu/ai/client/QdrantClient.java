@@ -36,12 +36,17 @@ public class QdrantClient {
                 && !properties.getQdrant().getBaseUrl().isBlank();
     }
 
-    public synchronized void ensureCollection() {
+    public void ensureCollection() {
+        verifyCollection(true);
+    }
+
+    private synchronized void verifyCollection(boolean allowCreation) {
         if (collectionReady) return;
         if (!isAvailable()) throw new IllegalStateException("Qdrant is not configured");
         var config = properties.getQdrant();
         HttpResponse<String> exists = send("GET", "", null);
         if (exists.statusCode() == 404) {
+            if (!allowCreation) throw new IllegalStateException("Qdrant collection is not initialized");
             checked(send("PUT", "", JSON.toJSONString(Map.of("vectors", Map.of("size", config.getVectorSize(), "distance", "Cosine")))));
         } else {
             JSONObject result = checked(exists).getJSONObject("result");
@@ -77,17 +82,26 @@ public class QdrantClient {
     }
 
     public List<Hit> search(float[] vector, int limit) {
+        return search(vector, limit, null, 0);
+    }
+
+    public List<Hit> search(float[] vector, int limit, Long trackId, int offset) {
         if (!isAvailable() || vector == null) return List.of();
         try {
-            ensureCollection();
+            verifyCollection(false);
+            Map<String, Object> filter = new java.util.LinkedHashMap<>();
+            filter.put("must", List.of(match("pipeline", PIPELINE)));
+            if (trackId != null) filter.put("should", List.of(match("sourceKind", "faq"), match("sourceKind", "album"),
+                    Map.of("must", List.of(match("sourceKind", "transcript"), match("sourceId", trackId)))));
             JSONObject body = checked(send("POST", "/points/search", JSON.toJSONString(Map.of("vector", vector, "limit", limit,
-                    "with_payload", true, "filter", Map.of("must", List.of(match("pipeline", PIPELINE)))))));
+                    "offset", offset, "with_payload", true, "filter", filter))));
             JSONArray rows = body.getJSONArray("result");
             List<Hit> hits = new ArrayList<>();
             for (int index = 0; rows != null && index < rows.size(); index++) {
                 JSONObject row = rows.getJSONObject(index);
                 JSONObject payload = row.getJSONObject("payload");
-                if (payload != null) hits.add(new Hit(row.getString("id"), row.getDoubleValue("score"), payload.getLong("chunkId"), payload.getString("title"), payload.getString("content")));
+                Double score = row.getDouble("score");
+                if (payload != null && score != null && Double.isFinite(score)) hits.add(new Hit(row.getString("id"), score, payload.getLong("chunkId"), payload.getString("title"), payload.getString("content")));
             }
             return hits;
         } catch (RuntimeException failure) {

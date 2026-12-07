@@ -19,12 +19,14 @@ public class AiKnowledgeApiController {
     private final KnowledgeBaseService knowledgeBaseService;
     private final com.peng.tingshu.ai.service.KnowledgeSyncStore store;
     private final com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics;
+    private final com.peng.tingshu.ai.service.KnowledgeOperations operations;
 
     public AiKnowledgeApiController(KnowledgeBaseService knowledgeBaseService, com.peng.tingshu.ai.service.KnowledgeSyncStore store,
-                                     com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics) {
+                                     com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics, com.peng.tingshu.ai.service.KnowledgeOperations operations) {
         this.knowledgeBaseService = knowledgeBaseService;
         this.store = store;
         this.metrics = metrics;
+        this.operations = operations;
     }
 
     @GetMapping("/documents")
@@ -93,5 +95,27 @@ public class AiKnowledgeApiController {
     public Result<Void> refreshFaq(@PathVariable long id) {
         knowledgeBaseService.stageFaq(id);
         return Result.ok();
+    }
+
+    @GetMapping("/sources")
+    public Result<List<Map<String, Object>>> sources(@RequestParam(required = false) String kind, @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "50") int size) { return Result.ok(operations.sources(kind, page, size)); }
+
+    @GetMapping("/revisions")
+    public Result<List<Map<String, Object>>> revisions(@RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "50") int size) { return Result.ok(operations.revisions(page, size)); }
+
+    @GetMapping("/feedback")
+    public Result<List<Map<String, Object>>> feedback(@RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "50") int size) { return Result.ok(operations.feedback(page, size)); }
+
+    @PutMapping("/feedback/{id}/resolution")
+    public Result<Void> resolve(@PathVariable long id, @RequestBody Resolution body) { operations.resolve(id, body.state(), body.note(), body.faqId()); return Result.ok(); }
+
+    public record Resolution(String state, String note, Long faqId) { }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.peng.tingshu.ai.service.KnowledgeIndexWorker indexWorker;
+
+    @PostMapping("/sources/{kind}/{id}/build")
+    public Result<Map<String, Object>> build(@PathVariable String kind, @PathVariable long id) {
+        return Result.ok(Map.of("claimed", indexWorker.processSource(kind, id), "note", "只处理该来源一个任务，实际成功与否请核对版本状态；可能产生Embedding费用"));
     }
 }

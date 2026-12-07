@@ -15,6 +15,10 @@ public class CatalogAssistantRepository {
     public CatalogAssistantRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     public List<Map<String, Object>> find(String keyword, Long albumId, String mode) {
+        if (albumId == null && keyword != null && !keyword.isBlank()) {
+            var exact = select(" AND a.album_title=?", List.of(keyword.trim()), mode);
+            if (!exact.isEmpty()) return exact;
+        }
         List<Object> args = new ArrayList<>();
         String filter = "";
         if (albumId != null) { filter = " AND a.id=?"; args.add(albumId); }
@@ -23,6 +27,10 @@ public class CatalogAssistantRepository {
             filter = " AND (a.album_title LIKE ? ESCAPE '=' OR a.album_intro LIKE ? ESCAPE '=' OR EXISTS (SELECT 1 FROM album_attribute_value av JOIN base_attribute_value v ON v.id=av.value_id WHERE av.album_id=a.id AND av.is_deleted=0 AND v.is_deleted=0 AND v.value_name LIKE ? ESCAPE '='))";
             args.addAll(List.of(term, term, term));
         }
+        return select(filter, args, mode);
+    }
+
+    private List<Map<String, Object>> select(String filter, List<?> args, String mode) {
         return jdbc.queryForList("SELECT a.id,a.album_title,a.album_intro,a.include_track_count,a.is_finished,a.category3_id,COALESCE(s.plays,0) AS plays FROM album_info a LEFT JOIN (SELECT album_id,MAX(stat_num) AS plays FROM album_stat WHERE stat_type='0401' AND is_deleted=0 GROUP BY album_id) s ON s.album_id=a.id WHERE "
                 + VISIBLE + filter + ("ranking".equals(mode) ? " ORDER BY plays DESC,a.id DESC" : " ORDER BY a.create_time DESC,a.id DESC") + " LIMIT 5", args.toArray());
     }

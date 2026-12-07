@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 
 /**
  * 硅基流动 Embedding / Rerank 客户端，使用 JDK HttpClient，避免新增 SDK 依赖。
@@ -28,20 +29,27 @@ public class SiliconFlowClient {
     private final HttpClient httpClient;
     private final com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics;
 
-    public SiliconFlowClient(AiProperties properties, com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics) {
+    public SiliconFlowClient(AiProperties properties, com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics,
+                             @Value("${ai.provider-proxy.host:}") String proxyHost,
+                             @Value("${ai.provider-proxy.port:0}") int proxyPort) {
         this.properties = properties;
         this.metrics = metrics;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
+        var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10));
+        if (!proxyHost.isBlank()) {
+            if (proxyPort < 1 || proxyPort > 65535) throw new IllegalArgumentException("AI provider proxy port invalid");
+            builder.proxy(java.net.ProxySelector.of(new java.net.InetSocketAddress(proxyHost, proxyPort)));
+        }
+        this.httpClient = builder.build();
     }
 
     public boolean isEmbeddingConfigured() {
-        return properties.isEmbeddingConfigured();
+        var execution = com.peng.tingshu.ai.service.AiExecution.current();
+        return properties.isEmbeddingConfigured() && (execution == null || execution.providersAllowed());
     }
 
     public boolean isRerankConfigured() {
-        return properties.isRerankConfigured();
+        var execution = com.peng.tingshu.ai.service.AiExecution.current();
+        return properties.isRerankConfigured() && (execution == null || execution.providersAllowed());
     }
 
     public List<float[]> embed(List<String> texts) {
@@ -107,14 +115,18 @@ public class SiliconFlowClient {
         }
 
         List<ScoredChunk> scored = new ArrayList<>();
+        java.util.Set<Integer> positions = new java.util.HashSet<>();
         for (int i = 0; i < results.size(); i++) {
             JSONObject item = results.getJSONObject(i);
-            int index = item.getIntValue("index");
-            if (index < 0 || index >= candidates.size()) {
-                continue;
+            Integer index = item == null ? null : item.getInteger("index");
+            Double score = item == null ? null : item.getDouble("relevance_score");
+            if (index == null || index < 0 || index >= candidates.size() || !positions.add(index)
+                    || score == null || !Double.isFinite(score) || score < 0 || score > 1) {
+                log.warn("重排响应无效，保留本次召回顺序");
+                return List.of();
             }
             ChunkCandidate candidate = candidates.get(index);
-            scored.add(new ScoredChunk(candidate, item.getDoubleValue("relevance_score")));
+            scored.add(new ScoredChunk(candidate, score));
         }
         scored.sort(Comparator.comparingDouble(ScoredChunk::getScore).reversed());
         return scored;

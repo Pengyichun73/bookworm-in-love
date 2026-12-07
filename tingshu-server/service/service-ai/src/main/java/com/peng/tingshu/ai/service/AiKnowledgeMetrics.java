@@ -49,6 +49,8 @@ public class AiKnowledgeMetrics {
     }
 
     public void attempted(String operation) {
+        AiExecution execution = AiExecution.current();
+        if (execution != null) execution.providerCall();
         add(operation + ".calls", 1);
         Usage usage = request.get();
         if (usage != null) usage.calls++;
@@ -92,7 +94,7 @@ public class AiKnowledgeMetrics {
         result.put("lag", jdbc.queryForList("SELECT source_kind,COUNT(*) AS sources,MAX(TIMESTAMPDIFF(SECOND,source_time,CURRENT_TIMESTAMP)) AS maxPendingLagSeconds FROM ai_kb_source_state WHERE NOT (active_revision<=>desired_revision) AND withdrawn=0 GROUP BY source_kind"));
         result.put("recentFailures", jdbc.queryForList("SELECT id,source_kind,source_id,state,attempts,last_error,cleanup_state,cleanup_attempts FROM ai_kb_revision WHERE state='dead' OR cleanup_state='dead' ORDER BY id DESC LIMIT 50"));
         result.put("legacyCleanup", jdbc.queryForList("SELECT legacy_cleanup_state,COUNT(*) AS documents FROM ai_kb_source_state WHERE source_kind='faq' GROUP BY legacy_cleanup_state"));
-        result.put("answers", jdbc.queryForList("SELECT COUNT(*) AS requests,SUM(retrieval_mode IN ('keyword','vector')) AS retrievalRequests,SUM(retrieval_mode IN ('keyword','vector') AND citation_count>0) AS retrievalHitRequests,AVG(duration_ms) AS avgLatencyMs,AVG(IF(usage_complete=1,reported_tokens,NULL)) AS avgReportedTokens,SUM(usage_complete=0) AS unknownUsageRequests,AVG(estimated_cost) AS avgKnownEstimatedCost,SUM(estimated_cost IS NULL) AS unknownCostRequests FROM ai_kb_request_metric WHERE create_time>=CURRENT_DATE"));
+        result.put("answers", jdbc.queryForList("SELECT COUNT(*) AS requests,SUM(retrieval_mode IN ('keyword','vector','hybrid','transcript-excerpt')) AS retrievalRequests,SUM(retrieval_mode IN ('keyword','vector','hybrid','transcript-excerpt') AND citation_count>0) AS retrievalHitRequests,AVG(duration_ms) AS avgLatencyMs,AVG(IF(usage_complete=1,reported_tokens,NULL)) AS avgReportedTokens,SUM(usage_complete=0) AS unknownUsageRequests,AVG(estimated_cost) AS avgKnownEstimatedCost,SUM(estimated_cost IS NULL) AS unknownCostRequests FROM ai_kb_request_metric WHERE create_time>=CURRENT_DATE"));
         result.put("answerLatency", jdbc.queryForList("WITH samples AS (SELECT duration_ms,ROW_NUMBER() OVER(ORDER BY duration_ms) AS pos,COUNT(*) OVER() AS total FROM ai_kb_request_metric WHERE create_time>=CURRENT_DATE) SELECT MAX(IF(pos=CEIL(total*0.5),duration_ms,NULL)) AS p50Ms,MAX(IF(pos=CEIL(total*0.95),duration_ms,NULL)) AS p95Ms FROM samples"));
         result.put("syncLatency", jdbc.queryForList("WITH samples AS (SELECT sync_lag_ms,ROW_NUMBER() OVER(ORDER BY sync_lag_ms) AS pos,COUNT(*) OVER() AS total FROM ai_kb_revision WHERE activated_at>=CURRENT_DATE AND sync_lag_ms IS NOT NULL AND initial_load=0) SELECT MAX(IF(pos=CEIL(total*0.5),sync_lag_ms,NULL)) AS p50Ms,MAX(IF(pos=CEIL(total*0.95),sync_lag_ms,NULL)) AS p95Ms FROM samples"));
         result.put("backfill", jdbc.queryForList("SELECT COUNT(*) AS revisions,AVG(ready_duration_ms) AS avgEnqueueToReadyMs FROM ai_kb_revision WHERE activated_at>=CURRENT_DATE AND initial_load=1"));

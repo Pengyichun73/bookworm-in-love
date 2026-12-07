@@ -37,6 +37,19 @@ public class KnowledgeIndexWorker {
         for (int index = 0; index < Math.min(20, Math.max(1, config.getJobsPerRun())); index++) {
             Map<String, Object> job = store.claim(allowEmbedding);
             if (job == null) return;
+            process(job);
+        }
+    }
+
+    public boolean processSource(String kind, long id) {
+        if (!List.of("faq", "album", "transcript").contains(kind) || id <= 0) throw new IllegalArgumentException("Invalid source");
+        Map<String, Object> job = store.claim(silicon.isEmbeddingConfigured() && qdrant.isAvailable(), kind, id);
+        if (job == null) return false;
+        process(job);
+        return true;
+    }
+
+    private void process(Map<String, Object> job) {
             try {
                 List<Map<String, Object>> chunks = store.chunks(job.get("id"));
                 int batch = Math.min(64, Math.max(1, ai.getEmbedding().getBatchSize()));
@@ -61,7 +74,6 @@ public class KnowledgeIndexWorker {
                 store.fail(job, failure);
                 metrics.add("sync.failed_attempts", 1);
             }
-        }
     }
 
     private Map<String, float[]> vectors(List<Map<String, Object>> chunks, String embeddingKey) {

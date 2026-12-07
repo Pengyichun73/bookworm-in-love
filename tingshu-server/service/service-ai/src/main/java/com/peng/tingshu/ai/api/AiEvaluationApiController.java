@@ -17,9 +17,11 @@ import java.util.Map;
 public class AiEvaluationApiController {
 
     private final AiEvaluationService evaluationService;
+    private final com.peng.tingshu.ai.service.EvaluationReviewService reviews;
 
-    public AiEvaluationApiController(AiEvaluationService evaluationService) {
+    public AiEvaluationApiController(AiEvaluationService evaluationService, com.peng.tingshu.ai.service.EvaluationReviewService reviews) {
         this.evaluationService = evaluationService;
+        this.reviews = reviews;
     }
 
     @PostMapping("/run")
@@ -34,7 +36,14 @@ public class AiEvaluationApiController {
                     AiEvaluationService.EvaluationCase evaluationCase = new AiEvaluationService.EvaluationCase();
                     evaluationCase.setCaseId(String.valueOf(map.get("caseId")));
                     evaluationCase.setQuestion(String.valueOf(map.get("question")));
-                    evaluationCase.setExpectedPoints(String.valueOf(map.get("expectedPoints")));
+                    evaluationCase.setExpectedPoints(map.get("expectedPoints") == null ? null : String.valueOf(map.get("expectedPoints")));
+                    if (map.get("albumId") instanceof Number value) evaluationCase.setAlbumId(value.longValue());
+                    if (map.get("trackId") instanceof Number value) evaluationCase.setTrackId(value.longValue());
+                    if (map.get("creatorId") instanceof Number value) evaluationCase.setCreatorId(value.longValue());
+                    if (map.get("rankingCategoryId") instanceof Number value) evaluationCase.setRankingCategoryId(value.longValue());
+                    if (map.get("rankingDimension") instanceof String value) evaluationCase.setRankingDimension(value);
+                    if (map.get("analysisMode") instanceof String value) evaluationCase.setAnalysisMode(value);
+                    if (map.get("spoilerUntilMs") instanceof Number value) evaluationCase.setSpoilerUntilMs(value.longValue());
                     evaluationCase.setExpectRefusal(Boolean.parseBoolean(String.valueOf(map.get("expectRefusal"))));
                     Object userId = map.get("userId");
                     if (userId != null) {
@@ -44,6 +53,13 @@ public class AiEvaluationApiController {
                 }
             }
         }
-        return Result.ok(evaluationService.run(datasetVersion, cases));
+        int budget = body.get("maxProviderCalls") instanceof Number value ? value.intValue() : 6;
+        return Result.ok(evaluationService.run(datasetVersion, cases, Boolean.TRUE.equals(body.get("allowModelCalls")), budget));
     }
+
+    @PostMapping("/{runId}/review")
+    public Result<Void> review(@PathVariable long runId, @RequestBody com.peng.tingshu.ai.service.EvaluationReviewService.Review review) throws com.fasterxml.jackson.core.JsonProcessingException { reviews.review(runId, review); return Result.ok(); }
+
+    @GetMapping("/{runId}/report")
+    public Result<Map<String, Object>> report(@PathVariable long runId) { return Result.ok(reviews.report(runId)); }
 }

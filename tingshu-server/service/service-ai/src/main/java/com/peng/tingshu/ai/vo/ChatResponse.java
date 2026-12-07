@@ -28,5 +28,9 @@ public class ChatResponse {
         private Double score;
         private Long trackId;
         private Long startMs;
+        private Long endMs;
+        private Long revisionId;
+        private String sourceKind;
+        private Long sourceId;
     }
 }

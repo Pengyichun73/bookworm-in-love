@@ -63,6 +63,10 @@ def main():
                 environment[key] = os.environ[key]
         if os.environ.get('TURNSTILE_HOSTNAMES'):
             environment['TURNSTILE_HOSTNAMES'] = os.environ['TURNSTILE_HOSTNAMES']
+        if name == 'service-ai':
+            for key in ['AI_OPS_KEY', 'AI_PROVIDER_PROXY_HOST', 'AI_PROVIDER_PROXY_PORT']:
+                if os.environ.get(key):
+                    environment[key] = os.environ[key]
         module = name if name == 'server-gateway' else 'service/' + name
         artifact = OUTPUT / 'artifacts' / name
         artifact.mkdir(parents=True, exist_ok=True)

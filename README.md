@@ -6,6 +6,8 @@
 
 ## 当前状态
 
+AI 客服本轮实现、100 题回归结果与覆盖限制见 [最终回归验收报告](backend/AI客服100题最终回归验收-2026-12-07.md)。助手证据审核不等于独立人工金标；模糊问题没有可靠依据时使用温和兜底，不承诺每题都生成答案。受邀网站 Access 会话已调整为 24 小时，同一浏览器需保留 Cookie。
+
 - 网页前端位于 `frontend/`，使用 Vue 3、TypeScript、Vite、Pinia 和 Vue Router。
 - Java 后端位于 `tingshu-server/`，使用 Spring Boot、Spring Cloud Alibaba、Nacos、Feign、MyBatis-Plus 和 Seata。
 - 音频文件主要使用腾讯云 VOD；封面和部分对象存储使用 MinIO。
@@ -225,6 +227,7 @@ npm --prefix frontend run build
 - [创作者主页设计与数据契约](backend/创作者主页-DESIGN.md)
 - [日志追溯系统使用说明](backend/日志追溯系统使用说明.md)
 - [AI 知识库增量同步实施说明](backend/AI知识库增量同步实施说明.md)
+- [AI 专项增强：A1～A6 完整实现与验收](backend/AI专项增强-完整实现与验收.md)
 - [Spotify 风格全站设计同步](backend/Spotify全站设计同步记录.md)
 
 ## 音频和字幕导入工具

@@ -92,9 +92,13 @@ public class KnowledgeSyncStore {
     }
 
     public Map<String, Object> claim(boolean allowEmbedding) {
+        return claim(allowEmbedding, null, null);
+    }
+
+    public Map<String, Object> claim(boolean allowEmbedding, String kind, Long sourceId) {
         return transactions.execute(status -> {
             jdbc.update("UPDATE ai_kb_revision SET state=IF(attempts>=?,'dead','pending'),last_error='lease_expired' WHERE state='working' AND lease_until<CURRENT_TIMESTAMP(6)", config.getMaxAttempts());
-            List<Map<String, Object>> rows = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? OR r.withdrawn=1) ORDER BY r.retry_at,r.id LIMIT 1 FOR UPDATE SKIP LOCKED", config.getMaxAttempts(), allowEmbedding);
+            List<Map<String, Object>> rows = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? OR r.withdrawn=1) AND (? IS NULL OR r.source_kind=?) AND (? IS NULL OR r.source_id=?) ORDER BY r.retry_at,r.id LIMIT 1 FOR UPDATE SKIP LOCKED", config.getMaxAttempts(), allowEmbedding, kind, kind, sourceId, sourceId);
             if (rows.isEmpty()) return null;
             Map<String, Object> row = rows.get(0);
             String token = UUID.randomUUID().toString();

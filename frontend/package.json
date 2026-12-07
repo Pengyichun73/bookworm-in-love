@@ -6,6 +6,8 @@
   "engines": { "node": ">=22.12.0" },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
+    "dev:ai-ops": "vite --config vite.ai-ops.config.ts",
+    "build:ai-ops": "vue-tsc --noEmit && vite build --config vite.ai-ops.config.ts",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1"
   },

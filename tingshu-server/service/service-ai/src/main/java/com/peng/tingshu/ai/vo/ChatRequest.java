@@ -11,4 +11,6 @@ public class ChatRequest {
     private Long creatorId;
     private Long rankingCategoryId;
     private String rankingDimension;
+    private String analysisMode;
+    private Long spoilerUntilMs;
 }

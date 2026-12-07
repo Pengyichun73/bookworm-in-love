@@ -38,7 +38,7 @@ const routes = [
   ['POST', '/api/comment/save'],
   ['PUT', '/api/comment/praise/[0-9]+/[a-zA-Z0-9_-]+'],
   ['DELETE', '/api/comment/remove/[0-9]+/[a-zA-Z0-9_-]+'],
-  ['POST', '/api/ai/(chat|feedback)'],
+  ['POST', '/api/ai/(chat(?:/stream)?|feedback)'],
   ['GET', '/api/album/transcripts/tracks/[0-9]+(?:/submissions)?'],
   ['POST', '/api/album/transcripts/tracks/[0-9]+'],
   ['GET', '/api/album/transcripts/revisions/[0-9]+'],

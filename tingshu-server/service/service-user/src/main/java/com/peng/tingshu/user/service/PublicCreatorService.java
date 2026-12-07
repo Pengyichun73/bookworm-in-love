@@ -39,12 +39,24 @@ public class PublicCreatorService {
     }
 
     public CreatorPageVo search(String keyword, int page, int size) {
+        return search(keyword, page, size, false);
+    }
+
+    public CreatorPageVo searchForAssistant(String keyword) {
+        if (keyword != null && !keyword.isBlank()) {
+            var exact = search(keyword, 1, 5, true);
+            if (exact.total() > 0) return exact;
+        }
+        return search(keyword, 1, 5, false);
+    }
+
+    private CreatorPageVo search(String keyword, int page, int size, boolean exact) {
         validatePage(page, size);
         String query = keyword == null ? "" : keyword.trim();
         if (query.length() > 80) throw new GuiguException(400, "创作者关键词不能超过80字");
-        String filter = query.isEmpty() ? "" : " AND u.nickname LIKE ? ESCAPE '!'";
+        String filter = query.isEmpty() ? "" : exact ? " AND u.nickname=?" : " AND u.nickname LIKE ? ESCAPE '!'";
         List<Object> params = new ArrayList<>();
-        if (!query.isEmpty()) params.add("%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
+        if (!query.isEmpty()) params.add(exact ? query : "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
         Long total = jdbc.queryForObject("SELECT COUNT(DISTINCT u.id)" + scope() + filter, Long.class, params.toArray());
         params.add(size);
         params.add((page - 1) * size);

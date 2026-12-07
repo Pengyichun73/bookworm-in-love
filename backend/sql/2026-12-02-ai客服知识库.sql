@@ -80,13 +80,6 @@ CREATE TABLE IF NOT EXISTS `ai_feedback` (
     KEY `idx_trace_id` (`trace_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'AI 客服用户反馈';
 
--- 初始 FAQ（可替换为真实内容后重建索引）
-INSERT INTO `ai_kb_document` (`title`, `category`, `content`)
-SELECT '会员与订阅说明', 'membership',
-       '## 会员权益\n会员可以免费收听标注为 VIP 免费的专辑。\n\n## 订阅与购买\n订阅是把专辑加入书架，购买是获得付费专辑的收听权限，两者不同。\n\n## 退款\n虚拟内容一经购买不支持无理由退款，若支付异常请联系人工客服。'
-WHERE NOT EXISTS (SELECT 1 FROM `ai_kb_document` WHERE `title` = '会员与订阅说明');
-
-INSERT INTO `ai_kb_document` (`title`, `category`, `content`)
-SELECT '订单与支付常见问题', 'order',
-       '## 支付方式\n支持微信支付与账户余额支付。\n\n## 订单状态\n未支付订单会在一段时间后自动关闭，已支付订单可在“我的订单”查看。\n\n## 支付未到账\n若扣款成功但订单未更新，请稍后刷新；仍未更新请提供订单号联系人工客服。'
-WHERE NOT EXISTS (SELECT 1 FROM `ai_kb_document` WHERE `title` = '订单与支付常见问题');
+-- FAQ 数据与结构分离，不再写入未经核对的支付渠道和退款承诺。
+-- 完成增量同步、私有来源隔离和公开来源关联迁移后，另行审阅并执行：
+-- backend/sql/2026-12-07-AI知识治理FAQ.sql

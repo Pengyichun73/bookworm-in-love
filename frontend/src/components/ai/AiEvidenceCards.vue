@@ -1,0 +1,34 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import type { CatalogEvidence } from '../../api/ai/interfaces';
+import AppIcon from '../AppIcon.vue';
+import { safeContentPath } from './navigation';
+
+const props = defineProps<{ evidence: CatalogEvidence[]; clarification?: boolean }>();
+const cards = computed(() => {
+  const seen = new Set<string>();
+  return props.evidence.filter(item => {
+    const destination = safeContentPath(item.path);
+    if (!destination || !['catalog', 'creator', 'ranking'].includes(item.source) || seen.has(destination)) return false;
+    seen.add(destination);
+    return true;
+  });
+});
+const sources: Record<string, string> = { catalog: '公开专辑资料', creator: '公开创作者资料', ranking: '排行榜接口' };
+</script>
+
+<template>
+  <section v-if="evidence.length" class="evidence" :aria-label="clarification ? '待确认的公开资料候选' : '公开业务资料'">
+    <p v-if="clarification" class="clarification">请选择对应作品或创作者，进入页面后继续提问。打开页面不会自动播放或购买。</p>
+    <ul v-if="cards.length">
+      <li v-for="item in cards" :key="item.path">
+        <RouterLink class="evidence-card" :to="item.path"><span class="evidence-icon"><AppIcon :name="item.path.startsWith('/creator/') ? 'User' : item.path.startsWith('/track/') ? 'AudioLines' : 'BookOpen'" :size="18" /></span><span class="identity"><small>{{ sources[item.source] }}</small><strong>{{ item.title }}</strong></span><AppIcon name="ArrowUpRight" :size="15" /></RouterLink>
+      </li>
+    </ul>
+    <details v-for="(item, index) in evidence" :key="`${item.source}-${index}`"><summary>{{ item.title || '业务资料' }} · 来源详情</summary><p>{{ item.text }}</p></details>
+  </section>
+</template>
+
+<style scoped>
+.evidence{margin-top:10px}.clarification{font-size:11px;line-height:1.8;color:var(--muted);margin:0 0 10px}ul{list-style:none;display:grid;gap:7px;margin:0;padding:0}.evidence-card{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:10px;padding:11px;background:var(--raised)}.evidence-card:hover{border-color:var(--primary)}.evidence-icon{width:34px;height:34px;flex-shrink:0;display:grid;place-items:center;border-radius:8px;background:var(--accent-soft);color:var(--primary)}.identity{flex:1;min-width:0}.identity small{display:block;color:var(--muted);font-size:10px;margin-bottom:5px}.identity strong{display:block;font-size:12px;line-height:1.6;overflow-wrap:anywhere}.evidence-card>svg{flex-shrink:0;color:var(--primary)}details{margin-top:9px;font-size:11px;color:var(--muted)}summary{cursor:pointer;overflow-wrap:anywhere}details p{line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0 0}a:focus-visible,summary:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
+</style>

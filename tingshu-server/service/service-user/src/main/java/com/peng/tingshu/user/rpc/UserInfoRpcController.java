@@ -25,7 +25,7 @@ public class UserInfoRpcController {
 
     @GetMapping("/creators")
     public Result<com.peng.tingshu.vo.user.CreatorPageVo> creators(@org.springframework.web.bind.annotation.RequestParam(defaultValue = "") String q) {
-        return Result.ok(publicCreators.search(q, 1, 5));
+        return Result.ok(publicCreators.searchForAssistant(q));
     }
 
     @GetMapping("/creators/{id}")

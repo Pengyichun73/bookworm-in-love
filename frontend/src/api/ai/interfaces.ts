@@ -6,6 +6,8 @@ export interface AiChatRequest {
   trackId?: number;
   rankingCategoryId?: number;
   rankingDimension?: string;
+  analysisMode?: 'summary' | 'highlights' | 'question';
+  spoilerUntilMs?: number;
 }
 
 export interface CatalogEvidence { albumId: number | null; title: string; path: string; text: string; source: string }
@@ -27,6 +29,10 @@ export interface AiCitation {
   score: number | null;
   trackId?: number;
   startMs?: number;
+  endMs?: number;
+  revisionId?: number;
+  sourceKind?: string;
+  sourceId?: number;
 }
 
 export interface AiChatResponse {

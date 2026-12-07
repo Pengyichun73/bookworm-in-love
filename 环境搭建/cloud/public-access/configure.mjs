@@ -67,7 +67,7 @@ const website = await ensureApp({
     { behavior: 'public', path_pattern: '/.well-known/acme-challenge/*' },
     { behavior: 'public', path_pattern: '/.well-known/vercel/*' },
   ] }],
-  session_duration: '8h', allowed_idps: [otp.id], auto_redirect_to_identity: true,
+  session_duration: '24h', allowed_idps: [otp.id], auto_redirect_to_identity: true,
   policies: [{ name: 'Owner only', decision: 'allow', include: [{ email: { email: identity.email } }] }],
 });
 const origin = await ensureApp({

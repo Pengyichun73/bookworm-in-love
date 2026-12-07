@@ -17,9 +17,11 @@ public class CreatorQuestionService {
 
     public boolean supports(String question, Long creatorId) {
         if (question.matches(".*(我的订单|我的余额|我的会员|手机号|密码|登录|注册|私信|身份证|住址).*")) return false;
-        return question.matches(".*(创作者|主播|歌手|作者|用户主页|热门用户|用户排名|用户搜索).*")
-                || question.matches(".*(查找|搜索|介绍).*用户.*")
-                || creatorId != null && question.matches(".*(这位|这个用户|他的|她的|作品|介绍|简介).*");
+        if (Pattern.compile("[》”\"]\\s*的?\\s*(作者|创作者|演唱者|歌手)").matcher(question).find()) return false;
+        String intent = QUOTED.matcher(question).replaceAll("");
+        return intent.matches(".*(创作者|主播|歌手|作者|用户主页|热门用户|用户排名|用户搜索).*")
+                || intent.matches(".*(查找|搜索|介绍).*用户.*")
+                || creatorId != null && intent.matches(".*(这位|这个用户|他的|她的|作品|介绍|简介).*");
     }
 
     public CreatorAnswer query(String question, Long creatorId) {
@@ -43,6 +45,12 @@ public class CreatorQuestionService {
             var evidence = new java.util.ArrayList<>(records.stream().map(creator -> new CatalogEvidence(null, plain(creator.nickname(), 100), "/creator/" + creator.id(),
                     "创作者ID=" + creator.id() + "；公开专辑=" + creator.albumCount() + "；公开声音=" + creator.trackCount()
                             + "；公开专辑累计播放=" + creator.playCount() + "；公开简介=" + plain(creator.intro(), 300), "creator")).toList());
+            if (!keyword.isBlank() && !question.matches(".*(有哪些|有什么|列出|列表).*")) {
+                if (records.size() > 1 || !keyword.equalsIgnoreCase(records.get(0).nickname())) {
+                    return new CreatorAnswer("尚不能唯一确认创作者，请从下方主页选择对应用户后继续提问，或补充完整昵称；不能将候选的作品和统计合并为同一个人。",
+                            "clarification", evidence);
+                }
+            }
             String answer = records.stream().map(creator -> plain(creator.nickname(), 100) + "（ID " + creator.id() + "）："
                     + creator.albumCount() + " 张公开专辑、" + creator.trackCount() + " 个公开声音、" + creator.playCount() + " 次累计播放")
                     .collect(java.util.stream.Collectors.joining("\n"));
