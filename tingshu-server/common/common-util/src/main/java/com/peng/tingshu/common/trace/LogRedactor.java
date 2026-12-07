@@ -4,7 +4,7 @@ import java.util.regex.Pattern;
 
 public final class LogRedactor {
     private static final Pattern CREDENTIAL = Pattern.compile(
-            "(?i)((?:token|refreshToken|accessToken|authorization|api[-_]?key|secret[-_]?key|appSecret|password|openId|wxOpenId|phone|mobile|pushUrl)[\"']?\\s*[:=]\\s*)(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^\\s,;\"'}]+)");
+            "(?i)((?:token|refreshToken|accessToken|authorization|api[-_]?key|secret[-_]?(?:key|id)|vodSessionKey|appSecret|password|openId|wxOpenId|phone|mobile|pushUrl)[\"']?\\s*[:=]\\s*)(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^\\s,;\"'}]+)");
     private static final Pattern BEARER = Pattern.compile("(?i)Bearer\\s+[^\\s,\\\"']+");
     private static final Pattern JWT = Pattern.compile("eyJ[a-zA-Z0-9_-]+\\.[a-zA-Z0-9_-]+\\.[a-zA-Z0-9_-]+");
     private static final Pattern LIVE_URL = Pattern.compile("(?i)(?:webrtc|rtmp)://[^\\s\\\"']+");

@@ -10,6 +10,8 @@ import { demoChapters } from '../data/catalog';
 import { formatTime } from '../utils/storage';
 import { demoAudioUrl, isDemoMode } from '../config';
 import AlbumCard from '../components/AlbumCard.vue';
+import AtmosphereImage from '../components/AtmosphereImage.vue';
+import { photoSoundscapes } from '../data/soundscapes';
 import AppIcon from '../components/AppIcon.vue';
 import PaginationControls from '../components/PaginationControls.vue';
 import { useAuthStore } from '../stores/auth';
@@ -206,7 +208,7 @@ onBeforeUnmount(() => { requestVersion++; });
 
 <template>
   <div class="library-page" :class="`collection-view-${presentation.view.value}`">
-  <section class="lib-heading"><div><span class="eyebrow">{{ isHistory ? 'PICK UP WHERE YOU LEFT OFF' : 'YOUR OWN LISTENING ROOM' }}</span><h1>{{ isHistory ? '最近收听' : '我的书架' }}</h1><p>{{ isHistory ? '每一段听过的声音，都有迹可循。' : '把喜欢的声音留下来，随时接着听。' }}</p></div><span class="quiet-tag">{{ isHistory || tab === 'local' ? '当前浏览器 · 本地记录' : tab === 'purchases' ? '当前账号 · 已购权益' : '当前账号 · 云端订阅' }}</span></section>
+  <section class="lib-heading lib-soundscape"><AtmosphereImage :scene="photoSoundscapes[2]" /><div><span class="eyebrow">{{ isHistory ? 'PICK UP WHERE YOU LEFT OFF' : 'YOUR OWN LISTENING ROOM' }}</span><h1>{{ isHistory ? '最近收听' : '我的书架' }}</h1><p>{{ isHistory ? '每一段听过的声音，都有迹可循。' : '把喜欢的声音留下来，随时接着听。' }}</p></div><span class="quiet-tag">{{ isHistory || tab === 'local' ? '当前浏览器 · 本地记录' : tab === 'purchases' ? '当前账号 · 已购权益' : '当前账号 · 云端订阅' }}</span></section>
   <CollectionToolbar :view="presentation.view.value" :filter="filter" :sort="sort" :sort-options="sortOptions" :filter-label="localSource ? '筛选本地标题或创作者' : tab === 'purchases' ? '仅筛选当前页已购标题' : '仅筛选当前页订阅标题'" :disabled="loading" :storage-error="presentation.storageError.value" @update:view="presentation.select" @update:filter="filter = $event" @update:sort="sort = $event" />
   <div v-if="localSource" ref="localTools"><LocalLibraryToolbar :history="isHistory" :collection="collection" :collections="fixedCollections" :selecting="selecting" :selected-count="selection.length" :visible-count="visibleChoices.length" :result-count="localResults.length" :page-selected="pageSelected" :confirming="confirmingRemove" :selected-titles="selectedTitles" :storage-error="localStorageError" :relation-error="localRelationError" @collection="chooseCollection" @toggle="selecting ? resetSelection() : selecting = true" @page="selectPage" @clear="selection = []" @confirm="confirmingRemove = true" @cancel="confirmingRemove = false" @remove="removeSelected" @export="exportLocal" @reload="reloadLocalData" /></div>
   <p class="lib-scope-note" role="status">来源：{{ sourceLabel }}。<template v-if="localSource">筛选和排序覆盖当前浏览器的这份本地记录<template v-if="keyword"> · {{ total }} 项匹配</template>。</template><template v-else>仅处理第 {{ page }} 页已载入的 {{ currentPageLoaded }} 项，当前页匹配 {{ currentPageMatches }} 项；不代表全库搜索，分页总数仍为服务端 {{ remoteTotal }} 项。</template></p>
@@ -236,6 +238,7 @@ onBeforeUnmount(() => { requestVersion++; });
 </template>
 
 <style scoped>
+.lib-heading.lib-soundscape{position:relative;isolation:isolate;overflow:hidden;min-height:240px;align-items:flex-end;padding:32px;border-radius:var(--radius-panel)}.lib-heading.lib-soundscape>:not(.atmosphere-image){position:relative;z-index:1}.lib-heading.lib-soundscape p{color:#ffffffc4}.lib-heading.lib-soundscape>.quiet-tag{background:#11181b8c;border-color:#ffffff29;color:#fff}@media(max-width:720px){.lib-heading.lib-soundscape{min-height:230px;padding:24px 18px;align-items:flex-start;justify-content:flex-end}}
 .lib-scope-note{font-size:11px;color:var(--muted);line-height:1.8;font-variant-numeric:tabular-nums;margin:0}.lib-album-rows{display:grid;gap:10px;min-width:0}
 .library-page{display:flex;flex-direction:column;gap:26px;min-width:0}.lib-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:22px}.lib-heading>div{min-width:0}.lib-heading h1{font-size:clamp(28px,3.4vw,42px);font-weight:800;letter-spacing:-.04em;margin:12px 0}.lib-heading p{color:var(--muted);font-size:13px;line-height:1.8}.lib-heading>.quiet-tag{flex-shrink:0;margin-top:6px}
 .lib-tabs{display:flex;flex-wrap:wrap;gap:8px;padding-bottom:18px;border-bottom:1px solid var(--border-subtle)}.lib-tabs button{display:flex;align-items:center;gap:8px;min-height:38px;padding:9px 16px;border-radius:var(--radius-pill);color:var(--muted);background:var(--surface-elevated);font-size:12px;transition:background-color var(--motion-hover),color var(--motion-hover)}.lib-tabs button:hover{background:var(--surface-hover);color:var(--text)}.lib-tabs button[aria-pressed=true]{background:var(--selected-bg);color:var(--selected-text)}.lib-tabs button span{font-size:10px;font-variant-numeric:tabular-nums}.lib-note{margin:0}

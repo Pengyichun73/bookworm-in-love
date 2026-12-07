@@ -32,3 +32,8 @@ function play(album: ListeningAlbum) {
     <span v-if="!compact" class="album-description">{{ album.description }}</span>
   </article></ContextMenu>
 </template>
+
+<style scoped>
+@media(hover:hover) and (pointer:fine){.album-art img.is-ready{transition:opacity 180ms ease,transform 450ms cubic-bezier(.2,.7,.2,1)}.album-card:hover .album-art img.is-ready{transform:scale(1.035)}.album-card:focus-within{background:var(--surface-hover)}}
+@media(prefers-reduced-motion:reduce){.album-art img.is-ready{transition:none}.album-card:hover .album-art img.is-ready{transform:none}}
+</style>

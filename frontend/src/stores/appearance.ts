@@ -1,6 +1,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { readLocal, saveLocal } from '../utils/storage';
+import { photoSoundscapes } from '../data/soundscapes';
 
 export const listeningScenes = [
   { id: 'gallery-mat', name: '展陈侧光', caption: '暗墙与定向侧光，为封面留出空间', color: '#46535e' },
@@ -9,6 +10,7 @@ export const listeningScenes = [
   { id: 'nocturne-grain', name: '暗房胶片', caption: '细腻胶片颗粒，留一处安静阅读', color: '#3b4252' },
   { id: 'vinyl-turntable', name: '黑胶唱片', caption: '唱片刻纹与中心封面，转动只随当前收听', color: '#4c554b' },
   { id: 'gallery-frame', name: '装框画廊', caption: '窄框、留白与展墙侧光，静静陈列真实封面', color: '#665b4e' },
+  ...photoSoundscapes,
 ] as const;
 
 export type ListeningScene = typeof listeningScenes[number]['id'];

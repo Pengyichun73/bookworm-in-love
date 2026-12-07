@@ -105,6 +105,7 @@ watch(() => props.live, startPaint);
 <template>
   <div ref="root" class="player-slider" :class="{ 'is-interacting': interacting, 'is-disabled': disabled }" :style="{ '--slider-ratio': ratio }">
     <div class="slider-rail" aria-hidden="true"><span class="slider-fill"></span></div>
+    <span v-if="interacting && formatValue" class="slider-preview" :style="{ left: `clamp(30px, ${ratio * 100}%, calc(100% - 30px))` }" aria-hidden="true">{{ formatValue(displayed) }}</span>
     <input ref="input" type="range" min="0" :max="maximum" :step="step" :value="displayed" :disabled="disabled" :aria-label="label" :aria-valuetext="formatValue?.(displayed)" @pointerdown="begin" @input="move" @change="finish" @blur="finish" @keydown.esc="cancelKey" />
   </div>
 </template>
@@ -124,5 +125,6 @@ watch(() => props.live, startPaint);
 .player-slider:hover>input::-webkit-slider-thumb,.player-slider:focus-within>input::-webkit-slider-thumb,.is-interacting>input::-webkit-slider-thumb{opacity:1;transform:scale(1)}
 .player-slider:hover>input::-moz-range-thumb,.player-slider:focus-within>input::-moz-range-thumb,.is-interacting>input::-moz-range-thumb{opacity:1;transform:scale(1)}
 .is-disabled{opacity:.4;pointer-events:none}.player-slider>input:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
+.slider-preview{position:absolute;bottom:calc(100% + 8px);transform:translateX(-50%);padding:6px 10px;min-width:48px;border:1px solid var(--line);border-radius:7px;background:var(--surface-overlay);box-shadow:0 4px 16px #0004;color:var(--text);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.4;text-align:center;white-space:nowrap;pointer-events:none;z-index:3}
 @media(pointer:coarse){.player-slider{height:28px}.player-slider>input::-webkit-slider-thumb{opacity:1;transform:none}.player-slider>input::-moz-range-thumb{opacity:1;transform:none}}
 </style>

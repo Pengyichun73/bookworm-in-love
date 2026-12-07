@@ -5,9 +5,13 @@ import com.peng.tingshu.album.service.VodService;
 import com.peng.tingshu.common.execption.GuiguException;
 import com.peng.tingshu.common.util.UploadFileUtil;
 import com.peng.tingshu.vo.album.TrackMediaInfoVo;
-import com.qcloud.vod.VodUploadClient;
-import com.qcloud.vod.model.VodUploadRequest;
-import com.qcloud.vod.model.VodUploadResponse;
+import com.qcloud.cos.COSClient;
+import com.qcloud.cos.ClientConfig;
+import com.qcloud.cos.auth.BasicSessionCredentials;
+import com.qcloud.cos.http.HttpProtocol;
+import com.qcloud.cos.model.ObjectMetadata;
+import com.qcloud.cos.model.PutObjectRequest;
+import com.qcloud.cos.region.Region;
 import com.tencentcloudapi.common.Credential;
 import com.tencentcloudapi.common.exception.TencentCloudSDKException;
 import com.tencentcloudapi.vod.v20180717.VodClient;
@@ -19,6 +23,11 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Base64;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.io.InputStream;
 
 
 @Service
@@ -43,24 +52,48 @@ public class VodServiceImpl implements VodService {
             throw new GuiguException(400, "音频文件不能超过 50 MB");
         }
 
-        // 1.构建vod的客户端对象
-        VodUploadClient vodClient = new VodUploadClient(vodConstantProperties.getSecretId(), vodConstantProperties.getSecretKey());
-
-
-        // 过渡获取到文件在磁盘上的完整路径
         String mediaFileUrl = UploadFileUtil.uploadTempPath(vodConstantProperties.getTempPath(), file);
-
-        // 2.构建上传请求对象
-        VodUploadRequest request = new VodUploadRequest();
-        request.setMediaFilePath(mediaFileUrl);
-        request.setSubAppId(subAppId);
-        request.setStorageRegion(vodConstantProperties.getRegion());
-        request.setConcurrentUploadNumber(5); // 5个线程并发上传
-
-        // 3.开始上传
         try {
-            VodUploadResponse response = vodClient.upload(vodConstantProperties.getRegion(), request);
-            //vod会防止id相同自动分配一个FileId，注意FileId是vod提供的，而不是我们提供的
+            VodClient vodClient = new VodClient(new Credential(vodConstantProperties.getSecretId(),
+                    vodConstantProperties.getSecretKey()), vodConstantProperties.getRegion());
+            String extension = filename.substring(filename.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
+            ApplyUploadRequest request = new ApplyUploadRequest();
+            request.setSubAppId(subAppId);
+            request.setMediaType(extension);
+            request.setStorageRegion(vodConstantProperties.getRegion());
+            ApplyUploadResponse upload = vodClient.ApplyUpload(request);
+            ClientConfig clientConfig = new ClientConfig(new Region(upload.getStorageRegion()));
+            clientConfig.setHttpProtocol(HttpProtocol.https);
+            COSClient cosClient = new COSClient(new BasicSessionCredentials(upload.getTempCertificate().getSecretId(),
+                    upload.getTempCertificate().getSecretKey(), upload.getTempCertificate().getToken()), clientConfig);
+            try {
+                MessageDigest digest = MessageDigest.getInstance("MD5");
+                try (InputStream input = Files.newInputStream(Path.of(mediaFileUrl))) {
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+                }
+                ObjectMetadata metadata = new ObjectMetadata();
+                metadata.setContentMD5(Base64.getEncoder().encodeToString(digest.digest()));
+                metadata.setContentType(switch (extension) {
+                    case "mp3" -> "audio/mpeg";
+                    case "m4a" -> "audio/mp4";
+                    case "wav" -> "audio/wav";
+                    case "ogg" -> "audio/ogg";
+                    case "flac" -> "audio/flac";
+                    default -> "audio/aac";
+                });
+                PutObjectRequest object = new PutObjectRequest(upload.getStorageBucket(),
+                        upload.getMediaStoragePath(), Path.of(mediaFileUrl).toFile());
+                object.setMetadata(metadata);
+                cosClient.putObject(object);
+            } finally {
+                cosClient.shutdown();
+            }
+            CommitUploadRequest commit = new CommitUploadRequest();
+            commit.setSubAppId(subAppId);
+            commit.setVodSessionKey(upload.getVodSessionKey());
+            CommitUploadResponse response = vodClient.CommitUpload(commit);
             log.info("Upload FileId = {}", response.getFileId());
 
             HashMap<String, Object> map = new HashMap<>();
@@ -71,8 +104,7 @@ public class VodServiceImpl implements VodService {
                     java.time.Duration.ofHours(24));
             return map;
         } catch (Exception e) {
-            // 业务方进行异常处理
-            log.error("上传音频文件到vod中失败：{}", e.getMessage());
+            log.error("上传音频文件到VOD失败，异常类型：{}", e.getClass().getSimpleName());
             throw new GuiguException(201, "上传音频文件到vod失败");
         } finally {
             try {

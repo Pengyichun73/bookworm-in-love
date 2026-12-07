@@ -11,7 +11,7 @@ const selected = computed(() => listeningScenes.find(item => item.id === appeara
 
 <template>
   <section id="listening-appearance" class="settings-panel appearance-settings" aria-labelledby="appearance-title">
-    <header class="appearance-heading"><div><span class="eyebrow">A LITTLE ATMOSPHERE</span><h2 id="appearance-title">给声音，一点氛围</h2><p>仅调整封面、歌词与沉浸模式；顶部简介保留专辑专属背景。</p></div><span class="appearance-local">仅此浏览器</span></header>
+    <header class="appearance-heading"><div><span class="eyebrow">A LITTLE ATMOSPHERE</span><h2 id="appearance-title">给声音，一点氛围</h2><p>六款光影与三幅原创摄影声景，用于封面、歌词与沉浸模式；顶部简介保留专辑专属背景。</p></div><span class="appearance-local">仅此浏览器</span></header>
     <div class="appearance-layout">
       <div class="appearance-preview">
         <ListeningBackdrop :scene="appearance.scene" :motion="false" :active="false" />

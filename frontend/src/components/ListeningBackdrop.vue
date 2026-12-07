@@ -3,10 +3,13 @@ import { computed } from 'vue';
 import { listeningScenes, type ListeningScene } from '../stores/appearance';
 import { useAlbumPalette } from '../composables/useAlbumPalette';
 import { useListeningMotion } from '../composables/useListeningMotion';
+import { photoSoundscapes } from '../data/soundscapes';
+import AtmosphereImage from './AtmosphereImage.vue';
 
 const props = withDefaults(defineProps<{ scene: ListeningScene; cover?: string; motion?: boolean; active?: boolean; lyrics?: boolean }>(), { cover: '', motion: true, active: false, lyrics: false });
 const palette = useAlbumPalette(() => undefined, () => props.cover);
 const { running } = useListeningMotion(() => props.active, () => props.motion);
+const photoScene = computed(() => photoSoundscapes.find(scene => scene.id === props.scene));
 const styleVars = computed(() => {
   const fallback = listeningScenes.find(scene => scene.id === props.scene)!.color;
   return { '--atm-base': palette.value.base, '--atm-accent': palette.value.isFallback ? fallback : palette.value.accent, '--atm-edge': palette.value.isFallback ? `color-mix(in srgb, ${fallback}, #101218 40%)` : palette.value.edge };
@@ -17,7 +20,8 @@ const styleVars = computed(() => {
   <div class="listening-backdrop" :class="{ 'is-running': running, 'for-lyrics': lyrics, 'motion-disabled': !running }" :style="styleVars" aria-hidden="true">
     <Transition name="ambience-fade">
       <div :key="scene" class="ambience-scene" :class="`scene-${scene}`">
-        <template v-if="scene === 'gallery-mat'">
+        <AtmosphereImage v-if="photoScene" :scene="photoScene" :active="active" :motion="motion" :reading="lyrics" />
+        <template v-else-if="scene === 'gallery-mat'">
           <div class="gallery-beam"></div>
           <div class="gallery-floor"></div>
           <div class="ambience-grain"></div>

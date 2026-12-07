@@ -36,7 +36,7 @@ def main():
         return {'context': str(ROOT), 'dockerfile': '环境搭建/cloud/docker/' + file, 'args': arguments}
     mounts = lambda source, target: {'type': 'bind', 'source': str(source), 'target': target, 'read_only': True}
     services = {'ssh-tunnel': {**common, 'build': build('Dockerfile.ssh'), 'image': 'bookworm/ssh-tunnel:local',
-        'networks': ['local'], 'ports': ['127.0.0.1:8500:8500'],
+        'networks': ['local'], 'ports': ['127.0.0.1:8500:8500', '127.0.0.1:19000:19000'],
         'environment': {'BOOKWORM_SSH_HOST': connection['serverAddress'], 'BOOKWORM_SSH_ALIAS': alias},
         'volumes': [mounts(identity, '/run/bookworm/identity'), mounts(known_hosts, '/run/bookworm/known_hosts')],
         'healthcheck': {'test': ['CMD', 'curl', '-fsS', '--max-time', '3', 'http://127.0.0.1:19000/minio/health/ready'], 'interval': '10s', 'timeout': '5s', 'retries': 6, 'start_period': '15s'}}}

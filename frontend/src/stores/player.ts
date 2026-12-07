@@ -637,6 +637,21 @@ export const usePlayerStore = defineStore('player', () => {
     queueEdited();
     return true;
   }
+  function reorderPendingEntry(entryId: string, targetId: string, placement: 'before' | 'after') {
+    if (!canEditQueue.value || entryId === targetId) return false;
+    const source = queueEntries.value.findIndex(entry => entry.entryId === entryId);
+    const target = queueEntries.value.findIndex(entry => entry.entryId === targetId);
+    if (source <= chapterIndex.value || target <= chapterIndex.value) return false;
+    let insertion = target + (placement === 'after' ? 1 : 0);
+    if (source < insertion) insertion--;
+    if (insertion === source) return false;
+    const reordered = [...queueEntries.value];
+    const [entry] = reordered.splice(source, 1);
+    reordered.splice(insertion, 0, entry!);
+    queueEntries.value = reordered;
+    queueEdited();
+    return true;
+  }
   function clearPendingQueue() {
     if (!canEditQueue.value) return false;
     for (const entry of queueEntries.value.slice(chapterIndex.value + 1)) excludedQueueTracks.add(String(entry.chapter.id));
@@ -673,7 +688,7 @@ export const usePlayerStore = defineStore('player', () => {
     listeningActivityStatus: listeningActivity.status,
     spectrumCapability,
     queueEntries, currentQueueEntryId, pendingQueueCount, canEditQueue, queueSource, queuePageLoading, queueRevision: queueVersion,
-    movePendingEntry, removePendingEntry, clearPendingQueue, resumeQueueContinuation, playQueueEntry,
+    movePendingEntry, reorderPendingEntry, removePendingEntry, clearPendingQueue, resumeQueueContinuation, playQueueEntry,
     smartResumeEnabled, setSmartResume, timerAtChapterEnd, setChapterEndTimer,
     defaultSpeed, hasAlbumSpeed, speedForAlbum, setDefaultSpeed, rememberAlbumSpeed,
     localProgressStatus: progress.localStatus, cloudProgressStatus: progress.cloudStatus, pendingProgressCount: progress.pendingCount,
