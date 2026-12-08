@@ -36,6 +36,7 @@ interface Message {
   cancelled?: boolean;
   traceId?: string;
   turnId?: number;
+  question?: string;
 }
 
 const route = useRoute();
@@ -185,10 +186,10 @@ async function selectSession(id: string) {
     try {
       const response = await aiService.messages(id, { signal: controller.signal, session: requestSession() });
       if (version !== conversationVersion || generation !== historyVersion || controller.signal.aborted) return;
-      const turns = new Map<string, number>();
+      const turns = new Map<string, { key: number; question: string }>();
       messages.value = response.data.map(item => {
-        const key = ++sequence; if (item.role === 'user') turns.set(item.traceId, key);
-        return { key, role: item.role, content: item.content, traceId: item.traceId, turnId: turns.get(item.traceId), cancelled: item.status === 'cancelled', failed: item.status === 'failed', notice: item.role === 'assistant' && item.status === 'failed' ? '这轮回答未完成，保留现有记录；你可以补充问题后重新提问。' : undefined, data: item.data && item.status === 'completed' ? { ...item.data, answer: item.content } as AiChatResponse : undefined };
+        const key = ++sequence; if (item.role === 'user') turns.set(item.traceId, { key, question: item.content });
+        return { key, role: item.role, content: item.content, traceId: item.traceId, turnId: turns.get(item.traceId)?.key, question: turns.get(item.traceId)?.question, cancelled: item.status === 'cancelled', failed: item.status === 'failed', notice: item.role === 'assistant' && item.status === 'failed' ? '这轮回答未完成，保留现有记录；你可以补充问题后重新提问。' : undefined, data: item.data && item.status === 'completed' ? { ...item.data, answer: item.content } as AiChatResponse : undefined };
       });
       drafts.set(id, { messages: messages.value, updatedAt: remoteSessions.value.find(item => item.sessionId === id)?.updatedAt || response.data.at(-1)?.createdAt || new Date().toISOString() });
     } catch { if (version === conversationVersion && generation === historyVersion && !controller.signal.aborted) historyError.value = '此会话暂时无法读取，未使用其他账号的记录替代。'; }
@@ -343,7 +344,7 @@ async function rate(message: Message, helpful: boolean, reason?: string) {
   message.feedbackPending = true;
   message.notice = undefined;
   try {
-    await aiService.feedback({ traceId: message.data.traceId, question: message.request?.question || '', answerDigest: message.content.slice(0, 200), helpful, reason }, { signal: controller.signal, session: requestSession() });
+    await aiService.feedback({ traceId: message.data.traceId, question: message.question || message.request?.question || '', answerDigest: message.content.slice(0, 200), helpful, reason }, { signal: controller.signal, session: requestSession() });
     if (version !== conversationVersion || controller.signal.aborted) return;
     message.feedback = helpful;
     message.notice = '反馈已提交';
