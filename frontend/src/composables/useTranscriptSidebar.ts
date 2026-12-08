@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue';
 
 const activePanel = ref<string | null>(null);
 export const transcriptPublicationVersion = reactive<Record<number, number>>({});
+export function hasTranscriptSidebar() { return activePanel.value !== null; }
 
 export function notifyTranscriptPublished(trackId: number) {
   transcriptPublicationVersion[trackId] = (transcriptPublicationVersion[trackId] || 0) + 1;

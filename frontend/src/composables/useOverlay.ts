@@ -9,7 +9,7 @@ interface OverlayOptions {
   initialFocus?: () => HTMLElement | undefined | null;
   extraRoots?: () => (HTMLElement | null | undefined)[];
   modal?: boolean | 'mobile';
-  autoFocus?: boolean;
+  autoFocus?: boolean | (() => boolean);
   dismissOutside?: boolean;
 }
 interface OverlayEntry {
@@ -24,6 +24,8 @@ let revision = 0;
 let listening = false;
 let locked = false;
 let previousOverflow = '';
+let lockedPanel: HTMLElement | null = null;
+let previousPanelOverflow = '';
 let mediaQuery: MediaQueryList | undefined;
 const focusSelector = 'button:not(:disabled), a[href], input:not(:disabled):not([type="hidden"]), textarea:not(:disabled), select:not(:disabled), summary, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
 function isModal(entry: OverlayEntry) { return entry.options.modal === true || entry.options.modal === 'mobile' && mobile.value; }
@@ -156,8 +158,18 @@ function synchronize() {
     mediaQuery?.removeEventListener('change', mediaChanged);
   }
   const shouldLock = stack.value.some(isModal);
-  if (shouldLock && !locked) { previousOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden'; locked = true; }
-  else if (!shouldLock && locked) { document.body.style.overflow = previousOverflow; locked = false; }
+  if (shouldLock && !locked) {
+    previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    lockedPanel = document.getElementById('main-content');
+    if (lockedPanel) { previousPanelOverflow = lockedPanel.style.overflow; lockedPanel.style.overflow = 'hidden'; }
+    locked = true;
+  } else if (!shouldLock && locked) {
+    document.body.style.overflow = previousOverflow;
+    if (lockedPanel) lockedPanel.style.overflow = previousPanelOverflow;
+    lockedPanel = null;
+    locked = false;
+  }
 }
 watch([stack, mobile], synchronize, { flush: 'sync' });
 
@@ -190,7 +202,10 @@ export function useOverlay(options: OverlayOptions) {
     stack.value = [...stack.value, entry];
     const current = entry;
     revision++;
-    void nextTick(() => { if (entry === current && top.value && options.autoFocus !== false) focusEntry(current); });
+    void nextTick(() => {
+      const autoFocus = typeof options.autoFocus === 'function' ? options.autoFocus() : options.autoFocus !== false;
+      if (entry === current && top.value && autoFocus) focusEntry(current);
+    });
   }, { immediate: true, flush: 'sync' });
   onScopeDispose(() => {
     if (!entry) return;

@@ -8,7 +8,7 @@ export interface CreatorAlbum { id: number; albumTitle: string; coverUrl: string
 export interface CreatorTrack { trackId: number; trackTitle: string; mediaDuration: number; coverUrl: string; albumId: number; albumTitle: string; payType: string; priceType: string; playCount: number }
 class CreatorsApi extends Service {
   search(q = '', page = 1, size = 20, signal?: AbortSignal) { return this.get<CreatorPage<PublicCreator>>({ url: '/api/user/creators', data: { q, page, size }, signal }); }
-  profile(id: number) { return this.get<PublicCreator>({ url: `/api/user/creators/${id}` }); }
+  profile(id: number, signal?: AbortSignal) { return this.get<PublicCreator>({ url: `/api/user/creators/${id}`, signal }); }
   albums(id: number, page = 1) { return this.get<CreatorPage<CreatorAlbum>>({ url: `/api/user/creators/${id}/albums`, data: { page, size: 12 } }); }
   tracks(id: number) { return this.get<CreatorTrack[]>({ url: `/api/user/creators/${id}/tracks` }); }
 }

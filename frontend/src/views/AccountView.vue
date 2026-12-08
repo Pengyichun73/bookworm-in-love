@@ -16,6 +16,7 @@ import PlaybackSpeedControl from '../components/PlaybackSpeedControl.vue';
 import { playbackSpeeds } from '../utils/playback';
 import SleepTimerControl from '../components/SleepTimerControl.vue';
 import SleepCountdown from '../components/SleepCountdown.vue';
+import PictureInPictureSettings from '../components/PictureInPictureSettings.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -120,6 +121,7 @@ function changePage(next: number) {
   <section class="page-heading"><div><span class="eyebrow">MAKE ROOM FOR YOURSELF</span><h1>{{ title }}</h1><p>{{ isSettings ? '让声音，按照你喜欢的方式发生。' : '一段属于你的声音时光。' }}</p></div><span class="quiet-tag">{{ isDemoMode ? '离线体验' : (auth.isAuthenticated ? '已登录网页账号' : '未登录') }}</span></section>
   <ListeningAppearanceSettings v-if="isSettings" />
   <template v-if="isSettings">
+    <PictureInPictureSettings />
     <section class="settings-panel"><h2>播放偏好</h2>
       <div class="setting-row"><div><strong>浏览器默认倍速</strong><p>仅此浏览器保存；专辑单独记忆的倍速优先。</p></div><select class="secondary-button" aria-label="浏览器默认播放倍速" :value="player.defaultSpeed" @change="player.setDefaultSpeed(Number(($event.target as HTMLSelectElement).value))"><option v-for="value in playbackSpeeds" :key="value" :value="value">{{ value }}×</option></select></div>
       <div v-if="player.album" class="setting-row"><div><strong>当前专辑倍速</strong><p>{{ player.album.title }} · {{ player.hasAlbumSpeed ? '使用专辑覆盖' : '跟随浏览器默认' }}</p></div><PlaybackSpeedControl /></div>

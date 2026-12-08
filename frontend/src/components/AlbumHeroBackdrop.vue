@@ -16,8 +16,8 @@ const styleVars = computed(() => ({ '--album-base': palette.value.base, '--album
 </template>
 
 <style scoped>
-.album-hero-backdrop{position:absolute;inset:0;z-index:0;pointer-events:none;border-radius:inherit;overflow:hidden;background:var(--album-base,#14161a)}
-.album-hero-light{position:absolute;inset:0;background:radial-gradient(65% 130% at 90% 6%,color-mix(in srgb,var(--album-accent) 72%,transparent),transparent 70%),linear-gradient(122deg,var(--album-base),color-mix(in srgb,var(--album-edge) 75%,var(--album-base)) 55%,var(--album-base))}
+.album-hero-backdrop{position:absolute;inset:0;z-index:0;pointer-events:none;border-radius:inherit;overflow:hidden;background:var(--surface-base)}
+.album-hero-light{position:absolute;inset:0;background:linear-gradient(180deg,color-mix(in srgb,var(--album-accent) 70%,#121212),#121212 min(100%,360px))}
 .album-hero-grain{position:absolute;inset:0;opacity:.04;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23grain)'/%3E%3C/svg%3E");mix-blend-mode:overlay}
-.album-hero-scrim{position:absolute;inset:0;background:linear-gradient(90deg,#0a0c1085,#0a0c1038 55%,#0a0c101f),linear-gradient(180deg,#0a0c100f,#0a0c1073)}
+.album-hero-scrim{position:absolute;inset:0;background:linear-gradient(180deg,#0009,#0000 360px),linear-gradient(180deg,transparent,#121212)}
 </style>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+import { useRouter } from 'vue-router';
 import type { ListeningAlbum } from '../data/catalog';
 import { demoChapters } from '../data/catalog';
 import { usePlayerStore } from '../stores/player';
@@ -12,20 +14,24 @@ const props = defineProps<{ album: ListeningAlbum; compact?: boolean; priority?:
 const { image, ready, failed, reveal, fail } = useImageReveal(() => props.album.cover);
 const player = usePlayerStore();
 const library = useLibraryStore();
+const router = useRouter();
+const isCurrent = computed(() => Boolean(player.chapter && String(player.album?.id) === String(props.album.id)));
+const isPlaying = computed(() => isCurrent.value && player.playing);
 function play(album: ListeningAlbum) {
-  if (album.demo) void player.playAlbum(album, demoChapters(album));
-  else library.notify('打开专辑后选择章节即可收听。');
+  if (isCurrent.value) void player.toggle();
+  else if (album.demo) void player.playAlbum(album, demoChapters(album));
+  else void router.push(`/album/${album.id}`);
 }
 </script>
 
 <template>
-  <ContextMenu :items="[{ command: { id: 'album.open', album } }, { command: { id: 'album.save', album } }, { command: { id: 'album.copy', album } }]"><article class="album-card" :class="{ compact }">
+  <ContextMenu :items="[{ command: { id: 'album.open', album } }, { command: { id: 'album.save', album } }, { command: { id: 'album.copy', album } }]"><article class="album-card" :class="{ compact, 'is-playing': isPlaying }">
     <div class="album-art">
-      <RouterLink :to="`/album/${album.id}`" :aria-label="`查看专辑：${album.title}`" :aria-busy="Boolean(album.cover && !ready && !failed)"><img v-if="album.cover && !failed" :key="album.cover" ref="image" :src="album.cover" :alt="`${album.title}封面`" :class="{ 'is-ready': ready }" :loading="priority ? 'eager' : 'lazy'" :fetchpriority="priority ? 'high' : 'auto'" decoding="async" width="320" height="320" @load="reveal" @error="fail" /><span v-else class="art-fallback">{{ album.title }}</span></RouterLink>
+      <RouterLink class="album-cover-link" :to="`/album/${album.id}`" :aria-label="`查看专辑：${album.title}`" :aria-busy="Boolean(album.cover && !ready && !failed)"><span v-if="album.cover && !ready && !failed" class="album-image-placeholder" aria-hidden="true"><AppIcon name="BookOpen" :size="30" /></span><img v-if="album.cover && !failed" :key="album.cover" ref="image" :src="album.cover" :alt="`${album.title}封面`" :class="{ 'is-ready': ready }" :loading="priority ? 'eager' : 'lazy'" :fetchpriority="priority ? 'high' : 'auto'" decoding="async" width="320" height="320" @load="reveal" @error="fail" /><span v-else class="art-fallback">{{ album.title }}</span></RouterLink>
       <span v-if="album.demo" class="art-badge">演示</span>
       <span v-else-if="album.payType" class="art-badge"><AccessBadge :pay-type="album.payType" :price-type="album.priceType" /></span>
       <button class="art-save icon-button" :class="{ active: library.saved.some(item => item.id === album.id) }" :aria-label="`收藏${album.title}到本地书架`" @click="library.toggleSaved(album)"><AppIcon name="Heart" :size="17" /></button>
-      <button class="cover-play" :aria-label="`播放${album.title}`" @click="play(album)"><AppIcon name="Play" :size="23" /></button>
+      <button class="cover-play" :disabled="isCurrent && player.loading" :title="isCurrent ? isPlaying ? '暂停当前声音' : '继续当前声音' : album.demo ? '体验演示音源' : '打开专辑并选择声音'" :aria-label="isCurrent ? `${isPlaying ? '暂停' : '继续收听'}${album.title}` : album.demo ? `播放${album.title}` : `打开${album.title}并选择声音`" @click="play(album)"><AppIcon :name="isPlaying ? 'Pause' : 'Play'" :size="23" /></button>
     </div>
     <RouterLink class="album-title" :to="`/album/${album.id}`">{{ album.title }}</RouterLink>
     <p>{{ album.category }} · <RouterLink v-if="album.creatorId" :to="`/creator/${album.creatorId}`">{{ album.creator }}</RouterLink><template v-else>{{ album.demo ? '示例专辑' : album.creator }}</template></p>
@@ -34,6 +40,5 @@ function play(album: ListeningAlbum) {
 </template>
 
 <style scoped>
-@media(hover:hover) and (pointer:fine){.album-art img.is-ready{transition:opacity 180ms ease,transform 450ms cubic-bezier(.2,.7,.2,1)}.album-card:hover .album-art img.is-ready{transform:scale(1.035)}.album-card:focus-within{background:var(--surface-hover)}}
-@media(prefers-reduced-motion:reduce){.album-art img.is-ready{transition:none}.album-card:hover .album-art img.is-ready{transform:none}}
+.album-cover-link{position:relative;display:block;width:100%;height:100%}.album-image-placeholder{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);background:var(--surface-hover)}
 </style>

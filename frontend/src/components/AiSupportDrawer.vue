@@ -286,8 +286,8 @@ async function copyAnswer(message: Message) {
 </template>
 
 <style scoped>
-.ai-fab{position:fixed;right:26px;bottom:calc(var(--player) + 26px);width:52px;height:52px;border-radius:50%;background:var(--primary);color:var(--on-primary);display:grid;place-items:center;box-shadow:0 8px 28px #0005;z-index:130;transition:transform .18s}
-.ai-fab:hover{transform:translateY(-2px)}
+.ai-fab{position:fixed;right:26px;bottom:calc(var(--player) + 26px);width:52px;height:52px;border-radius:50%;background:var(--surface-elevated);color:var(--text);display:grid;place-items:center;border:1px solid var(--line);box-shadow:var(--shadow-card);z-index:130;transition:transform var(--dur-fast) var(--ease-spotify),background-color var(--dur-fast) var(--ease-spotify)}
+.ai-fab:hover{transform:scale(1.04);background:var(--surface-hover)}
 .ai-panel{position:fixed;right:26px;bottom:calc(var(--player) + 90px);width:440px;height:min(690px,calc(100dvh - var(--player) - 112px));display:flex;flex-direction:column;background:var(--surface-overlay);border:1px solid var(--line);border-radius:var(--radius-panel);box-shadow:var(--shadow-overlay);z-index:131;overflow:hidden;color:var(--text)}
 .ai-header{display:flex;align-items:center;gap:10px;padding:17px 16px;border-bottom:1px solid var(--line);flex-shrink:0}
 .ai-mark{display:grid;place-items:center;width:38px;height:38px;background:var(--accent-soft);color:var(--primary);border:1px solid var(--accent-line);border-radius:12px}

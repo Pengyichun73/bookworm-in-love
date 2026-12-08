@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from './components/AppIcon.vue';
+import SearchSuggestionArtwork from './components/SearchSuggestionArtwork.vue';
+import SidebarLibrary from './components/SidebarLibrary.vue';
 import PlayerBar from './components/PlayerBar.vue';
 import AiSupportDrawer from './components/AiSupportDrawer.vue';
 import CommandPalette from './components/CommandPalette.vue';
@@ -62,7 +64,7 @@ const mobileNavigation = [...navigation.slice(0, 2), personal[0], { label: '我�
 function searchContent() {
   if (composing.value) return;
   closeSuggestions();
-  void router.push({ path: '/search', query: query.value.trim() ? { q: query.value.trim() } : {} });
+  void router.push({ path: '/search', query: { ...(route.path === '/search' ? route.query : {}), q: query.value.trim() || undefined, page: undefined } });
 }
 
 function closeSuggestions() {
@@ -112,6 +114,16 @@ function searchKey(event: KeyboardEvent) {
     event.preventDefault();
     suggestionIndex.value = event.key === 'ArrowDown' ? (suggestionIndex.value + 1) % suggestions.value.length
       : suggestionIndex.value <= 0 ? suggestions.value.length - 1 : suggestionIndex.value - 1;
+    void nextTick(() => {
+      if (!suggestionsOpen.value) return;
+      const option = document.getElementById(`search-suggestion-${suggestionIndex.value}`);
+      const panel = searchBox.value?.querySelector<HTMLElement>('.search-options');
+      if (!option || !panel) return;
+      const target = option.getBoundingClientRect();
+      const bounds = panel.getBoundingClientRect();
+      if (target.top < bounds.top) panel.scrollTop -= bounds.top - target.top;
+      else if (target.bottom > bounds.bottom) panel.scrollTop += target.bottom - bounds.bottom;
+    });
   } else if (event.key === 'Enter' && suggestionsOpen.value && suggestionIndex.value >= 0) {
     event.preventDefault(); chooseSuggestion(suggestions.value[suggestionIndex.value]!);
   }
@@ -170,14 +182,14 @@ async function copyNoticeTrace() {
 <template>
   <RouterView v-if="route.meta.embed" />
   <template v-else>
+  <div class="app-shell">
   <a class="skip-link" href="#main-content">跳至主要内容</a>
-  <RouterLink class="brand" to="/" aria-label="恋上听书首页"><span class="brand-mark"><AppIcon name="Headphones" :size="24" /></span><span><strong>恋上听书</strong><small>BOOKWORM AUDIO</small></span></RouterLink>
   <aside id="library-sidebar" class="sidebar">
     <button class="sidebar-collapse" :aria-label="sidebarCollapsed ? '展开导航侧栏' : '收起导航侧栏'" :title="sidebarCollapsed ? '展开导航侧栏' : '收起导航侧栏'" :aria-expanded="!sidebarCollapsed" aria-controls="library-sidebar-links" @click="sidebarCollapsed = !sidebarCollapsed"><AppIcon :name="sidebarCollapsed ? 'PanelLeftOpen' : 'PanelLeftClose'" :size="20" /><span>你的声音馆藏</span></button>
     <div id="library-sidebar-links" class="sidebar-groups">
       <section><span class="nav-label">发现内容</span><nav aria-label="发现导航"><RouterLink v-for="item in navigation" :key="item.to" :to="item.to" class="nav-item" :aria-label="item.label" :title="sidebarCollapsed ? item.label : undefined" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span></RouterLink></nav></section>
       <section><span class="nav-label">我的馆藏</span><nav aria-label="个人导航"><RouterLink v-for="item in personal" :key="item.to" :to="item.to" class="nav-item" :aria-label="item.label" :title="sidebarCollapsed ? item.label : undefined" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span><span v-if="item.to === '/library' && library.saved.length" class="nav-count">{{ library.saved.length }}</span></RouterLink></nav></section>
-      <div class="sidebar-note"><span class="quiet-line"></span><p>留一点时间，<br />给好故事。</p><RouterLink to="/categories">寻找下一段旅程 <AppIcon name="ArrowUpRight" :size="14" /></RouterLink></div>
+      <SidebarLibrary :collapsed="sidebarCollapsed" />
     </div>
     <button class="sidebar-account" :aria-label="auth.isAuthenticated ? '查看个人中心' : '登录或注册'" :title="sidebarCollapsed ? (auth.profile?.nickname || '登录 / 注册') : undefined" @click="openAccountEntry">
       <span class="avatar"><img v-if="auth.profile?.avatarUrl" :src="auth.profile.avatarUrl" alt="" /><AppIcon v-else name="User" :size="18" /></span>
@@ -189,17 +201,19 @@ async function copyNoticeTrace() {
     </button>
   </aside>
 
-  <div class="sidebar-resizer" role="separator" tabindex="0" aria-label="调整侧栏宽度，左右键调整，Home 恢复" aria-orientation="vertical" aria-controls="library-sidebar" :aria-valuenow="sidebarWidth" :aria-valuetext="sidebarCollapsed ? '已折叠为图标侧栏' : `${sidebarWidth} 像素`" :aria-valuemin="88" :aria-valuemax="360" @pointerdown="resizeSidebar" @dblclick="resetSidebar" @keydown="sidebarKeyboard"></div>
+  <div class="sidebar-resizer" role="separator" tabindex="0" aria-label="调整侧栏宽度，左右键调整，Home 恢复" aria-orientation="vertical" aria-controls="library-sidebar" :aria-valuenow="sidebarWidth" :aria-valuetext="sidebarCollapsed ? '已折叠为图标侧栏' : `${sidebarWidth} 像素`" :aria-valuemin="88" :aria-valuemax="420" @pointerdown="resizeSidebar" @dblclick="resetSidebar" @keydown="sidebarKeyboard"></div>
 
   <header class="topbar" :style="suggestionsOpen ? searchOverlay.style.value : undefined">
+    <RouterLink class="brand" to="/" aria-label="恋上听书首页"><span class="brand-mark"><AppIcon name="Headphones" :size="24" /></span><span><strong>恋上听书</strong><small>BOOKWORM AUDIO</small></span></RouterLink>
     <RouterLink class="mobile-brand" to="/"><span class="brand-mark"><AppIcon name="Headphones" :size="20" /></span><strong>恋上听书</strong></RouterLink>
+    <RouterLink class="home-button" to="/" aria-label="返回发现首页" title="首页"><AppIcon name="House" :size="23" /></RouterLink>
     <div class="history-controls"><button class="icon-button" aria-label="后退" @click="router.back()"><AppIcon name="ArrowLeft" :size="16" /></button><button class="icon-button" aria-label="前进" @click="router.forward()"><AppIcon name="ArrowRight" :size="16" /></button></div>
     <form ref="searchBox" class="global-search" role="search" @submit.prevent="searchContent" @focusout="leaveSearch">
       <AppIcon name="Search" :size="18" /><input ref="searchInput" v-model="query" role="combobox" aria-label="搜索专辑或创作者" placeholder="搜索专辑或创作者…" aria-autocomplete="list" aria-controls="search-suggestions" :aria-expanded="suggestionsOpen" :aria-activedescendant="suggestionsOpen && suggestionIndex >= 0 ? `search-suggestion-${suggestionIndex}` : undefined" autocomplete="off" @focus="focusSearch" @input="searchFocused = true" @keydown="searchKey" @compositionstart="composing = true; scheduleSuggestions()" @compositionend="composing = false; scheduleSuggestions()" /><button type="submit" class="search-submit" aria-label="搜索专辑或创作者">搜索</button>
       <div v-if="suggestionsOpen" class="search-options">
         <p v-if="suggestionsLoading" role="status">正在读取搜索建议…</p>
         <p v-else-if="suggestionsError" role="status">{{ suggestionsError }}</p>
-        <ul v-else id="search-suggestions" role="listbox" aria-label="专辑与创作者搜索建议"><li v-for="(item, index) in suggestions" :key="item.key"><button :id="`search-suggestion-${index}`" type="button" role="option" :aria-selected="index === suggestionIndex" :class="{ selected: index === suggestionIndex }" @pointerdown.prevent @click="chooseSuggestion(item)"><AppIcon :name="item.creator ? 'User' : 'BookOpen'" :size="14" /> {{ item.title }} · {{ item.creator ? '创作者' : '专辑' }}</button></li></ul>
+        <ul v-else id="search-suggestions" role="listbox" aria-label="专辑与创作者搜索建议"><li v-for="(item, index) in suggestions" :key="item.key"><button :id="`search-suggestion-${index}`" type="button" role="option" :aria-selected="index === suggestionIndex" :class="{ selected: index === suggestionIndex }" @pointerdown.prevent @click="chooseSuggestion(item)"><SearchSuggestionArtwork :cover="item.cover" :creator="item.creator" /><span class="suggestion-copy"><strong>{{ item.title }}</strong><small>{{ item.creator ? '创作者' : '专辑' }}</small></span></button></li></ul>
         <p v-if="!suggestionsLoading && !suggestionsError && !suggestions.length">暂无匹配建议，按回车继续搜索。</p>
       </div>
     </form>
@@ -228,18 +242,20 @@ async function copyNoticeTrace() {
       <button class="primary-button" @click="library.loginOpen = false; router.push('/login')"><AppIcon name="User" :size="18" />前往登录 / 注册</button><small>本地收藏与收听记录在未登录时仅保存在当前浏览器。</small>
     </section>
   </div></Transition>
+  </div>
   </template>
 </template>
 
 <style scoped>
-.search-submit{flex-shrink:0;padding:5px 9px;border-radius:999px;color:var(--muted);font-size:12px}.search-submit:hover{color:var(--text);background:var(--surface-hover)}.search-submit:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.search-submit{flex-shrink:0;padding:5px 9px;border-radius:999px;color:var(--muted);font-size:14px}.search-submit:hover{color:var(--text);background:var(--surface-hover)}.search-submit:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
 .error-notice{border-color:var(--muted)}
 .notice-trace{display:block;overflow-wrap:anywhere;font-size:10px;user-select:text}
 .notice-copy{flex-shrink:0;text-decoration:underline;font-size:inherit}
 .global-search{position:relative;overflow:visible}
 .search-options{position:absolute;top:calc(100% + 8px);left:0;width:100%;max-height:min(360px,calc(100dvh - 160px));overflow:auto;overscroll-behavior:contain;background:var(--surface-overlay);border:1px solid var(--line);border-radius:var(--radius-panel);box-shadow:var(--shadow-overlay);z-index:200}
+.suggestion-copy{display:grid;flex:1;gap:4px;min-width:0;text-align:left}.suggestion-copy strong{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.suggestion-copy small{font-size:12px;color:var(--muted)}
 .search-options ul{list-style:none;margin:0;padding:6px}
-.search-options button{display:block;width:100%;padding:11px 12px;text-align:left;border-radius:6px;color:var(--text);font-size:12px;line-height:1.7}
+.search-options button{display:flex;align-items:center;gap:10px;width:100%;padding:11px 12px;text-align:left;border-radius:6px;color:var(--text);font-size:12px;line-height:1.7}
 .search-options button:hover,.search-options button.selected,.search-options button:focus-visible{background:var(--surface-hover);color:var(--primary)}
 .search-options p{padding:12px;font-size:12px;line-height:1.7;color:var(--muted)}
 </style>

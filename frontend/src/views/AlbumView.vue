@@ -19,6 +19,7 @@ import { useImageReveal } from '../composables/useImageReveal';
 import DetailStickyBar from '../components/DetailStickyBar.vue';
 import ContextMenu from '../components/ContextMenu.vue';
 import { useSubscriptionsStore } from '../stores/subscriptions';
+import PlayingIndicator from '../components/PlayingIndicator.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -45,6 +46,7 @@ const subscribed = computed(() => Boolean(subscriptions.values[String(album.valu
 const subscribing = computed(() => Boolean(subscriptions.pending[String(album.value?.id)]));
 const copied = ref(false);
 const chapterList = ref<HTMLElement | null>(null);
+const primaryAction = ref<HTMLElement>();
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 const activeTab = ref<'chapters' | 'intro'>('chapters');
 const related = computed(() => album.value?.demo ? demoAlbums.filter(item => item.id !== album.value?.id).slice(0, 4) : []);
@@ -225,18 +227,18 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
             <span aria-hidden="true">·</span><span>{{ album.demo ? '演示专辑' : `${album.count} 个声音` }}</span>
             <span v-if="pricing" class="album-pricing-tag">{{ pricingLabel }}</span>
           </div>
-          <div class="album-hero-actions">
-            <button class="primary-button" :disabled="primaryDisabled" @click="handlePrimaryAction"><AppIcon :name="isCurrentAlbumPlaying ? 'Pause' : hasLockedChapters && firstUnlockedIndex < 0 ? 'Lock' : 'Play'" :size="19" />{{ primaryLabel }}</button>
-            <button class="secondary-button" :class="{ active: album.demo ? saved : subscribed }" :disabled="subscribing || loading" :aria-pressed="album.demo ? saved : subscribed" @click="subscribe"><AppIcon :name="(album.demo ? saved : subscribed) ? 'Check' : 'Plus'" :size="18" />{{ subscribing ? '正在更新…' : album.demo ? saved ? '已加入本地书架' : '加入本地书架' : subscribed ? '已订阅' : '订阅专辑' }}</button>
-            <button class="icon-button album-share" :aria-label="copied ? '专辑链接已复制' : '复制专辑链接'" :title="copied ? '已复制' : '复制专辑链接'" @click="copyLink"><AppIcon :name="copied ? 'Check' : 'MoreHorizontal'" /></button>
-          </div>
-          <p v-if="pricingSummary" class="album-pricing-summary">{{ pricingSummary }}</p>
         </div>
       </div>
     </section>
+    <div class="album-hero-actions">
+      <button ref="primaryAction" class="primary-button album-primary-action" :class="{ 'primary-play': firstUnlockedIndex >= 0 || isCurrentAlbum }" :disabled="primaryDisabled" :aria-label="primaryLabel" :title="primaryLabel" @click="handlePrimaryAction"><AppIcon :name="isCurrentAlbumPlaying ? 'Pause' : hasLockedChapters && firstUnlockedIndex < 0 ? 'Lock' : 'Play'" :size="24" /><span v-if="firstUnlockedIndex < 0 && !isCurrentAlbum">{{ primaryLabel }}</span></button>
+      <button class="secondary-button" :class="{ active: album.demo ? saved : subscribed }" :disabled="subscribing || loading" :aria-pressed="album.demo ? saved : subscribed" @click="subscribe"><AppIcon :name="(album.demo ? saved : subscribed) ? 'Check' : 'Plus'" :size="18" />{{ subscribing ? '正在更新…' : album.demo ? saved ? '已加入本地书架' : '加入本地书架' : subscribed ? '已订阅' : '订阅专辑' }}</button>
+      <button class="icon-button album-share" :aria-label="copied ? '专辑链接已复制' : '复制专辑链接'" :title="copied ? '已复制' : '复制专辑链接'" @click="copyLink"><AppIcon :name="copied ? 'Check' : 'MoreHorizontal'" /></button>
+    </div>
+    <p v-if="pricingSummary" class="album-pricing-summary">{{ pricingSummary }}</p>
     <p v-if="album.demo" class="demo-notice"><AppIcon name="Headphones" :size="16" />{{ demoAudioUrl ? '本专辑为界面演示，配置的演示音源不是书籍正文。' : '本专辑仅供界面展示，未配置演示音源。' }}收藏仅保存在本地，不产生服务端订阅或购买记录。</p>
     <p v-if="isAdminPreview" class="soft-note">管理预览 · {{ pricing?.isOpen !== '1' ? '专辑未公开' : '专辑审核未通过' }}，普通听众不可访问。</p>
-    <DetailStickyBar :title="album.title" :playing="isCurrentAlbumPlaying" :disabled="primaryDisabled" @play="handlePrimaryAction" />
+    <DetailStickyBar :title="album.title" :target="primaryAction" :playing="isCurrentAlbumPlaying" :disabled="primaryDisabled" :action-label="primaryLabel" :icon="hasLockedChapters && firstUnlockedIndex < 0 ? 'Lock' : 'Play'" @play="handlePrimaryAction" />
     <div class="album-stage-grid">
       <section ref="chapterList" class="album-main" tabindex="-1" aria-label="专辑内容">
         <nav class="album-tabs" aria-label="专辑内容切换"><button :class="{ selected: activeTab === 'chapters' }" :aria-pressed="activeTab === 'chapters'" @click="activeTab = 'chapters'">章节目录<span>{{ chapterLoading ? '…' : chapterTotal }}</span></button><button :class="{ selected: activeTab === 'intro' }" :aria-pressed="activeTab === 'intro'" @click="activeTab = 'intro'">专辑介绍</button></nav>
@@ -252,15 +254,17 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
             </div>
           </div>
           <p v-if="chapterError" class="error-panel" role="alert">{{ chapterError }} <button @click="loadChapters(requestedChapterPage)">重新加载</button></p>
-          <div class="album-track-heading" aria-hidden="true"><span>#</span><span>声音</span><span>时长 / 权限</span></div>
+          <div class="album-track-heading" aria-hidden="true"><span>#</span><span></span><span>声音</span><span>时长 / 权限</span></div>
           <ContentSkeleton v-if="chapterLoading" variant="rows" :count="6" label="正在读取章节" />
           <template v-else>
             <ContextMenu v-for="(chapter, index) in chapters" :key="chapter.id" :items="[{ label: '播放', disabled: chapter.locked || player.loading, run: () => playChapter(index) }, { label: '加入队列', disabled: chapter.locked, run: () => player.enqueue(album!, chapter) }, { label: '查看声音', run: () => { router.push(`/track/${chapter.id}`); } }]">
-            <div class="album-track-row" :class="{ 'is-current': isCurrentChapter(chapter), 'is-locked': chapter.locked }">
+            <div class="album-track-row" :class="{ 'is-current': isCurrentChapter(chapter), 'is-playing': isCurrentChapter(chapter) && player.playing, 'is-locked': chapter.locked }">
               <button class="album-track-index" :disabled="chapter.accessState === 'UNAVAILABLE' || player.loading || Boolean(album.demo && !demoAudioUrl)" :aria-label="`${chapter.accessState === 'UNAVAILABLE' ? '暂不可用' : chapter.locked ? '解锁' : isCurrentChapter(chapter) && player.playing ? '暂停' : '播放'}：${chapter.title}`" @click="playChapter(index)">
-                <span>{{ String((chapterPage - 1) * chapterPageSize + index + 1).padStart(2, '0') }}</span>
+                <span class="chapter-number">{{ String((chapterPage - 1) * chapterPageSize + index + 1).padStart(2, '0') }}</span>
+                <PlayingIndicator v-if="isCurrentChapter(chapter) && player.playing && !chapter.locked" />
                 <AppIcon :name="chapter.locked ? 'Lock' : isCurrentChapter(chapter) && player.playing ? 'Pause' : 'Play'" :size="16" />
               </button>
+              <RouterLink class="album-track-cover" :to="`/track/${chapter.id}`" :aria-label="`查看声音：${chapter.title}`"><img v-if="album.cover && !coverFailed" :src="album.cover" alt="" width="40" height="40" loading="lazy" decoding="async" @error="failCover" /><AppIcon v-else name="AudioLines" :size="18" /></RouterLink>
               <div class="album-track-content">
                 <RouterLink class="album-track-title" :to="`/track/${chapter.id}`">{{ chapter.title }}</RouterLink>
                 <div class="album-track-labels"><AccessBadge v-if="!album.demo" :state="chapter.accessState" :label="chapter.accessLabel" :pay-type="pricing?.payType" :price-type="pricing?.priceType" /><small v-else>界面演示 · 非书籍正文</small><small v-if="chapter.isOpen === '0' || chapter.status && chapter.status !== '0501'">{{ chapter.isOpen === '0' ? '未公开' : '' }} {{ chapter.status && chapter.status !== '0501' ? '审核未通过' : '' }}</small></div>
@@ -283,29 +287,30 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
 <style scoped>
 .album-page { min-width: 0; }
 .album-hero-banner { position: relative; isolation: isolate; overflow: hidden; border-radius: var(--radius-panel); background: var(--input-bg); }
-.album-hero-inner { position: relative; z-index: 1; display: flex; align-items: flex-end; gap: 30px; padding: clamp(22px, 3vw, 38px); }
-.album-hero-cover { position: relative; flex: 0 0 auto; width: clamp(160px, 19vw, 232px); aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-sm); background: var(--surface-elevated); box-shadow: var(--shadow-card); }
+.album-hero-inner { position: relative; z-index: 1; display: flex; align-items: flex-end; gap: clamp(20px, 3cqi, 30px); min-height: clamp(248px, 28cqi, 276px); padding: clamp(20px, 2.4cqi, 24px); }
+.album-hero-cover { position: relative; flex: 0 0 auto; width: clamp(144px, 20cqi, 228px); aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-sm); background: var(--surface-elevated); }
 .album-hero-cover > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--motion-reveal) ease; }
 .album-hero-cover > img.is-ready { opacity: 1; }
 .album-hero-cover :deep(.content-skeleton) { margin: 0; width: 100%; height: 100%; }
 .album-cover-fallback { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 18px; height: 100%; padding: 20px; text-align: center; color: var(--muted); }
 .album-cover-fallback span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; }
 .album-hero-copy { flex: 1; min-width: 0; }
-.album-hero-copy h1 { margin: 12px 0; font-size: clamp(30px, 3.5vw, 54px); font-weight: 800; line-height: 1.12; letter-spacing: -.045em; overflow-wrap: anywhere; }
-.album-hero-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 14px 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
+.album-hero-copy h1 { margin: 12px 0; font-size: var(--text-display); font-weight: 800; line-height: 1.12; letter-spacing: -.03em; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.album-hero-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 44em; margin: 14px 0; color: var(--muted); font-size: 14px; line-height: 1.7; }
 .album-hero-facts, .album-hero-actions, .album-creator-link { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .album-hero-facts { color: var(--muted); font-size: 12px; }
 .album-creator-link { width: fit-content; max-width: 100%; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 .album-creator-link:hover, .album-track-title:hover { text-decoration: underline; text-underline-offset: 3px; }
 .album-pricing-tag { padding: 4px 9px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); color: var(--text); background: var(--input-bg); font-size: 11px; }
 .album-hero-actions { margin-top: 24px; gap: 12px; }
+.album-primary-action.primary-play { width: 56px; height: 56px; min-height: 56px; padding: 0; border-radius: 50%; flex-shrink: 0; }
 .album-hero-actions .primary-button, .album-hero-actions .secondary-button { min-height: 44px; border-radius: var(--radius-pill); }
 .album-share { flex-shrink: 0; border-radius: var(--radius-round); }
 .album-pricing-summary { margin: 18px 0 0; color: var(--muted); font-size: 12px; line-height: 1.8; }
 .album-stage-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 28px; margin-top: 32px; align-items: start; }
 .album-main { min-width: 0; scroll-margin-top: 90px; }
 .album-main:focus { outline: none; }
-.album-main:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 5px; }
+.album-main:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .album-tabs { display: flex; gap: 24px; margin-bottom: 22px; border-bottom: 1px solid var(--border-subtle); }
 .album-tabs button { display: flex; align-items: center; gap: 8px; padding: 0 0 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 14px; font-weight: 600; }
 .album-tabs button:hover { color: var(--text); }
@@ -317,32 +322,36 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
 .album-unlock-links { display: flex; flex-wrap: wrap; gap: 14px; }
 .album-unlock-links a, .album-unlock-links button { padding: 0; border: 0; background: none; color: var(--text); font-size: 12px; font-weight: 600; }
 .album-unlock-links a:hover, .album-unlock-links button:hover { color: var(--primary); }
-.album-track-heading, .album-track-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 14px; align-items: center; }
+.album-track-heading, .album-track-row { display: grid; grid-template-columns: 24px 40px minmax(0, 1fr) auto; gap: 16px; align-items: center; }
 .album-track-heading { padding: 0 12px 12px; border-bottom: 1px solid var(--border-subtle); font-size: 11px; color: var(--muted); }
 .album-track-heading > :last-child { text-align: right; }
-.album-track-row { min-height: 72px; padding: 12px; border-radius: var(--radius-sm); transition: background-color var(--motion-hover) ease; }
-.album-track-row:hover, .album-track-row:focus-within { background: var(--surface-elevated); }
-.album-track-row.is-current { background: var(--accent-soft); }
+.album-track-row { min-height: 56px; padding: 8px 16px; border-radius: 4px; transition: background-color var(--dur-fast) var(--ease-spotify); }
+.album-track-row:hover, .album-track-row:focus-within { background: var(--surface-row-hover); }
+.album-track-row.is-current { background: var(--surface-row-selected); }
 .album-track-row.is-current .album-track-title, .album-track-row.is-current .album-track-index { color: var(--primary); }
 .album-track-index { display: grid; place-items: center; min-width: 32px; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .album-track-index > * { grid-area: 1 / 1; }
 .album-track-index > svg { opacity: 0; }
-.album-track-row:hover .album-track-index > span, .album-track-row:focus-within .album-track-index > span, .album-track-row.is-current .album-track-index > span { opacity: 0; }
+.album-track-row:hover .album-track-index > .chapter-number, .album-track-row:focus-within .album-track-index > .chapter-number, .album-track-row.is-current .album-track-index > .chapter-number { opacity: 0; }
 .album-track-row:hover .album-track-index > svg, .album-track-row:focus-within .album-track-index > svg, .album-track-row.is-current .album-track-index > svg { opacity: 1; }
+.album-track-row.is-playing:not(:hover):not(:focus-within) .album-track-index > svg { opacity: 0; }
+.album-track-row:hover .playing-indicator, .album-track-row:focus-within .playing-indicator { opacity: 0; }
+.album-track-cover { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 4px; overflow: hidden; background: var(--surface-elevated); color: var(--muted); }
+.album-track-cover img { width: 100%; height: 100%; object-fit: cover; }
 .album-track-index:disabled { cursor: not-allowed; }
 .album-track-content { min-width: 0; }
-.album-track-title { display: block; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 14px; font-weight: 600; }
+.album-track-title { display: block; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 16px; font-weight: 600; line-height: 1.4; }
 .album-track-row.is-locked .album-track-title { color: var(--muted); }
-.album-track-labels { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; color: var(--muted); }
+.album-track-labels { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 3px; color: var(--muted); }
 .album-track-labels small { font-size: 10px; }
 .album-track-labels :deep(.access-badge) { border-color: transparent; padding: 2px 5px; border-radius: var(--radius-xs); font-size: 10px; }
 .album-track-tail { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
-.album-track-duration { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.album-track-duration { flex-shrink: 0; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
 .album-row-unlock { padding: 5px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: transparent; color: var(--muted); font-size: 11px; white-space: nowrap; transition: color var(--motion-hover); }
 .album-row-unlock:hover { color: var(--text); border-color: var(--border-interactive); }
 .album-long-intro { padding: 12px 4px 28px; }
 .album-long-intro h2 { margin: 12px 0 20px; font-size: 22px; overflow-wrap: anywhere; }
-.album-long-intro p { color: var(--muted); font-size: 14px; line-height: 1.95; white-space: pre-wrap; overflow-wrap: anywhere; }
+.album-long-intro p { max-width: 44em; color: var(--muted); font-size: 16px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .album-info-card { position: sticky; top: 84px; min-width: 0; padding: 24px; background: var(--surface-elevated); border-radius: var(--radius-panel); }
 .album-info-card h2 { margin: 12px 0; font-size: 19px; }
 .album-info-card > p { color: var(--muted); font-size: 12px; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -355,7 +364,7 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
 .album-pane-enter-active, .album-pane-leave-active { transition: opacity var(--motion-view) ease, transform var(--motion-view) ease; }
 .album-pane-enter-from { opacity: 0; transform: translateY(5px); }
 .album-pane-leave-to { opacity: 0; transform: translateY(-5px); }
-.album-page :is(button, a):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
+.album-page :is(button, a):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 @media (max-width: 1120px) {
   .album-stage-grid { grid-template-columns: minmax(0, 1fr); }
   .album-info-card { position: static; }
@@ -368,17 +377,22 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
   .album-hero-actions { gap: 8px; }
   .album-hero-actions .primary-button, .album-hero-actions .secondary-button { padding-inline: 16px; font-size: 12px; }
   .album-stage-grid { gap: 24px; margin-top: 24px; }
-  .album-track-row, .album-track-heading { grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; padding-inline: 4px; }
+  .album-track-row, .album-track-heading { grid-template-columns: 24px 32px minmax(0, 1fr) auto; gap: 8px; padding-inline: 4px; }
+  .album-track-cover { width: 32px; height: 32px; }
   .album-track-title { font-size: 13px; }
   .album-track-tail { flex-direction: column; align-items: flex-end; gap: 8px; }
   .album-info-card { padding: 20px; }
 }
 @media (hover: none) {
-  .album-track-index > span { opacity: 0; }
+  .album-track-index > .chapter-number { opacity: 0; }
   .album-track-index > svg { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .album-pane-enter-active, .album-pane-leave-active, .album-hero-cover > img, .album-track-row, .album-row-unlock { transition: none; }
   .album-pane-enter-from, .album-pane-leave-to { transform: none; }
 }
+@container main-canvas (max-width:900px){.album-stage-grid{grid-template-columns:minmax(0,1fr);gap:24px}.album-info-card{position:static}}
+@container main-canvas (max-width:600px){.album-hero-inner{align-items:flex-start;flex-direction:column;gap:20px}.album-hero-cover{width:144px}.album-track-heading,.album-track-row{grid-template-columns:24px 40px minmax(0,1fr) auto;gap:8px;padding-inline:8px}.album-track-tail{flex-direction:column;align-items:flex-end;gap:6px}.album-row-unlock{padding:5px 8px}.album-hero-actions{gap:10px}}
+@media(min-width:721px){.album-track-row{padding-block:0}.album-track-index>*{transition:opacity var(--motion-fast) var(--ease-spotify)}}
+@media(prefers-reduced-motion:reduce){.album-track-index>*{transition:none}}
 </style>

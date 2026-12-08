@@ -22,6 +22,10 @@ export const usePlayerStore = defineStore('player', () => {
   const auth = useAuthStore();
   const listeningProgress = useListeningProgressStore();
   const recoveryMessage = ref('');
+  const restoring = ref(false);
+  const restoredPending = ref(false);
+  const restorationRevision = ref(0);
+  const playStartRevision = ref(0);
   let recoveryController: AbortController | undefined;
   const album = ref<ListeningAlbum | null>(null);
   const queueEntries = ref<PlaybackQueueEntry[]>([]);
@@ -59,6 +63,7 @@ export const usePlayerStore = defineStore('player', () => {
   let mediaPrepared = false;
   let resumeAt = 0;
   let sourceHasPlayed = false;
+  let lastStartedTrackId: string | null = null;
   let endedHandled = false;
   const queuePaging = ref<{ firstPage: number; lastPage: number; pageSize: number; pages: number } | null>(null);
   const queueVersion = ref(0);
@@ -127,6 +132,7 @@ export const usePlayerStore = defineStore('player', () => {
     prefetchController?.abort();
     prefetchController = undefined;
     loading.value = false;
+    restoring.value = false;
   }
   function beginRequest(): PlaybackRequest {
     invalidatePending();
@@ -142,6 +148,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
   function clearPlayback() {
     recoveryMessage.value = '';
+    restoredPending.value = false;
     pausedResume = null;
     seekVersion++;
     sleep.reset();
@@ -166,6 +173,7 @@ export const usePlayerStore = defineStore('player', () => {
     queueContinuationEnabled.value = true;
     excludedQueueTracks.clear();
     sourceHasPlayed = false;
+    lastStartedTrackId = null;
     endedHandled = false;
     queueOpen.value = false;
   }
@@ -284,6 +292,10 @@ export const usePlayerStore = defineStore('player', () => {
     if (!currentSource() || audio.paused || sleep.checkDeadline()) return;
     if (sleep.expired.value) { pausePlayback(); return; }
     if (!audio.ended) endedHandled = false;
+    if (!sourceHasPlayed && lastStartedTrackId !== sourceTrackId) {
+      lastStartedTrackId = sourceTrackId;
+      playStartRevision.value++;
+    }
     sourceHasPlayed = true;
     progress.record();
   });
@@ -301,7 +313,7 @@ export const usePlayerStore = defineStore('player', () => {
     const nextChapter = nextChapters[index];
     if (!nextChapter) { library.notify('这张专辑暂时没有可播放的章节。'); return; }
     if (!allowPlayback(automatic)) return;
-    if (album.value?.id === nextAlbum.id && chapter.value?.id === nextChapter.id) {
+    if (!restoredPending.value && album.value?.id === nextAlbum.id && chapter.value?.id === nextChapter.id) {
       if (nextChapter.resumePosition !== undefined && Number.isFinite(nextChapter.resumePosition) && nextChapter.resumePosition >= 0) {
         seek(nextChapter.resumePosition);
         if (!playing.value) await toggle();
@@ -358,6 +370,7 @@ export const usePlayerStore = defineStore('player', () => {
       position.value = 0;
       duration.value = 0;
       assignSource(mediaUrl, request, startAt);
+      restoredPending.value = false;
       await audio.play();
       if (!currentRequest(request) || sleep.checkDeadline() || sleep.expired.value) return;
       recoveryMessage.value = recovery;
@@ -418,12 +431,82 @@ export const usePlayerStore = defineStore('player', () => {
     });
   }
 
+  async function restoreLatestPaused() {
+    if (!auth.ready || isDemoMode || auth.token && !auth.isAuthenticated || listeningProgress.owner === null || album.value || loading.value || restoring.value) return;
+    const request = beginRequest();
+    const controller = new AbortController();
+    recoveryController = controller;
+    const session = { token: request.identity.token, refreshToken: localStorage.getItem('refreshToken') || '' };
+    restoring.value = true;
+    recoveryMessage.value = '正在找回上次的收听位置…';
+    try {
+      const cloud = auth.isAuthenticated ? await listeningProgress.readLatest({ session, signal: controller.signal }) : null;
+      if (!currentRequest(request) || album.value) return;
+      const local = listeningProgress.latest;
+      const choice = chooseListeningPosition(local, cloud?.record || null);
+      const target = choice.source === 'local' ? local : cloud?.record;
+      if (!target) { recoveryMessage.value = cloud?.status === 'unavailable' ? '上次收听记录暂不可用，可从目录选择声音。' : ''; return; }
+      const response = await albumsService.getTrackDetail(Number(target.trackId), { session, signal: controller.signal });
+      if (!currentRequest(request) || album.value) return;
+      const detail = response.data;
+      if (String(detail.trackId) !== String(target.trackId) || String(detail.albumId) !== String(target.albumId)) throw new Error('收听记录与声音不匹配');
+      if (!detail.playable) { recoveryMessage.value = '上次的声音需要重新解锁，可在收听记录中查看。'; return; }
+      const pageSize = 20;
+      const page = Number.isSafeInteger(detail.orderNum) && detail.orderNum! > 0 ? Math.floor((detail.orderNum! - 1) / pageSize) + 1 : 1;
+      const [albumResponse, queueResponse] = await Promise.allSettled([
+        albumsService.getAlbumDetail(detail.albumId, { session, signal: controller.signal }),
+        albumsService.getAlbumTrackList({ albumId: detail.albumId, page, limit: pageSize }, controller.signal),
+      ]);
+      if (!currentRequest(request) || album.value) return;
+      const metadata = albumResponse.status === 'fulfilled' && String(albumResponse.value.data.albumInfo.id) === String(detail.albumId) ? albumResponse.value.data : null;
+      const seconds = Number(detail.mediaDuration);
+      const mediaDuration = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+      const complete = mediaDuration > 0 && target.positionSeconds >= mediaDuration;
+      const restoredPosition = complete || !mediaDuration ? 0 : Math.min(target.positionSeconds, mediaDuration);
+      const restoredChapter: ListeningChapter = { id: detail.trackId, title: detail.trackTitle, duration: mediaDuration, locked: false, accessState: detail.accessState, accessLabel: detail.accessLabel };
+      let restoredQueue = [restoredChapter];
+      let restoredIndex = 0;
+      let paging: typeof queuePaging.value = null;
+      if (queueResponse.status === 'fulfilled') {
+        const data = queueResponse.value.data;
+        const index = data.records.findIndex(item => String(item.trackId) === String(detail.trackId));
+        if (index >= 0) {
+          restoredQueue = data.records.map(item => ({ id: item.trackId, title: item.trackTitle, duration: item.mediaDuration || 0, locked: !(item.playable ?? !item.isShowPaidMark), accessState: item.accessState, accessLabel: item.accessLabel }));
+          restoredQueue[index] = restoredChapter;
+          restoredIndex = index;
+          paging = { firstPage: page, lastPage: page, pageSize, pages: data.pages };
+        }
+      }
+      album.value = { id: detail.albumId, title: detail.albumTitle, cover: detail.coverUrl || detail.albumCoverUrl || '', description: detail.albumIntro || '', creator: metadata?.announcer?.nickname || '', creatorId: metadata?.announcer?.id, category: metadata?.baseCategoryView?.category1Name || '', count: metadata?.albumInfo?.includeTrackCount || 0, demo: false, payType: detail.payType, priceType: detail.priceType || undefined };
+      queueEntries.value = restoredQueue.map(item => makeQueueEntry(item, paging ? 'page' : 'selection', paging?.firstPage));
+      queuePaging.value = paging;
+      chapterIndex.value = restoredIndex;
+      position.value = restoredPosition;
+      duration.value = mediaDuration;
+      restoredPending.value = true;
+      recoveryMessage.value = complete ? '上次已听完，点击播放将从头开始。' : `已找回${choice.source === 'cloud' ? '当前账号云端' : '当前身份本机'}的收听位置，点击继续播放。`;
+      restorationRevision.value++;
+    } catch {
+      if (currentRequest(request)) recoveryMessage.value = '暂时没能找回上次的声音，可从收听记录重新选择。';
+    } finally {
+      controller.abort();
+      if (recoveryController === controller) recoveryController = undefined;
+      if (currentRequest(request)) restoring.value = false;
+    }
+  }
+
   async function resumeCloudRecord(albumId: number, trackId: number, positionSeconds: number) {
     if (!Number.isSafeInteger(albumId) || albumId < 1 || !Number.isSafeInteger(trackId) || trackId < 1 || !Number.isFinite(positionSeconds) || positionSeconds < 0) return;
     await recoverTrack(async () => ({ albumId, trackId, positionSeconds }));
   }
 
   async function toggle() {
+    if (restoredPending.value && album.value && chapter.value) {
+      const staged = chapters.value.map((item, index) => index === chapterIndex.value ? { ...item, resumePosition: position.value } : item);
+      const paging = queuePaging.value;
+      await playAlbum(album.value, staged, chapterIndex.value, paging ? { page: paging.firstPage, pageSize: paging.pageSize, pages: paging.pages } : undefined);
+      return;
+    }
     prepareMedia();
     if (loading.value) { pausePlayback(); return; }
     if (album.value?.demo && !demoAudioUrl) { audio.pause(); library.notify('旧示例音源已停用，请从发现页选择真实音乐。'); return; }
@@ -509,6 +592,11 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function seek(seconds: number) {
+    if (restoredPending.value && Number.isFinite(seconds) && duration.value > 0) {
+      position.value = Math.max(0, Math.min(duration.value, seconds));
+      recoveryMessage.value = '起播位置已选择，点击继续播放后生效。';
+      return;
+    }
     if (!currentSource() || !Number.isFinite(seconds) || !Number.isFinite(duration.value) || duration.value <= 0) return;
     if (recoveryController) {
       invalidatePending();
@@ -525,7 +613,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   function seekBy(direction: number) {
     if (loading.value || (direction !== -1 && direction !== 1)) return;
-    seek(audio.currentTime + (direction < 0 ? -seekBackwardSeconds : seekForwardSeconds));
+    seek(readPosition() + (direction < 0 ? -seekBackwardSeconds : seekForwardSeconds));
   }
 
   function setVolume(value: number) {
@@ -599,7 +687,7 @@ export const usePlayerStore = defineStore('player', () => {
     setTimer(choices[(choices.indexOf(timerMinutes.value) + 1) % choices.length]!);
   }
 
-  function readPosition() { return Number.isFinite(audio.currentTime) ? audio.currentTime : 0; }
+  function readPosition() { return restoredPending.value ? position.value : Number.isFinite(audio.currentTime) ? audio.currentTime : 0; }
   function captureBookmarkPosition(albumId: number | string, trackId: number | string) {
     if (loading.value || !currentSource() || String(album.value?.id) !== String(albumId) || String(chapter.value?.id) !== String(trackId)
       || audio.readyState < 1 || !Number.isFinite(audio.duration) || audio.duration <= 0 || !Number.isFinite(audio.currentTime)) return null;
@@ -684,6 +772,8 @@ export const usePlayerStore = defineStore('player', () => {
     library.notify('已加入当前专辑的播放队列');
   }
 
+  watch([() => auth.ready, () => auth.token, () => auth.profile?.id, () => auth.sessionRevision], () => { void restoreLatestPaused(); }, { immediate: true, flush: 'post' });
+
   return { album, chapter, chapters, chapterIndex, playing, loading, position, duration, volume, speed, queueOpen, timerMinutes, timerEndsAt,
     listeningActivityStatus: listeningActivity.status,
     spectrumCapability,
@@ -693,6 +783,6 @@ export const usePlayerStore = defineStore('player', () => {
     defaultSpeed, hasAlbumSpeed, speedForAlbum, setDefaultSpeed, rememberAlbumSpeed,
     localProgressStatus: progress.localStatus, cloudProgressStatus: progress.cloudStatus, pendingProgressCount: progress.pendingCount,
     progressSyncBusy: progress.busy, retryProgressSync: progress.retry,
-    recoveryMessage, resumeLatest, resumeCloudRecord,
+    recoveryMessage, restoring, restoredPending, restorationRevision, playStartRevision, restoreLatestPaused, resumeLatest, resumeCloudRecord,
     readPosition, captureBookmarkPosition, enqueue, playAlbum, toggle, skip, seek, seekBy, setVolume, setSpeed, setTimer, cycleSpeed, cycleTimer };
 });

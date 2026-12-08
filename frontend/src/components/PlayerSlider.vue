@@ -5,16 +5,18 @@ const props = withDefaults(defineProps<{ value: number; max: number; label: stri
 const emit = defineEmits<{ preview: [value: number | null]; commit: [value: number] }>();
 const input = ref<HTMLInputElement>();
 const root = ref<HTMLElement>();
+let displayDocument = document;
+let displayWindow: Window = window;
 let paintFrame = 0;
 function paint() {
-  if (!props.live || !props.readLiveValue || document.hidden) return;
+  if (!props.live || !props.readLiveValue || displayDocument.hidden) return;
   if (!interacting.value && input.value && root.value) {
     const value = clamp(props.readLiveValue());
     root.value.style.setProperty('--slider-ratio', String(value / maximum.value));
     input.value.value = String(value);
     if (props.formatValue) input.value.setAttribute('aria-valuetext', props.formatValue(value));
   }
-  paintFrame = requestAnimationFrame(paint);
+  paintFrame = displayWindow.requestAnimationFrame(paint);
 }
 function restoreDisplay() {
   const value = displayed.value;
@@ -24,7 +26,7 @@ function restoreDisplay() {
     if (props.formatValue) input.value.setAttribute('aria-valuetext', props.formatValue(value));
   }
 }
-function startPaint() { cancelAnimationFrame(paintFrame); paint(); }
+function startPaint() { displayWindow.cancelAnimationFrame(paintFrame); paint(); }
 const interacting = ref(false);
 const draft = ref(0);
 const maximum = computed(() => Number.isFinite(props.max) && props.max > 0 ? props.max : 1);
@@ -57,7 +59,7 @@ function move(event: Event) {
 }
 
 function finish() {
-  cancelAnimationFrame(releaseFrame);
+  displayWindow.cancelAnimationFrame(releaseFrame);
   if (!interacting.value) return;
   if (!disabled.value) commit(clamp(draft.value));
   interacting.value = false;
@@ -65,14 +67,14 @@ function finish() {
 }
 
 function cancel() {
-  cancelAnimationFrame(releaseFrame);
+  displayWindow.cancelAnimationFrame(releaseFrame);
   interacting.value = false;
   emit('preview', null);
   restoreDisplay();
 }
 
 function release() {
-  if (interacting.value) releaseFrame = requestAnimationFrame(finish);
+  if (interacting.value) releaseFrame = displayWindow.requestAnimationFrame(finish);
 }
 
 function cancelKey(event: KeyboardEvent) {
@@ -84,19 +86,21 @@ function cancelKey(event: KeyboardEvent) {
 
 watch([() => props.resetKey, () => props.max, disabled], cancel);
 onMounted(() => {
+  displayDocument = input.value?.ownerDocument || document;
+  displayWindow = displayDocument.defaultView || window;
   startPaint();
-  document.addEventListener('visibilitychange', startPaint);
-  window.addEventListener('pointerup', release);
-  window.addEventListener('pointercancel', cancel);
-  window.addEventListener('blur', cancel);
+  displayDocument.addEventListener('visibilitychange', startPaint);
+  displayWindow.addEventListener('pointerup', release);
+  displayWindow.addEventListener('pointercancel', cancel);
+  displayWindow.addEventListener('blur', cancel);
 });
 onBeforeUnmount(() => {
-  cancelAnimationFrame(paintFrame);
-  document.removeEventListener('visibilitychange', startPaint);
-  cancelAnimationFrame(releaseFrame);
-  window.removeEventListener('pointerup', release);
-  window.removeEventListener('pointercancel', cancel);
-  window.removeEventListener('blur', cancel);
+  displayWindow.cancelAnimationFrame(paintFrame);
+  displayDocument.removeEventListener('visibilitychange', startPaint);
+  displayWindow.cancelAnimationFrame(releaseFrame);
+  displayWindow.removeEventListener('pointerup', release);
+  displayWindow.removeEventListener('pointercancel', cancel);
+  displayWindow.removeEventListener('blur', cancel);
   if (interacting.value) emit('preview', null);
 });
 watch(() => props.live, startPaint);

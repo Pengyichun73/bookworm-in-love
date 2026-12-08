@@ -1,4 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router';
+import { nextTick } from 'vue';
+import { pageScrollRoot, readPageScroll, restorePageScroll, scrollPageTo, type PageScrollPosition } from './utils/pageScroll';
 const DiscoveryView = () => import('./views/DiscoveryView.vue');
 const BrowseView = () => import('./views/BrowseView.vue');
 const AlbumView = () => import('./views/AlbumView.vue');
@@ -16,14 +18,23 @@ const PersonalProfileView = () => import('./views/PersonalProfileView.vue');
 const ListeningReportView = () => import('./views/ListeningReportView.vue');
 const CloudActivityView = () => import('./views/CloudActivityView.vue');
 
-export default createRouter({
+const panelPositions = new Map<string, PageScrollPosition>();
+let cancelScrollRestore: (() => void) | undefined;
+const router = createRouter({
   history: createWebHistory(),
-  scrollBehavior: (to, from, savedPosition) => {
-    if (savedPosition) return savedPosition;
+  scrollBehavior: async (to, from, savedPosition) => {
+    await nextTick();
+    const panel = pageScrollRoot();
+    if (savedPosition) {
+      if (panel) { cancelScrollRestore = restorePageScroll(panelPositions.get(to.fullPath) || { top: savedPosition.top || 0, left: savedPosition.left || 0 }); return false; }
+      return savedPosition;
+    }
+    if (to.path === from.path && to.hash === from.hash && ['/search', '/categories', '/ranking'].includes(to.path)) return false;
     if (to.name === 'track-detail' && from.name === 'track-detail' && to.path === from.path && to.hash === from.hash) {
       const queryKeys = Object.keys(to.query).filter(key => key !== 'view');
       if (queryKeys.length === Object.keys(from.query).filter(key => key !== 'view').length && queryKeys.every(key => JSON.stringify(to.query[key]) === JSON.stringify(from.query[key]))) return false;
     }
+    if (panel) { scrollPageTo({ top: 0, left: 0 }); return false; }
     return { top: 0 };
   },
   routes: [
@@ -54,3 +65,13 @@ export default createRouter({
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 });
+
+router.beforeEach((_to, from) => {
+  cancelScrollRestore?.();
+  cancelScrollRestore = undefined;
+  panelPositions.delete(from.fullPath);
+  panelPositions.set(from.fullPath, readPageScroll());
+  if (panelPositions.size > 100) panelPositions.delete(panelPositions.keys().next().value!);
+});
+
+export default router;

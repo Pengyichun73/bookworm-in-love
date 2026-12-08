@@ -3,7 +3,7 @@ import { readLocal, saveLocal } from '../utils/storage';
 
 export function useSidebarResize(collapsed: Ref<boolean>) {
   const saved = readLocal<number>('bookworm.sidebar-width', 244);
-  const width = ref(Number.isFinite(saved) ? Math.max(180, Math.min(360, saved)) : 244);
+  const width = ref(Number.isFinite(saved) ? Math.max(180, Math.min(420, saved)) : 244);
   const originalWidth = document.documentElement.style.getPropertyValue('--sidebar');
   const desktop = matchMedia('(min-width:721px)');
   let stop: (() => void) | undefined;
@@ -16,23 +16,44 @@ export function useSidebarResize(collapsed: Ref<boolean>) {
     if (!desktop.matches || event.button !== 0) return;
     event.preventDefault();
     stop?.();
-    const move = (next: PointerEvent) => {
-      if (next.pointerId !== event.pointerId || !desktop.matches) return;
-      collapsed.value = next.clientX < 130;
-      if (!collapsed.value) width.value = Math.max(180, Math.min(360, next.clientX));
+    let frame = 0;
+    let pendingX: number | undefined;
+    const flush = () => {
+      frame = 0;
+      if (pendingX === undefined || !desktop.matches) return;
+      collapsed.value = pendingX < 130;
+      if (!collapsed.value) width.value = Math.max(180, Math.min(420, pendingX));
+      pendingX = undefined;
       apply();
     };
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== event.pointerId || !desktop.matches) return;
+      pendingX = next.clientX;
+      if (!frame) frame = requestAnimationFrame(flush);
+    };
     stop = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      pendingX = undefined;
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
       window.removeEventListener('blur', finish);
     };
-    const finish = () => { stop?.(); saveLocal('bookworm.sidebar-width', width.value); };
+    const finish = (next: PointerEvent | Event) => {
+      if (next instanceof PointerEvent) {
+        if (next.pointerId !== event.pointerId) return;
+        if (next.type === 'pointerup') pendingX = next.clientX;
+      }
+      cancelAnimationFrame(frame);
+      flush();
+      stop?.();
+      saveLocal('bookworm.sidebar-width', width.value);
+    };
     window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', finish, { once: true });
-    window.addEventListener('pointercancel', finish, { once: true });
-    window.addEventListener('blur', finish, { once: true });
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    window.addEventListener('blur', finish);
   }
   function keyboard(event: KeyboardEvent) {
     if (!desktop.matches) return;
@@ -41,7 +62,7 @@ export function useSidebarResize(collapsed: Ref<boolean>) {
     event.preventDefault();
     event.stopPropagation();
     if (event.key === 'ArrowLeft' && (collapsed.value || width.value <= 180)) collapsed.value = true;
-    else { const base = collapsed.value ? 170 : width.value; collapsed.value = false; width.value = Math.max(180, Math.min(360, base + (event.key === 'ArrowRight' ? 10 : -10))); }
+    else { const base = collapsed.value ? 170 : width.value; collapsed.value = false; width.value = Math.max(180, Math.min(420, base + (event.key === 'ArrowRight' ? 10 : -10))); }
     saveLocal('bookworm.sidebar-width', width.value);
     apply();
   }

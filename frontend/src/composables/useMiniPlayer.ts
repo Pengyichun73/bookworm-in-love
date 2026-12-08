@@ -5,6 +5,8 @@ interface PipApi { requestWindow(options: { width: number; height: number }): Pr
 export function useMiniPlayer() {
   const open = ref(false);
   const target = shallowRef<HTMLElement>();
+  const error = ref('');
+  const supported = window.isSecureContext && 'documentPictureInPicture' in window;
   let pip: Window | undefined;
   let opening = false;
   let disposed = false;
@@ -17,15 +19,20 @@ export function useMiniPlayer() {
     pip = undefined; target.value = undefined; open.value = false;
     child?.close();
   }
-  async function show() {
-    if (opening) return;
-    if (open.value) { close(); return; }
+  function returnToTab() { window.focus(); close(); }
+  async function show(automatic = false) {
+    if (opening || disposed) return;
+    if (open.value) {
+      if (!automatic) { if (pip) pip.focus(); else close(); }
+      return;
+    }
     opening = true;
+    error.value = '';
     const request = ++generation;
     try {
       const api = (window as Window & { documentPictureInPicture?: PipApi }).documentPictureInPicture;
-      if (api && matchMedia('(min-width: 721px)').matches) {
-        const child = await api.requestWindow({ width: 340, height: 210 });
+      if (supported && api) {
+        const child = await api.requestWindow({ width: 360, height: 496 });
         if (disposed || request !== generation) { child.close(); return; }
         pip = child;
         const base = child.document.createElement('base');
@@ -61,8 +68,9 @@ export function useMiniPlayer() {
         const styleObserver = new MutationObserver(syncStyles);
         styleObserver.observe(document.head, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href', 'media', 'disabled'] });
         window.addEventListener('resize', syncTheme);
-        child.document.title = '恋上听书 · 迷你播放器';
-        child.document.body.style.cssText = 'margin:0;overflow:hidden;min-width:0';
+        child.document.documentElement.lang = 'zh-CN';
+        child.document.title = '恋上听书 · 桌面画中画';
+        child.document.body.style.cssText = 'margin:0;overflow:hidden;min-width:0;height:100dvh';
         target.value = child.document.body;
         const hidden = () => { if (pip === child) close(); };
         child.addEventListener('pagehide', hidden, { once: true });
@@ -71,15 +79,19 @@ export function useMiniPlayer() {
           window.removeEventListener('resize', syncTheme);
           child.removeEventListener('pagehide', hidden);
         };
-      }
+      } else if (automatic) return;
       open.value = true;
-    } catch {
+    } catch (failure) {
       const stillRequested = request === generation;
       close();
-      if (!disposed && stillRequested) open.value = true;
+      if (!disposed && stillRequested) {
+        error.value = failure instanceof DOMException && failure.name === 'NotAllowedError'
+          ? '浏览器未允许打开画中画。请点击画中画按钮，或检查地址栏中的网站权限。'
+          : '画中画窗口未能打开，播放仍在原页面继续。请稍后重试。';
+      }
     }
     finally { opening = false; }
   }
   onScopeDispose(() => { disposed = true; close(); });
-  return { open, target, show, close };
+  return { open, target, show, close, returnToTab, error, supported };
 }

@@ -60,10 +60,10 @@ watch(identityKey, () => { positionPreview.value = null; }, { flush: 'sync' });
       <Transition name="playing-swap"><div :key="identityKey" class="playing-identity">
         <RouterLink v-if="player.album && player.chapter" class="playing-cover" :to="`/track/${player.chapter.id}`" aria-label="查看当前声音详情"><img v-if="player.album.cover && !failed" ref="image" :key="player.album.cover" :src="player.album.cover" :alt="player.album.title" :class="{ 'is-ready': ready }" decoding="async" width="56" height="56" @load="reveal" @error="fail" /><AppIcon v-else name="BookOpen" :size="25" /></RouterLink>
         <span v-else class="playing-cover empty-cover"><AppIcon name="BookOpen" :size="25" /></span>
-        <div class="playing-copy"><RouterLink v-if="player.chapter" class="playing-title-link" :to="`/track/${player.chapter.id}`"><strong>{{ player.chapter.title }}</strong></RouterLink><strong v-else>让好故事，在耳边发生。</strong><span><RouterLink v-if="player.album" :to="`/album/${player.album.id}`">{{ player.album.title }}</RouterLink>{{ player.album ? ` · ${player.album.demo ? '演示音频' : player.album.creator || '查看专辑'}` : '选一本喜欢的书，开始你的声音旅程' }}</span></div>
+        <div class="playing-copy"><RouterLink v-if="player.chapter" class="playing-title-link" :to="`/track/${player.chapter.id}`"><strong>{{ player.chapter.title }}</strong></RouterLink><strong v-else>{{ player.restoring ? '正在找回上次的声音…' : '让好故事，在耳边发生。' }}</strong><span><RouterLink v-if="player.album" :to="`/album/${player.album.id}`">{{ player.album.title }}</RouterLink>{{ player.album ? ` · ${player.album.demo ? '演示音频' : player.album.creator || '查看专辑'}` : player.recoveryMessage || '选一本喜欢的书，开始你的声音旅程' }}</span><small v-if="player.restoredPending" class="player-restored" :title="player.recoveryMessage"><AppIcon name="History" :size="10" />已恢复 {{ formatTime(player.position) }} · 点击继续</small></div>
       </div></Transition>
       <button v-if="player.album" class="icon-button player-favorite" :class="{ active: isSaved }" :aria-pressed="isSaved" :aria-label="isSaved ? '从本地书架移除当前专辑' : '收藏当前专辑到本地书架'" :title="isSaved ? '已收藏到本地书架' : '收藏当前专辑到本地书架'" @click="library.toggleSaved(player.album)"><AppIcon name="Heart" :size="19" /></button>
-      <TranscriptPanel />
+      <TranscriptPanel follow-playback trigger-label="详情" />
       <MiniPlayer />
       <RouterLink v-if="player.chapter" class="icon-button track-expand-link" :to="`/track/${player.chapter.id}`" aria-label="打开声音播放页" title="打开声音播放页"><AppIcon name="ArrowUpRight" :size="18" /></RouterLink>
     </div>
@@ -71,7 +71,7 @@ watch(identityKey, () => { positionPreview.value = null; }, { flush: 'sync' });
       <div class="player-actions">
         <button class="icon-button minor-control" :disabled="!player.duration || player.loading" :aria-label="`后退${seekBackwardSeconds}秒`" :title="`后退${seekBackwardSeconds}秒（←）`" @click="player.seekBy(-1)"><AppIcon name="RotateCcw" :size="17" /></button>
         <button class="icon-button" :disabled="!hasTrack || player.loading || player.queuePageLoading" aria-label="上一章" @click="player.skip(-1)"><AppIcon name="SkipBack" :size="19" /></button>
-        <button class="main-play" :disabled="!hasTrack || player.loading" :aria-label="player.playing ? '暂停' : '播放'" @click="player.toggle()"><AppIcon :name="player.loading ? 'LoaderCircle' : player.playing ? 'Pause' : 'Play'" :size="22" :class="{ spin: player.loading }" /></button>
+        <button class="main-play" :disabled="!hasTrack || player.loading" :aria-label="player.playing ? '暂停' : player.restoredPending ? '从保存的位置继续播放' : '播放'" :aria-pressed="player.playing" :aria-busy="player.loading" @click="player.toggle()"><AppIcon :name="player.loading ? 'LoaderCircle' : player.playing ? 'Pause' : 'Play'" :size="22" :class="{ spin: player.loading }" /></button>
         <button class="icon-button" :disabled="!hasTrack || player.loading || player.queuePageLoading" aria-label="下一章" @click="player.skip(1)"><AppIcon name="SkipForward" :size="19" /></button>
         <button class="icon-button minor-control" :disabled="!player.duration || player.loading" :aria-label="`前进${seekForwardSeconds}秒`" :title="`前进${seekForwardSeconds}秒（→）`" @click="player.seekBy(1)"><AppIcon name="RotateCw" :size="17" /></button>
       </div>
@@ -102,6 +102,7 @@ watch(identityKey, () => { positionPreview.value = null; }, { flush: 'sync' });
 </template>
 
 <style scoped>
+.player-restored{display:flex;align-items:center;gap:4px;color:var(--primary);font-size:9px;line-height:1.5;margin-top:3px;font-variant-numeric:tabular-nums;animation:resume-arrive 200ms ease}.main-play:active:not(:disabled){transform:scale(.93)}@keyframes resume-arrive{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.player-restored{animation:none}.main-play:active:not(:disabled){transform:none}}@media(max-width:720px){.player-restored{font-size:8px;margin-top:1px}}
 .timeline-total{display:flex;flex-direction:column;align-items:center;gap:1px;line-height:1.2}
 .queue-quick-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 @media(max-width:1100px){.player-options>:deep(.playback-help){display:none}}
@@ -116,6 +117,7 @@ watch(identityKey, () => { positionPreview.value = null; }, { flush: 'sync' });
 .main-play{transition:transform var(--motion-press) var(--ease-press),background-color var(--motion-hover),opacity var(--motion-hover)}.main-play:hover:not(:disabled){transform:scale(1.04)}.main-play:active:not(:disabled){transform:scale(.95)}.player-actions .icon-button:active:not(:disabled),.mobile-play-control .icon-button:active:not(:disabled){transform:scale(.95)}.player-bar button:disabled{cursor:not-allowed;opacity:.4}
 .mobile-progress-track{display:none}
 @media(min-width:721px) and (max-width:1100px){.player-favorite,.track-expand-link{display:none}.volume-control{width:84px}}
+@media(min-width:721px){.playing-copy strong{font-size:14px}.playing-copy>span{font-size:12px}}
 @media(max-width:720px){.track-expand-link,.player-favorite{display:none}.playing-identity{gap:10px}.playing-copy strong{font-size:12px}.playing-copy>span{font-size:10px}.playing-info{gap:5px}}
 @media(max-width:720px){.mobile-progress-track{display:block;position:absolute;left:12px;right:12px;bottom:0;height:2px;border-radius:2px;background:var(--border-default);overflow:hidden;pointer-events:none}.mobile-progress-track>i{display:block;width:100%;height:100%;background:var(--primary);transform-origin:left center;transition:transform var(--motion-hover) linear}}
 @media(prefers-reduced-motion:reduce){.main-play,.queue-row,.mobile-progress-track>i{transition:none}.main-play:hover:not(:disabled),.main-play:active:not(:disabled),.player-actions .icon-button:active:not(:disabled),.mobile-play-control .icon-button:active:not(:disabled){transform:none}}

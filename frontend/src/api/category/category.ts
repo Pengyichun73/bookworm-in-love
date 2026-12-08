@@ -36,9 +36,10 @@ class CateGory extends Service {
    * @description 根据一级分类Id 查询分类属性数据
    * @param  {string | number} category1Id 一级分类ID
    */
-  getAttrList(category1Id: string | number) {
+  getAttrList(category1Id: string | number, signal?: AbortSignal) {
     return this.get<AttributeListInterface[]>({
-      url: `/api/album/category/findAttribute/${category1Id}`
+      url: `/api/album/category/findAttribute/${category1Id}`,
+      signal,
     })
   }
   /**

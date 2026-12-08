@@ -9,10 +9,11 @@ class CateGory extends Service {
    * @param  {SearchParamsInterface} params 二级分类Id
    */
   // 搜索
-  getSearchAlbumInfo(params: SearchParamsInterface) {
+  getSearchAlbumInfo(params: SearchParamsInterface, signal?: AbortSignal) {
     return this.post<SearchPageResponseInterface<SearchItemInterface[]>>({
       url: '/api/search/albumInfo',
-      data: params
+      data: params,
+      signal,
     })
   }
   /**

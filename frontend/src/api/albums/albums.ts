@@ -167,9 +167,10 @@ class CateGory extends Service {
    * @param {number | string} albumId
    * @return {*}
    */
-  getAlbumDetail(albumId: number | string) {
+  getAlbumDetail(albumId: number | string, options: { session?: RequestSession; signal?: AbortSignal } = {}) {
     return this.get<AlbumDetailInterface>({
       url: `/api/search/albumInfo/${albumId}`,
+      ...options,
     })
   }
   /**
