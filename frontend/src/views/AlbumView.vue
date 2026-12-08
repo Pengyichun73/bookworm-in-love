@@ -20,6 +20,8 @@ import DetailStickyBar from '../components/DetailStickyBar.vue';
 import ContextMenu from '../components/ContextMenu.vue';
 import { useSubscriptionsStore } from '../stores/subscriptions';
 import PlayingIndicator from '../components/PlayingIndicator.vue';
+import ReelPreviewButton from '../components/ReelPreviewButton.vue';
+import { usePreviewReelStore } from '../stores/previewReel';
 import { usePlaylistsStore } from '../stores/playlists';
 
 const route = useRoute();
@@ -27,6 +29,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const pricing = ref<AlbumInterface | null>(null);
 const library = useLibraryStore();
+const reel = usePreviewReelStore();
 const playlists = usePlaylistsStore();
 const player = usePlayerStore();
 const album = ref<ListeningAlbum | null>(null);
@@ -234,8 +237,9 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
     </section>
     <div class="album-hero-actions">
       <button ref="primaryAction" class="primary-button album-primary-action" :class="{ 'primary-play': firstUnlockedIndex >= 0 || isCurrentAlbum }" :disabled="primaryDisabled" :aria-label="primaryLabel" :title="primaryLabel" @click="handlePrimaryAction"><AppIcon :name="isCurrentAlbumPlaying ? 'Pause' : hasLockedChapters && firstUnlockedIndex < 0 ? 'Lock' : 'Play'" :size="24" /><span v-if="firstUnlockedIndex < 0 && !isCurrentAlbum">{{ primaryLabel }}</span></button>
+      <ReelPreviewButton :cover="album.cover" :disabled="loading" @click="reel.showAlbum(album)" />
       <button class="secondary-button" :class="{ active: album.demo ? saved : subscribed }" :disabled="subscribing || loading" :aria-pressed="album.demo ? saved : subscribed" @click="subscribe"><AppIcon :name="(album.demo ? saved : subscribed) ? 'Check' : 'Plus'" :size="18" />{{ subscribing ? '正在更新…' : album.demo ? saved ? '已加入本地书架' : '加入本地书架' : subscribed ? '已订阅' : '订阅专辑' }}</button>
-      <button class="secondary-button" @click="playlists.choose(album)"><AppIcon :name="playlists.contains(album) ? 'Check' : 'ListMusic'" :size="18" />{{ playlists.contains(album) ? '管理收藏歌单' : '收藏到歌单' }}</button>
+      <button class="secondary-button" @click="playlists.choose(album)"><AppIcon :name="playlists.contains(album) ? 'Check' : 'Library'" :size="18" />{{ playlists.contains(album) ? '管理收录书架' : '收录到书架' }}</button>
       <button class="icon-button album-share" :aria-label="copied ? '专辑链接已复制' : '复制专辑链接'" :title="copied ? '已复制' : '复制专辑链接'" @click="copyLink"><AppIcon :name="copied ? 'Check' : 'MoreHorizontal'" /></button>
     </div>
     <p v-if="pricingSummary" class="album-pricing-summary">{{ pricingSummary }}</p>

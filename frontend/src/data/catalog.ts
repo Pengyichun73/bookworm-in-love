@@ -13,6 +13,9 @@ export interface ListeningAlbum {
 }
 
 export interface ListeningChapter {
+  previewStartSec?: number | null;
+  previewEndSec?: number | null;
+  previewSource?: string | null;
   resumePosition?: number;
   id: number | string;
   title: string;

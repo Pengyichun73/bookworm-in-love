@@ -15,7 +15,14 @@ import ContentSkeleton from '../components/ContentSkeleton.vue';
 import DetailStickyBar from '../components/DetailStickyBar.vue';
 import PlayingIndicator from '../components/PlayingIndicator.vue';
 import AlbumHeroBackdrop from '../components/AlbumHeroBackdrop.vue';
+import ReelPreviewButton from '../components/ReelPreviewButton.vue';
+import { usePreviewReelStore } from '../stores/previewReel';
 const route = useRoute();
+const reel = usePreviewReelStore();
+function previewTracks() {
+  if (!creator.value) return;
+  reel.showCollection(`${creator.value.nickname} · 热门声音`, tracks.value.map(track => ({ album: { id: track.albumId, title: track.albumTitle, creator: creator.value!.nickname, creatorId: creator.value!.id, cover: track.coverUrl || creator.value!.avatarUrl || '', description: '', category: '', count: 0, demo: false }, chapter: { id: track.trackId, title: track.trackTitle, duration: track.mediaDuration }, avatar: creator.value!.avatarUrl || '' })));
+}
 const creator = ref<PublicCreator | null>(null);
 const tracks = ref<CreatorTrack[]>([]);
 const albums = ref<ListeningAlbum[]>([]);
@@ -78,6 +85,7 @@ onBeforeUnmount(() => { version++; albumVersion++; });
     <header class="creator-hero" :style="{ '--creator-accent': palette.accent }"><AlbumHeroBackdrop class="creator-backdrop" :album-id="creator.id" :cover="avatarFailed ? '' : creator.avatarUrl || ''" /><div class="creator-portrait"><img v-if="creator.avatarUrl && !avatarFailed" :src="creator.avatarUrl" :alt="creator.nickname" width="180" height="180" decoding="async" @error="avatarFailed = true" /><AppIcon v-else name="User" :size="76" /></div><div><span class="eyebrow">PUBLIC CREATOR / 创作者</span><h1>{{ creator.nickname || '未命名创作者' }}</h1><p>{{ Number(creator.playCount).toLocaleString('zh-CN') }} 次累计播放 <span>·</span> {{ creator.albumCount }} 张公开专辑 <span>·</span> {{ creator.trackCount }} 个公开声音</p></div></header>
     <nav class="creator-actions" aria-label="创作者作品操作">
       <span ref="primaryAction" class="creator-primary-entry"><button v-if="isFeaturedCurrent" class="creator-primary-play" :disabled="player.loading" :aria-label="player.playing ? '暂停当前热门声音' : '继续当前热门声音'" @click="player.toggle"><AppIcon :name="player.playing ? 'Pause' : 'Play'" :size="24" /></button><RouterLink v-else-if="firstTrack" class="creator-primary-play" :to="`/track/${firstTrack.trackId}`" aria-label="打开热门声音详情并选择收听"><AppIcon name="Play" :size="24" /></RouterLink></span>
+      <ReelPreviewButton :cover="creator.avatarUrl || ''" :disabled="!tracks.length" @click="previewTracks" />
       <span v-if="!isFeaturedCurrent && firstTrack" class="creator-entry-note">进入声音页选择收听</span>
       <a class="secondary-button" href="#creator-albums">浏览作品</a><RouterLink class="text-link" to="/creators">更多创作者<AppIcon name="ArrowRight" :size="15" /></RouterLink>
     </nav>

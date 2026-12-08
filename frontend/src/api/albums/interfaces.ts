@@ -50,6 +50,9 @@ export interface TrackInfoInterface extends AnyInterface {
 }
 
 export interface TrackDetailInterface {
+  previewStartSec?: number | null;
+  previewEndSec?: number | null;
+  previewSource?: string | null;
   trackId: number;
   albumId: number;
   trackTitle: string;
@@ -210,6 +213,9 @@ export interface AlbumDetailInterface {
 }
 // 专辑声音接口
 export interface TrackInterface {
+  previewStartSec?: number | null;
+  previewEndSec?: number | null;
+  previewSource?: string | null;
   trackId: number;
   trackTitle: string;
   mediaDuration: number;

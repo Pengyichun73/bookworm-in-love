@@ -63,7 +63,7 @@ export const useCommandsStore = defineStore('commands', () => {
   });
   define('album.save', invocation => {
     const album = invocation.album || player.value.album;
-    return { label: '收藏到歌单…', description: album?.title || '先选择专辑；可多选本地歌单，不等同于云端订阅', icon: 'Heart', disabled: !album, run: () => playlists.choose(album) };
+    return { label: '收录到书架…', description: album?.title || '先选择专辑；可多选书架，不等同于云端订阅', icon: 'Heart', disabled: !album, run: () => playlists.choose(album) };
   });
   define('album.copy', invocation => {
     const album = invocation.album || player.value.album;

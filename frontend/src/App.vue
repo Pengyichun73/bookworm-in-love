@@ -8,6 +8,7 @@ import PlayerBar from './components/PlayerBar.vue';
 import AiSupportDrawer from './components/AiSupportDrawer.vue';
 import CommandPalette from './components/CommandPalette.vue';
 import PlaylistPicker from './components/PlaylistPicker.vue';
+import AlbumPreviewReelModal from './components/AlbumPreviewReelModal.vue';
 import { useCommandsStore } from './stores/commands';
 import { useLibraryStore } from './stores/library';
 import { useAuthStore } from './stores/auth';
@@ -58,9 +59,9 @@ let suggestionController: AbortController | undefined;
 const suggestionsOpen = computed(() => !isDemoMode && searchFocused.value && !composing.value && Boolean(query.value.trim())
   && (suggestionsLoading.value || suggestionsReady.value || Boolean(suggestionsError.value)));
 const searchOverlay = useOverlay({ open: () => suggestionsOpen.value, close: closeSuggestions, panel: () => searchBox.value, trigger: () => searchInput.value, autoFocus: false, dismissOutside: true });
-const navigation = [{ label: '发现', to: '/', icon: 'Compass' }, { label: '分类', to: '/categories', icon: 'LayoutGrid' }, { label: '排行榜', to: '/ranking', icon: 'BarChart3' }, { label: '创作者', to: '/creators', icon: 'User' }];
-const personal = [{ label: '我的书架', to: '/library', icon: 'Library' }, { label: '最近收听', to: '/history', icon: 'History' }, { label: '创作中心', to: '/studio', icon: 'Mic' }];
-const mobileNavigation = [...navigation.slice(0, 2), personal[0], { label: '我的', to: '/profile', icon: 'User' }];
+const navigation = [{ label: '发现首页', to: '/', icon: 'Compass' }, { label: '创作者', to: '/creators', icon: 'User' }, { label: '创作中心', to: '/studio', icon: 'Mic' }];
+const personal = [{ label: '我的书架', to: '/library', icon: 'Library' }, { label: '个人主页', to: '/profile', icon: 'User' }];
+const mobileNavigation = [navigation[0], { label: '分类', to: '/categories', icon: 'LayoutGrid' }, personal[0], { label: '我的', to: '/profile', icon: 'User' }];
 
 function searchContent() {
   if (composing.value) return;
@@ -188,8 +189,8 @@ async function copyNoticeTrace() {
   <aside id="library-sidebar" class="sidebar">
     <button class="sidebar-collapse" :aria-label="sidebarCollapsed ? '展开导航侧栏' : '收起导航侧栏'" :title="sidebarCollapsed ? '展开导航侧栏' : '收起导航侧栏'" :aria-expanded="!sidebarCollapsed" aria-controls="library-sidebar-links" @click="sidebarCollapsed = !sidebarCollapsed"><AppIcon :name="sidebarCollapsed ? 'PanelLeftOpen' : 'PanelLeftClose'" :size="20" /><span>你的声音馆藏</span></button>
     <div id="library-sidebar-links" class="sidebar-groups">
-      <section><span class="nav-label">发现内容</span><nav aria-label="发现导航"><RouterLink v-for="item in navigation" :key="item.to" :to="item.to" class="nav-item" :aria-label="item.label" :title="sidebarCollapsed ? item.label : undefined" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span></RouterLink></nav></section>
-      <section><span class="nav-label">我的馆藏</span><nav aria-label="个人导航"><RouterLink v-for="item in personal" :key="item.to" :to="item.to" class="nav-item" :aria-label="item.label" :title="sidebarCollapsed ? item.label : undefined" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span><span v-if="item.to === '/library' && library.saved.length" class="nav-count">{{ library.saved.length }}</span></RouterLink></nav></section>
+      <section><span class="nav-label">发现与创作</span><nav aria-label="发现导航"><RouterLink v-for="item in navigation" :key="item.to" :to="item.to" class="nav-item" :aria-label="item.label" :title="sidebarCollapsed ? item.label : undefined" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span></RouterLink></nav></section>
+      <section><span class="nav-label">我的书架与空间</span><nav aria-label="个人导航"><RouterLink v-for="item in personal" :key="item.to" :to="item.to" class="nav-item" :aria-label="item.label" :title="sidebarCollapsed ? item.label : undefined" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span></RouterLink></nav></section>
       <SidebarLibrary :collapsed="sidebarCollapsed" />
     </div>
     <button class="sidebar-account" :aria-label="auth.isAuthenticated ? '查看个人中心' : '登录或注册'" :title="sidebarCollapsed ? (auth.profile?.nickname || '登录 / 注册') : undefined" @click="openAccountEntry">
@@ -227,6 +228,7 @@ async function copyNoticeTrace() {
   <AiSupportDrawer />
   <CommandPalette />
   <PlaylistPicker />
+  <AlbumPreviewReelModal />
   <nav class="mobile-navigation" aria-label="移动端导航"><RouterLink v-for="item in mobileNavigation" :key="item.to" :to="item.to" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span></RouterLink></nav>
   <Transition name="toast">
     <div v-if="library.notice" class="toast-message" :style="noticeOverlayStyle" :class="{ 'error-notice': library.noticeKind === 'error' }" :role="library.noticeKind === 'error' ? 'alert' : 'status'">

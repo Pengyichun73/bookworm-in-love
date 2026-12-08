@@ -211,6 +211,7 @@ onBeforeUnmount(() => { requestVersion++; });
   <div class="library-page" :class="`collection-view-${presentation.view.value}`">
   <section class="lib-heading lib-soundscape"><AtmosphereImage :scene="photoSoundscapes[2]" /><div><span class="eyebrow">{{ isHistory ? 'PICK UP WHERE YOU LEFT OFF' : 'YOUR OWN LISTENING ROOM' }}</span><h1>{{ isHistory ? '最近收听' : '我的书架' }}</h1><p>{{ isHistory ? '每一段听过的声音，都有迹可循。' : '把喜欢的声音留下来，随时接着听。' }}</p></div><span class="quiet-tag">{{ isHistory || tab === 'local' ? '当前浏览器 · 本地记录' : tab === 'purchases' ? '当前账号 · 已购权益' : '当前账号 · 云端订阅' }}</span></section>
   <PlaylistLibrary v-if="!isHistory" />
+  <details class="legacy-library-details" :open="isHistory"><summary v-if="!isHistory">云端订阅、已购内容与旧浏览器记录管理</summary>
   <CollectionToolbar :view="presentation.view.value" :filter="filter" :sort="sort" :sort-options="sortOptions" :filter-label="localSource ? '筛选本地标题或创作者' : tab === 'purchases' ? '仅筛选当前页已购标题' : '仅筛选当前页订阅标题'" :disabled="loading" :storage-error="presentation.storageError.value" @update:view="presentation.select" @update:filter="filter = $event" @update:sort="sort = $event" />
   <div v-if="localSource" ref="localTools"><LocalLibraryToolbar :history="isHistory" :collection="collection" :collections="fixedCollections" :selecting="selecting" :selected-count="selection.length" :visible-count="visibleChoices.length" :result-count="localResults.length" :page-selected="pageSelected" :confirming="confirmingRemove" :selected-titles="selectedTitles" :storage-error="localStorageError" :relation-error="localRelationError" @collection="chooseCollection" @toggle="selecting ? resetSelection() : selecting = true" @page="selectPage" @clear="selection = []" @confirm="confirmingRemove = true" @cancel="confirmingRemove = false" @remove="removeSelected" @export="exportLocal" @reload="reloadLocalData" /></div>
   <p class="lib-scope-note" role="status">来源：{{ sourceLabel }}。<template v-if="localSource">筛选和排序覆盖当前浏览器的这份本地记录<template v-if="keyword"> · {{ total }} 项匹配</template>。</template><template v-else>仅处理第 {{ page }} 页已载入的 {{ currentPageLoaded }} 项，当前页匹配 {{ currentPageMatches }} 项；不代表全库搜索，分页总数仍为服务端 {{ remoteTotal }} 项。</template></p>
@@ -236,6 +237,7 @@ onBeforeUnmount(() => { requestVersion++; });
   </template>
   <PaginationControls :page="page" :page-size="pageSize" :total="total" :disabled="loading" :label="isHistory ? '条记录' : tab === 'purchases' ? '项内容' : '张专辑'" @change="changePage" />
   <p class="content-footnote">本地记录仅保存在当前浏览器。清理浏览器数据后不会保留，也不会被当作真实服务端订阅。</p>
+  </details>
   </div>
 </template>
 

@@ -16,11 +16,12 @@ const library = useLibraryStore();
 const playlists = usePlaylistsStore();
 const player = usePlayerStore();
 const progress = useListeningProgressStore();
-const tab = ref<'saved' | 'recent'>('recent');
+const tab = ref<'saved' | 'recent'>('saved');
 const filter = ref('');
+const visibleShelves = computed(() => playlists.shelves.filter(item => !filter.value.trim() || item.name.toLocaleLowerCase().includes(filter.value.trim().toLocaleLowerCase())));
 interface LibraryRow { key: string; album: ListeningAlbum; chapter?: ListeningChapter; position?: number; positionLabel?: string }
 const rows = computed<LibraryRow[]>(() => {
-  if (tab.value === 'saved') return library.saved.map(album => ({ key: `saved-${album.id}`, album }));
+  if (tab.value === 'saved') return [];
   const records = [...progress.records].sort((left, right) => (right.updatedAt || 0) - (left.updatedAt || 0));
   const recent: LibraryRow[] = records.flatMap(record => {
     const cached = library.history.find(item => String(item.album.id) === String(record.albumId) && String(item.chapter.id) === String(record.trackId));
@@ -38,7 +39,7 @@ const visible = computed(() => {
   const keyword = filter.value.trim().toLocaleLowerCase();
   return rows.value.filter(row => !keyword || `${row.album.title} ${row.album.creator} ${row.chapter?.title || ''}`.toLocaleLowerCase().includes(keyword)).slice(0, 8);
 });
-const scope = computed(() => tab.value === 'saved' ? '本机收藏 · 此浏览器共享' : auth.isAuthenticated ? '当前账号 · 本机及本次收听' : '当前游客 · 本机及本次收听');
+const scope = computed(() => tab.value === 'saved' ? playlists.scopeLabel : auth.isAuthenticated ? '当前账号 · 本机及本次收听' : '当前游客 · 本机及本次收听');
 function resume(row: LibraryRow) {
   if (!row.chapter) return;
   void player.playAlbum(row.album, [{ ...row.chapter, resumePosition: row.position || 0 }]);
@@ -47,17 +48,17 @@ function resume(row: LibraryRow) {
 
 <template>
   <section class="sidebar-library" :class="{ compact: collapsed }" aria-label="声音馆藏快捷入口">
-    <header><h2><AppIcon name="Library" :size="17" /><span>留在这里的声音</span></h2><button class="library-create" :disabled="!playlists.scope" aria-label="创建自定义歌单" title="创建歌单" @click="playlists.chooseCreate"><AppIcon name="Plus" :size="16" /></button></header>
-    <div class="library-quick-tabs" role="group" aria-label="馆藏来源"><button type="button" :aria-pressed="tab === 'recent'" aria-label="最近收听" title="最近收听" @click="tab = 'recent'"><AppIcon name="History" :size="14" /><span>最近</span></button><button type="button" :aria-pressed="tab === 'saved'" aria-label="本机收藏" title="本机收藏" @click="tab = 'saved'"><AppIcon name="Heart" :size="14" /><span>收藏</span></button></div>
+    <header><h2><AppIcon name="Library" :size="17" /><span>我的书架</span></h2><button class="library-create" :disabled="!playlists.scope" aria-label="创建书架" title="新建书架" @click="playlists.chooseCreate"><AppIcon name="Plus" :size="16" /></button></header>
+    <div class="library-quick-tabs" role="group" aria-label="馆藏来源"><button type="button" :aria-pressed="tab === 'recent'" aria-label="最近收听" title="最近收听" @click="tab = 'recent'"><AppIcon name="History" :size="14" /><span>最近</span></button><button type="button" :aria-pressed="tab === 'saved'" aria-label="我的书架" title="我的书架" @click="tab = 'saved'"><AppIcon name="Library" :size="14" /><span>书架</span></button></div>
     <label v-if="!collapsed" class="library-local-search"><AppIcon name="Search" :size="14" /><input v-model="filter" type="search" placeholder="在馆藏中寻找" aria-label="筛选本机馆藏标题或创作者" /><button v-if="filter" type="button" aria-label="清除馆藏筛选" @click="filter = ''"><AppIcon name="X" :size="12" /></button></label>
     <p v-if="!collapsed" class="library-scope">{{ scope }}</p>
     <div class="library-quick-list">
-      <article v-for="list in playlists.playlists.filter(item => !filter.trim() || item.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))" :key="`playlist-${list.id}`"><RouterLink class="library-row-link" :to="{ path: '/library', query: { playlist: list.id } }" :title="`${list.name} · ${playlists.scopeLabel}`"><SearchSuggestionArtwork :cover="list.items[0]?.cover" /><span v-if="!collapsed" class="library-row-copy"><strong>{{ list.name }}</strong><small>自定义歌单 · {{ list.items.length }} 项</small></span></RouterLink></article>
+      <template v-if="tab === 'saved'"><article v-for="list in visibleShelves" :key="`playlist-${list.id}`"><RouterLink class="library-row-link" :to="{ path: '/library', query: { playlist: list.id } }" :title="`${list.name} · ${playlists.scopeLabel}`"><SearchSuggestionArtwork :cover="list.items[0]?.cover" /><span v-if="!collapsed" class="library-row-copy"><strong>{{ list.name }}</strong><small>书架 · {{ list.items.length }} 项</small></span></RouterLink></article></template>
       <article v-for="row in visible" :key="row.key" :class="{ 'is-current': String(player.album?.id) === String(row.album.id) && (!row.chapter || String(player.chapter?.id) === String(row.chapter.id)) }">
         <RouterLink class="library-row-link" :to="row.chapter ? `/track/${row.chapter.id}` : `/album/${row.album.id}`" :title="row.chapter?.title || row.album.title"><SearchSuggestionArtwork :cover="row.album.cover" /><span v-if="!collapsed" class="library-row-copy"><strong>{{ row.chapter?.title || row.album.title }}</strong><small>{{ row.chapter ? `${row.positionLabel || '上次'} ${formatTime(row.position || 0)} · ${row.album.title}` : row.album.creator || '本机收藏' }}</small></span></RouterLink>
         <button v-if="row.chapter && !collapsed" type="button" class="library-row-resume" :disabled="player.loading" :aria-label="`继续收听 ${row.chapter.title}`" title="从保存的位置继续" @click="resume(row)"><AppIcon name="Play" :size="14" /></button>
       </article>
-      <p v-if="!visible.length && !collapsed" class="library-empty">{{ filter ? '馆藏里暂时没有匹配内容。' : tab === 'saved' ? '喜欢的专辑，收藏后会留在这里。' : '开始收听后，进度会在这里接上。' }}</p>
+      <p v-if="!collapsed && (tab === 'saved' ? !visibleShelves.length : !visible.length)" class="library-empty">{{ filter ? '馆藏里暂时没有匹配内容。' : tab === 'saved' ? '创建一个书架，留住喜欢的声音。' : '开始收听后，进度会在这里接上。' }}</p>
     </div>
     <RouterLink v-if="!collapsed" class="library-see-all" :to="tab === 'saved' ? '/library' : '/history'">{{ tab === 'saved' ? '打开本机书架' : '打开本机收听记录' }}<AppIcon name="ArrowUpRight" :size="13" /></RouterLink>
   </section>

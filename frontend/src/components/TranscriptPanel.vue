@@ -7,7 +7,7 @@ import { useRouter } from 'vue-router';
 import { albumsService } from '../api';
 import type { TrackDetailInterface } from '../api/albums/interfaces';
 import { transcriptsService, type TranscriptCue, type TranscriptRevision } from '../api/transcripts';
-import { hasTranscriptSidebar, notifyTranscriptPublished, useTranscriptSidebar } from '../composables/useTranscriptSidebar';
+import { hasTranscriptSidebar, notifyTranscriptPublished, useTranscriptSidebar, transcriptSidebarTab } from '../composables/useTranscriptSidebar';
 import { formatTime } from '../utils/storage';
 import SyncedLyrics from './SyncedLyrics.vue';
 import AppIcon from './AppIcon.vue';
@@ -33,7 +33,7 @@ const emit = defineEmits<{ published: [] }>();
 const { id: panelId, open } = useTranscriptSidebar();
 const automaticOpen = ref(false);
 const panelSize = useNowPlayingResize();
-const tab = ref<'listening' | 'manage'>('listening');
+const tab = transcriptSidebarTab;
 const lyricsCollapsed = ref(false);
 const lyricsExpanded = ref(false);
 const metadata = ref<TrackDetailInterface | null>(null);
@@ -332,7 +332,7 @@ async function review(id: number, decision: string) {
 </style>
 
 <style>
-@media(min-width:1200px){html.transcript-sidebar-open{--right-offset:calc(var(--now-playing-width,348px) + 10px)}html.transcript-sidebar-open .app-shell>.main-content{right:calc(var(--now-playing-width,348px) + 16px)}.now-playing-resizing .app-shell>.main-content,.now-playing-resizing .ai-panel,.now-playing-resizing .ai-fab{transition:none}}
+@media(min-width:1200px){html:is(.transcript-sidebar-open,.queue-panel-open){--right-offset:calc(var(--now-playing-width,348px) + 10px)}html:is(.transcript-sidebar-open,.queue-panel-open) .app-shell>.main-content{right:calc(var(--now-playing-width,348px) + 16px)}.now-playing-resizing .app-shell>.main-content,.now-playing-resizing .ai-panel,.now-playing-resizing .ai-fab{transition:none}}
 .now-playing-resizer{width:8px;background:transparent}.now-playing-resizer::after{content:'';position:absolute;top:0;bottom:0;left:3px;width:2px;background:transparent}.now-playing-resizer:hover,.now-playing-resizer:focus-visible{background:transparent}.now-playing-resizer:hover::after,.now-playing-resizer:focus-visible::after,.now-playing-resizing .now-playing-resizer::after{background:rgba(255,255,255,.32)}
 .now-playing-resizing,.now-playing-resizing *{cursor:col-resize!important;user-select:none!important}
 </style>

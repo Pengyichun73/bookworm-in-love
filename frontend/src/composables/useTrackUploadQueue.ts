@@ -251,6 +251,14 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
     return true;
   }
 
+  function renameQueued(id: string, title: string) {
+    const task = tasks.value.find(item => item.id === id);
+    const value = title.trim();
+    if (!task || task.status !== 'queued' || task.controller || task.mediaFileId || !value || value.length > 100) return false;
+    task.input.title = value;
+    return true;
+  }
+
   function clearFinished() {
     tasks.value = tasks.value.filter(task => task.controller || checkingId.value === task.id || (task.status !== 'saved' && task.status !== 'cancelled'));
   }
@@ -299,6 +307,6 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
 
   return {
     tasks, concurrency, maxTasks, activeCount, queuedCount, savedCount, attentionCount, finishedCount, busy,
-    enqueue, startAll, retry, cancel, cancelAll, remove, clearFinished, reset, inspect, checkingId, cancelInspection,
+    enqueue, startAll, retry, cancel, cancelAll, remove, renameQueued, clearFinished, reset, inspect, checkingId, cancelInspection,
   };
 }

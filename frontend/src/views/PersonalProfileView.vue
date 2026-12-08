@@ -27,6 +27,19 @@ const avatarFailed = ref(false);
 const failedCovers = reactive(new Set<string>());
 const resuming = ref<number | null>(null);
 const loadedAt = ref<number | null>(null);
+let spotlightFrame = 0;
+function statSpotlight(event: PointerEvent) {
+  if (event.pointerType !== 'mouse' || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  const target = event.currentTarget as HTMLElement;
+  cancelAnimationFrame(spotlightFrame);
+  spotlightFrame = requestAnimationFrame(() => {
+    if (!target.isConnected) return;
+    const bounds = target.getBoundingClientRect();
+    target.style.setProperty('--stat-x', `${event.clientX - bounds.left}px`);
+    target.style.setProperty('--stat-y', `${event.clientY - bounds.top}px`);
+  });
+}
+onBeforeUnmount(() => cancelAnimationFrame(spotlightFrame));
 let overviewController: AbortController | undefined;
 let resumeController: AbortController | undefined;
 let generation = 0;
@@ -104,7 +117,7 @@ onBeforeUnmount(() => { generation++; overviewController?.abort(); resumeControl
     <template v-else>
       <div v-if="error" class="error-panel" role="alert">{{ error }}<button class="text-link" @click="load">重新读取</button></div>
       <p v-if="overview?.unavailableSections.length" class="soft-note" role="status">部分云端记录暂不可用，未使用零值替代。<button class="text-link" @click="load">重试</button></p>
-      <div class="personal-metrics" :aria-busy="loading"><RouterLink v-for="metric in metrics" :key="metric.key" :to="metric.to"><span><AppIcon :name="metric.icon" :size="16" />{{ metric.title }}</span><strong>{{ metricValue(metric.key) }}</strong></RouterLink></div>
+      <div class="personal-metrics" :aria-busy="loading"><RouterLink v-for="metric in metrics" :key="metric.key" :to="metric.to" @pointermove="statSpotlight"><span><AppIcon :name="metric.icon" :size="16" />{{ metric.title }}</span><strong>{{ metricValue(metric.key) }}</strong></RouterLink></div>
       <PersonalStatisticsScope :overview="overview" :loaded-at="loadedAt" :loading="loading" />
       <p class="personal-storage-note">本地书架与本机收听历史独立保存；这里展示账号的云端记录。</p>
       <p v-if="!overview && !loading" class="soft-note">尚未取得云端资料，不能判断收听记录或作品是否为空。</p>
@@ -133,4 +146,6 @@ onBeforeUnmount(() => { generation++; overviewController?.abort(); resumeControl
 @media(max-width:800px){.personal-columns{grid-template-columns:1fr}.personal-services{margin-top:10px}.personal-services nav{display:grid;grid-template-columns:1fr 1fr}.personal-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.personal-avatar{width:110px}.personal-hero{flex-wrap:wrap;padding:28px 24px;gap:20px}.personal-edit{margin-left:0}.personal-time{display:none}}
 @media(max-width:720px){.personal-hero{padding:24px 18px;flex-direction:column;align-items:flex-start}.personal-avatar{width:88px}.personal-identity{width:100%}.personal-identity h1{font-size:32px}.personal-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.personal-metrics>a{padding:18px}.personal-metrics>a:last-child{grid-column:1/-1}.personal-services nav{grid-template-columns:1fr}.personal-storage-note{line-height:1.8}.personal-works{gap:12px}.personal-history>article{padding:12px;gap:10px}.personal-listen-cover{width:44px}.personal-section h2{font-size:22px}.personal-section-empty{padding:24px}.personal-guest{padding:28px 20px}}
 @media(prefers-reduced-motion:reduce){.personal-metrics>a{transition:none}}
+@media(min-width:721px){.personal-avatar{width:clamp(88px,12cqi,128px);box-shadow:none}.personal-identity h1{font-size:calc(clamp(30px,4.5cqi,64px) * var(--font-scale,1));letter-spacing:var(--heading-tracking,-.03em)}.personal-vip{border-radius:999px;background:var(--accent-soft);padding:5px 9px}.personal-metrics{grid-template-columns:repeat(5,minmax(0,1fr))}.personal-metrics>a{border:1px solid var(--border-subtle);animation:profile-card-enter var(--dur-slow) var(--ease-spotify) both}.personal-metrics>a:hover,.personal-metrics>a:focus-visible{border-color:var(--border-strong);background:radial-gradient(ellipse at 25% 0,#ffffff0b,transparent 70%),var(--surface-elevated)}.personal-metrics>a:nth-child(2){animation-delay:35ms}.personal-metrics>a:nth-child(3){animation-delay:70ms}.personal-metrics>a:nth-child(4){animation-delay:105ms}.personal-metrics>a:nth-child(5){animation-delay:140ms}.personal-columns{grid-template-columns:minmax(0,1fr) 280px}.personal-history>article{min-height:56px;padding:8px 12px}.personal-listen-cover{width:40px;border-radius:4px}.personal-resume{opacity:0;transition:opacity var(--dur-fast)}.personal-history>article:hover .personal-resume,.personal-history>article:focus-within .personal-resume{opacity:1}.personal-services strong{font-size:13.5px}.personal-services small,.personal-meta,.personal-time,.personal-listen-title small,.personal-storage-note{font-size:12px}}@container main-canvas (max-width:980px){.personal-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}@container main-canvas (max-width:780px){.personal-columns{grid-template-columns:1fr}}@container main-canvas (max-width:540px){.personal-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(hover:none){.personal-resume{opacity:1}}@keyframes profile-card-enter{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.personal-metrics>a{animation:none}.personal-resume{transition:none}}
+.personal-metrics>a:hover{background:radial-gradient(160px circle at var(--stat-x,25%) var(--stat-y,0px),#ffffff0c,transparent 75%),var(--surface-elevated)}
 </style>
