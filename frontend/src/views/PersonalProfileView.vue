@@ -14,6 +14,8 @@ import AppIcon from '../components/AppIcon.vue';
 import AlbumCard from '../components/AlbumCard.vue';
 import ContentSkeleton from '../components/ContentSkeleton.vue';
 import PersonalStatisticsScope from '../components/PersonalStatisticsScope.vue';
+import MediaHeroBackdrop from '../components/MediaHeroBackdrop.vue';
+import HeroMediaPicker, { type HeroMedia } from '../components/HeroMediaPicker.vue';
 import { personalMetricCount, personalMetrics } from '../utils/personalStatistics';
 
 const auth = useAuthStore();
@@ -24,6 +26,21 @@ const overview = ref<ProfileOverview | null>(null);
 const loading = ref(false);
 const error = ref('');
 const avatarFailed = ref(false);
+const heroDraft = ref<HeroMedia>({ url: null, type: null });
+const heroUploading = ref(false);
+const heroSaving = ref(false);
+const heroError = ref('');
+watch(() => auth.profile, value => { heroDraft.value = { url: value?.heroBgUrl || null, type: value?.heroBgType || null }; }, { immediate: true });
+async function saveHero() {
+  if (heroUploading.value || heroSaving.value || !auth.isAuthenticated || isDemoMode) return;
+  const owner = auth.profile?.id;
+  heroSaving.value = true; heroError.value = '';
+  try {
+    await auth.updateProfile({ heroBgUrl: heroDraft.value.url, heroBgType: heroDraft.value.type });
+    if (owner === auth.profile?.id) library.notify('个人主页背景已保存。');
+  } catch (failure) { if (owner === auth.profile?.id) heroError.value = failure instanceof Error ? failure.message : '背景保存失败。'; }
+  finally { heroSaving.value = false; }
+}
 const failedCovers = reactive(new Set<string>());
 const resuming = ref<number | null>(null);
 const loadedAt = ref<number | null>(null);
@@ -109,10 +126,12 @@ onBeforeUnmount(() => { generation++; overviewController?.abort(); resumeControl
 <template>
   <div class="personal-page">
     <header class="personal-hero">
+      <MediaHeroBackdrop :url="auth.profile?.heroBgUrl" :type="auth.profile?.heroBgType" :cover="auth.profile?.avatarUrl" :album-id="auth.profile?.id" />
       <div class="personal-avatar"><img v-if="auth.profile?.avatarUrl && !avatarFailed" :src="resolveMediaUrl(auth.profile.avatarUrl)" alt="个人头像" width="152" height="152" decoding="async" @error="avatarFailed = true" /><AppIcon v-else name="User" :size="56" /></div>
       <div class="personal-identity"><span class="eyebrow">属于你的声音空间</span><h1>{{ auth.profile?.nickname || '欢迎，听众' }}</h1><p>{{ auth.profile?.intro || (auth.isAuthenticated ? '还没有填写简介，去账号资料里介绍一下自己。' : '登录后，接着上一次的声音。') }}</p><div class="personal-meta"><span v-if="vipActive" class="personal-vip"><AppIcon name="ShieldCheck" :size="14" />VIP 会员</span><span>{{ auth.isAuthenticated ? '同一账号的云端记录' : isDemoMode ? '离线展示 · 云端服务未连接' : '登录后同步云端记录' }}</span></div></div>
       <RouterLink v-if="auth.isAuthenticated" class="secondary-button personal-edit" to="/settings?section=account"><AppIcon name="Settings" :size="16" />账号资料</RouterLink>
     </header>
+    <details v-if="auth.isAuthenticated && !isDemoMode" class="personal-background-settings"><summary>自定义主页背景</summary><HeroMediaPicker v-model="heroDraft" :disabled="heroSaving" :cover="auth.profile?.avatarUrl" :title="auth.profile?.nickname" @busy="heroUploading = $event" /><button type="button" class="secondary-button" :disabled="heroSaving || heroUploading" @click="saveHero">{{ heroSaving ? '正在保存…' : '保存主页背景' }}</button><p v-if="heroError" class="error-panel" role="alert">{{ heroError }}</p></details>
     <section v-if="!auth.isAuthenticated || isDemoMode" class="personal-guest"><AppIcon name="Headphones" :size="36" /><h2>把喜欢的声音，留给下一次</h2><p>{{ isDemoMode ? '当前为离线展示；本地书架仍保留在当前浏览器。' : '登录后查看自己的订阅、已购内容、云端进度和创作。' }}</p><RouterLink class="primary-button" to="/login">登录 / 注册<AppIcon name="ArrowRight" :size="16" /></RouterLink></section>
     <template v-else>
       <div v-if="error" class="error-panel" role="alert">{{ error }}<button class="text-link" @click="load">重新读取</button></div>
@@ -138,6 +157,7 @@ onBeforeUnmount(() => { generation++; overviewController?.abort(); resumeControl
 </template>
 
 <style scoped>
+.personal-hero{position:relative;isolation:isolate;overflow:hidden}.personal-hero>:not(.media-hero-backdrop){position:relative;z-index:1}.personal-background-settings{margin-bottom:24px;padding:16px;border:1px solid var(--border-subtle);border-radius:12px;background:var(--surface-base)}.personal-background-settings summary{font-size:14px;cursor:pointer}.personal-background-settings :is(summary,button):focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
 .personal-page{max-width:1440px;margin:auto;min-width:0}.personal-hero{display:flex;align-items:center;gap:28px;margin-bottom:28px;padding:36px;background:radial-gradient(ellipse at 85% 0,var(--surface-hover),transparent 70%),var(--input-bg);border-radius:var(--radius-panel)}.personal-avatar{width:152px;aspect-ratio:1;flex-shrink:0;border-radius:50%;display:grid;place-items:center;background:var(--surface-elevated);box-shadow:var(--shadow-card);overflow:hidden;color:var(--muted)}.personal-avatar img{width:100%;height:100%;object-fit:cover}.personal-identity{min-width:0;flex:1}.personal-identity h1{font-size:clamp(32px,4.5vw,68px);line-height:1.2;margin:12px 0 16px;overflow-wrap:anywhere}.personal-identity>p{font-size:13px;line-height:1.9;color:var(--muted);max-width:700px;white-space:pre-wrap;overflow-wrap:anywhere}.personal-meta{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:16px;font-size:11px;color:var(--muted)}.personal-vip{display:flex;align-items:center;gap:5px;color:var(--primary)}.personal-edit{align-self:flex-start;white-space:nowrap}
 .personal-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}.personal-metrics>a{display:grid;gap:16px;border-radius:var(--radius-panel);background:var(--surface-elevated);padding:20px;transition:background-color var(--motion-hover)}.personal-metrics>a:hover{background:var(--surface-hover)}.personal-metrics span{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px;color:var(--muted)}.personal-metrics strong{font-size:30px;line-height:1;font-variant-numeric:tabular-nums}.personal-storage-note{font-size:11px;color:var(--muted);margin:16px 0 32px}.personal-columns{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:28px;align-items:start}.personal-main{min-width:0}.personal-section+.personal-section{margin-top:32px}.personal-section>header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;margin-bottom:18px}.personal-section h2,.personal-services h2{font-size:22px}.personal-section-empty{display:flex;flex-direction:column;align-items:flex-start;gap:14px;padding:26px;background:var(--surface-elevated);border-radius:var(--radius-panel);font-size:13px;color:var(--muted);line-height:1.8}
 .personal-history{border-radius:var(--radius-panel);background:var(--surface-elevated);overflow:hidden}.personal-history>article{display:flex;gap:14px;align-items:center;padding:14px 16px}.personal-history>article:hover{background:var(--surface-hover)}.personal-listen-cover{width:52px;aspect-ratio:1;flex-shrink:0;display:grid;place-items:center;background:var(--surface-hover);border-radius:var(--radius-sm);overflow:hidden}.personal-listen-cover img{width:100%;height:100%;object-fit:cover}.personal-listen-title{min-width:0;flex:1}.personal-listen-title strong,.personal-listen-title small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.personal-listen-title strong{font-size:13px}.personal-listen-title small{font-size:11px;color:var(--muted);margin-top:6px}.personal-progress{display:block;width:min(220px,100%);height:3px;border-radius:3px;margin-top:9px;background:var(--border-default);overflow:hidden}.personal-progress i{display:block;width:100%;height:100%;background:var(--primary);transform-origin:left center}.personal-time{white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums;color:var(--muted)}.personal-resume{width:34px;height:34px;flex-shrink:0;display:grid;place-items:center;border:1px solid var(--border-default);border-radius:50%;color:var(--text)}.personal-resume:hover{border-color:var(--border-interactive);background:var(--surface-base)}.personal-resume:disabled{opacity:.45}.personal-works{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}

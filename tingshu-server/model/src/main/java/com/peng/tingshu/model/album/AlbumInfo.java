@@ -36,6 +36,12 @@ public class AlbumInfo extends BaseEntity {
 	@TableField("cover_url")
 	private String coverUrl;
 
+	@TableField("hero_bg_url")
+	private String heroBgUrl;
+
+	@TableField("hero_bg_type")
+	private String heroBgType;
+
 	@Schema(description = "专辑包含声音总数")
 	@TableField("include_track_count")
 	private Integer includeTrackCount;

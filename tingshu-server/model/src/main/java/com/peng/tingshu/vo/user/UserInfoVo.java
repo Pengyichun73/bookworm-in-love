@@ -21,6 +21,9 @@ public class UserInfoVo {
 	@Schema(description = "主播用户头像图片")
 	private String avatarUrl;
 
+	private String heroBgUrl;
+	private String heroBgType;
+
 	@Schema(description = "用户是否为VIP会员")
 	private Integer isVip;
 

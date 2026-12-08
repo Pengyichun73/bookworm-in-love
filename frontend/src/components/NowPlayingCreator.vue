@@ -5,6 +5,7 @@ import AppIcon from './AppIcon.vue';
 import SearchSuggestionArtwork from './SearchSuggestionArtwork.vue';
 
 const props = defineProps<{ creatorId: number }>();
+const emit = defineEmits<{ profile: [value: PublicCreator | null] }>();
 const profile = ref<PublicCreator | null>(null);
 const unavailable = ref(false);
 let controller: AbortController | undefined;
@@ -14,11 +15,12 @@ async function load() {
   controller?.abort();
   controller = new AbortController();
   profile.value = null;
+  emit('profile', null);
   unavailable.value = false;
   if (!Number.isSafeInteger(props.creatorId) || props.creatorId < 1) return;
   try {
     const response = await creatorsApi.profile(props.creatorId, controller.signal);
-    if (request === version && response.data.id === props.creatorId) profile.value = response.data;
+    if (request === version && response.data.id === props.creatorId) { profile.value = response.data; emit('profile', profile.value); }
   } catch { if (request === version) unavailable.value = true; }
 }
 watch(() => props.creatorId, load, { immediate: true });

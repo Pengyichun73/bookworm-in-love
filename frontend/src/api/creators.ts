@@ -1,5 +1,6 @@
 import Service from '../utils/request';
 export interface PublicCreator {
+  heroBgUrl?: string | null; heroBgType?: 'image' | 'video' | null;
   id: number; nickname: string; avatarUrl: string | null; intro: string | null;
   albumCount: number; trackCount: number; playCount: number;
 }

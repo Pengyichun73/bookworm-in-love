@@ -39,6 +39,12 @@ public class UserInfo extends BaseEntity {
 	@TableField("avatar_url")
 	private String avatarUrl;
 
+	@TableField("hero_bg_url")
+	private String heroBgUrl;
+
+	@TableField("hero_bg_type")
+	private String heroBgType;
+
 	@Schema(description = "用户是否为VIP会员")
 	@TableField("is_vip")
 	private Integer isVip;

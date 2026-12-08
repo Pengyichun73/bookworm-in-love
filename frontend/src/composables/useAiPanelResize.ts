@@ -12,7 +12,7 @@ export function useAiPanelResize(panel: Ref<HTMLElement | undefined>) {
   let observer: MutationObserver | undefined;
   function bounds() {
     const style = getComputedStyle(document.documentElement);
-    const offset = innerWidth >= 1200 && (document.documentElement.classList.contains('transcript-sidebar-open') || document.documentElement.classList.contains('queue-panel-open')) ? (parseFloat(style.getPropertyValue('--now-playing-width')) || 348) + 10 : 0;
+    const offset = innerWidth >= 1200 && (document.documentElement.classList.contains('transcript-sidebar-open') || document.documentElement.classList.contains('queue-panel-open')) ? (parseFloat(style.getPropertyValue('--now-playing-width')) || 368) + 10 : 0;
     const player = parseFloat(style.getPropertyValue('--player')) || 88;
     return { width: Math.max(240, Math.min(920, innerWidth - 44 - offset)), height: Math.max(240, innerHeight - player - 140) };
   }

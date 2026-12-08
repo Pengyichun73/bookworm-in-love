@@ -26,6 +26,16 @@ public class FileUploadApiController {
     @Autowired
     private CoverPaletteService coverPaletteService;
 
+    @Autowired
+    private com.peng.tingshu.album.service.HeroMediaService heroMediaService;
+
+    @PostMapping("/heroUpload")
+    @TingshuLogin
+    @Operation(summary = "上传页面背景图片或视频")
+    public Result<java.util.Map<String, String>> heroUpload(@RequestParam("file") MultipartFile file) {
+        return Result.ok(heroMediaService.upload(file));
+    }
+
     @PostMapping("/avatarUpload")
     @TingshuLogin
     @Operation(summary = "上传个人头像")

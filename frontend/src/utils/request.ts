@@ -61,8 +61,8 @@ export default class Service {
       };
       const withTrace = (message: string, traceId?: string | null) => traceId
         ? `${message}（追溯号：${traceId}）` : message;
-      const result = await response.text().then(text => JSON.parse(text, (_key, value: unknown) =>
-        typeof value === 'string' && !multipart ? resolveMediaUrl(value) : value,
+      const result = await response.text().then(text => JSON.parse(text, (key, value: unknown) =>
+        typeof value === 'string' && !multipart && key !== 'heroBgUrl' ? resolveMediaUrl(value) : value,
       ) as RequestResponse<T>).catch(() => null);
       const traceId = pickTraceId(response.headers.get('X-Trace-Id'), result?.traceId);
       if (!response.ok) throw new RequestError(withTrace(`请求未完成（HTTP ${response.status}），请稍后重试。`, traceId), traceId);

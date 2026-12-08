@@ -196,7 +196,8 @@ public class WebAuthService {
         if (!enabled) { logout(targetId, target.getWxOpenId()); }
     }
 
-    public AuthUserVo updateProfile(Long userId, String nickname, String avatarUrl, String intro) {
+    public AuthUserVo updateProfile(Long userId, String nickname, String avatarUrl, String intro,
+                                    boolean heroSpecified, String heroBgUrl, String heroBgType) {
         UserInfo userInfo = userInfoMapper.selectById(userId);
         if (userInfo == null) {
             throw new GuiguException(201, "用户不存在");
@@ -234,7 +235,20 @@ public class WebAuthService {
             }
             userInfo.setIntro(cleanedIntro);
         }
-        userInfoMapper.updateById(userInfo);
+        if (heroSpecified) {
+            com.peng.tingshu.common.util.HeroBackground.validate(heroBgUrl, heroBgType);
+            userInfo.setHeroBgUrl(heroBgUrl);
+            userInfo.setHeroBgType(heroBgType);
+        }
+        if (nickname != null || avatarUrl != null || intro != null || heroSpecified) {
+            userInfoMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<UserInfo>()
+                .eq(UserInfo::getId, userId)
+                .set(nickname != null, UserInfo::getNickname, userInfo.getNickname())
+                .set(avatarUrl != null, UserInfo::getAvatarUrl, userInfo.getAvatarUrl())
+                .set(intro != null, UserInfo::getIntro, userInfo.getIntro())
+                .set(heroSpecified, UserInfo::getHeroBgUrl, heroBgUrl)
+                .set(heroSpecified, UserInfo::getHeroBgType, heroBgType));
+        }
         return toAuthUserVo(userInfo);
     }
 
@@ -507,6 +521,8 @@ public class WebAuthService {
         vo.setNickname(userInfo.getNickname());
         vo.setAvatarUrl(StringUtils.hasText(userInfo.getAvatarUrl()) ? userInfo.getAvatarUrl() : DEFAULT_AVATAR_URL);
         vo.setIntro(userInfo.getIntro());
+        vo.setHeroBgUrl(userInfo.getHeroBgUrl());
+        vo.setHeroBgType(userInfo.getHeroBgType());
         vo.setIsVip(userInfo.getIsVip());
         vo.setVipExpireTime(userInfo.getVipExpireTime());
         vo.setHasPassword(StringUtils.hasText(userInfo.getPassword()));

@@ -18,5 +18,5 @@ const tools: Record<string, string> = { getPublicCategories: '公开分类', get
 </template>
 
 <style scoped>
-.query-details{margin-top:10px;font-size:11px;color:var(--muted)}summary{cursor:pointer}p{line-height:1.8;margin:7px 0 0}.trace{font-size:10px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}summary:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
+.query-details{margin-top:10px;font-size:calc(12px * var(--font-scale,1));color:var(--muted)}summary{cursor:pointer}p{line-height:var(--body-leading,1.8);margin:7px 0 0}.trace{font-size:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}summary:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
 </style>

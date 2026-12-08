@@ -19,6 +19,8 @@ export interface AttributeListInterface {
 }
 // 专辑信息接口
 export interface AlbumInfoInterface extends AnyInterface {
+  heroBgUrl?: string | null
+  heroBgType?: 'image' | 'video' | null
   albumTitle: string
   category3Id: number | string
   albumIntro: string
@@ -150,6 +152,8 @@ export interface AnnouncerInterface {
 }
 
 export interface AlbumInterface {
+  heroBgUrl?: string | null;
+  heroBgType?: 'image' | 'video' | null;
   id: number;
   createTime: string;
   userId: number;

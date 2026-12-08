@@ -79,7 +79,8 @@ public class WebAuthApiController {
                 AuthContextHolder.getUserId(),
                 body.get("nickname"),
                 body.get("avatarUrl"),
-                body.get("intro")));
+                body.get("intro"), body.containsKey("heroBgUrl") || body.containsKey("heroBgType"),
+                body.get("heroBgUrl"), body.get("heroBgType")));
     }
 
     @PostMapping("/password")

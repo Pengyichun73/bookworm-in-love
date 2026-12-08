@@ -9,6 +9,8 @@ import { usePlayerStore } from '../stores/player';
 import { useAuthStore } from '../stores/auth';
 import AppIcon from '../components/AppIcon.vue';
 import AvatarPicker from '../components/AvatarPicker.vue';
+import HeroMediaPicker, { type HeroMedia } from '../components/HeroMediaPicker.vue';
+import MediaHeroBackdrop from '../components/MediaHeroBackdrop.vue';
 import ListeningAppearanceSettings from '../components/ListeningAppearanceSettings.vue';
 import { resolveMediaUrl } from '../utils/media';
 import ContentSkeleton from '../components/ContentSkeleton.vue';
@@ -37,6 +39,8 @@ const profileForm = ref({ nickname: '', avatarUrl: '', intro: '' });
 const passwordForm = ref({ currentPassword: '', newPassword: '', confirmPassword: '' });
 const profileMessage = ref('');
 const avatarUploading = ref(false);
+const heroUploading = ref(false);
+const profileHero = ref<HeroMedia>({ url: null, type: null });
 const profileSaving = ref(false);
 const passwordMessage = ref('');
 const avatarFailed = ref(false);
@@ -47,6 +51,7 @@ const accountLinks = [{ title: '我的书架', subtitle: '管理收藏与订阅�
 
 watch(() => auth.profile, (current) => {
   if (current) {
+    profileHero.value = { url: current.heroBgUrl || null, type: current.heroBgType || null };
     profileForm.value = {
       nickname: current.nickname || '',
       avatarUrl: current.avatarUrl || '',
@@ -56,11 +61,11 @@ watch(() => auth.profile, (current) => {
 }, { immediate: true });
 
 async function saveProfile() {
-  if (profileSaving.value || avatarUploading.value) return;
+  if (profileSaving.value || avatarUploading.value || heroUploading.value) return;
   profileSaving.value = true;
   profileMessage.value = '';
   try {
-    await auth.updateProfile(profileForm.value);
+    await auth.updateProfile({ ...profileForm.value, heroBgUrl: profileHero.value.url, heroBgType: profileHero.value.type });
     library.notify('个人资料已保存。');
   } catch (failure) {
     profileMessage.value = failure instanceof Error ? failure.message : '资料保存失败。';
@@ -134,6 +139,7 @@ function changePage(next: number) {
   </template>
   <template v-else-if="route.path === '/settings' && route.query.section === 'account'">
     <section class="profile-banner">
+      <MediaHeroBackdrop :url="auth.profile?.heroBgUrl" :type="auth.profile?.heroBgType" :cover="auth.profile?.avatarUrl" :album-id="auth.profile?.id" />
       <span class="avatar large"><img v-if="auth.profile?.avatarUrl && !avatarFailed" :src="resolveMediaUrl(auth.profile.avatarUrl)" alt="个人头像" width="88" height="88" decoding="async" @error="avatarFailed = true" /><AppIcon v-else name="User" :size="36" /></span>
       <div>
         <span class="eyebrow">{{ auth.isAuthenticated ? 'WEB ACCOUNT' : 'HELLO, LISTENER' }}</span>
@@ -160,9 +166,10 @@ function changePage(next: number) {
         <h2>编辑个人资料</h2>
         <label class="auth-field"><span>昵称</span><input v-model="profileForm.nickname" maxlength="32" required /></label>
         <AvatarPicker v-model="profileForm.avatarUrl" :disabled="profileSaving" @busy="avatarUploading = $event" />
+        <HeroMediaPicker v-model="profileHero" :disabled="profileSaving || isDemoMode" :cover="profileForm.avatarUrl" :title="profileForm.nickname" @busy="heroUploading = $event" />
         <label class="auth-field"><span>个人简介</span><textarea v-model="profileForm.intro" rows="3" maxlength="200" placeholder="介绍一下你喜欢听的题材…"></textarea></label>
         <p v-if="profileMessage" class="error-panel">{{ profileMessage }}</p>
-        <button class="primary-button" type="submit" :disabled="auth.loading || profileSaving || avatarUploading">{{ profileSaving ? '正在保存…' : '保存资料' }}</button>
+        <button class="primary-button" type="submit" :disabled="auth.loading || profileSaving || avatarUploading || heroUploading">{{ profileSaving ? '正在保存…' : '保存资料' }}</button>
       </form>
       <form class="settings-panel auth-inline-panel" @submit.prevent="savePassword">
         <h2>{{ auth.profile?.hasPassword ? '修改登录密码' : '设置登录密码' }}</h2>
@@ -195,6 +202,7 @@ function changePage(next: number) {
 </template>
 
 <style scoped>
+.account-page .profile-banner{position:relative;isolation:isolate;overflow:hidden}.account-page .profile-banner>:not(.media-hero-backdrop){position:relative;z-index:1}
 .account-page{display:grid;gap:26px;min-width:0;font-variant-numeric:tabular-nums}.account-page .page-heading{margin:0;flex-wrap:wrap;gap:16px}.account-page .page-heading h1{font-size:clamp(28px,3.5vw,42px);letter-spacing:-.04em}.account-page .settings-panel{margin:0;padding:26px;border:1px solid var(--border-subtle);border-radius:var(--radius-panel);background:var(--surface-elevated);min-width:0}.account-page .settings-panel h2{font-size:22px;margin-bottom:20px}.account-page .setting-row{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 0;border-color:var(--border-subtle);min-width:0}.account-page .setting-row>div{min-width:0}.account-page .setting-row p{font-size:12px;color:var(--muted);line-height:1.8;overflow-wrap:anywhere}.account-page .setting-row>input[type=range]{max-width:160px;accent-color:var(--primary)}
 .account-page .profile-banner,.account-page .membership-banner{display:flex;align-items:center;gap:24px;padding:32px;border:0;border-radius:var(--radius-panel);background:radial-gradient(ellipse at 85% 0,var(--surface-hover),transparent 70%),var(--input-bg);color:var(--text)}.account-page .profile-banner>div{min-width:0}.account-page .profile-banner h2,.account-page .membership-banner h2{font-size:clamp(25px,3vw,36px);letter-spacing:-.03em;margin:12px 0;overflow-wrap:anywhere}.account-page .profile-banner p,.account-page .membership-banner p{color:var(--muted);font-size:12px;line-height:1.9;overflow-wrap:anywhere}.account-page .avatar.large{display:grid;place-items:center;width:88px;height:88px;aspect-ratio:1;flex-shrink:0;border-radius:50%;background:var(--surface-elevated);overflow:hidden}.account-page .avatar img{width:100%;height:100%;object-fit:cover}.account-page .profile-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.account-page .profile-forms-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}.account-page .auth-inline-panel{display:grid;align-content:start;gap:18px}.account-page .auth-inline-panel h2{margin:0}.account-page .auth-field{display:grid;gap:9px;font-size:12px;color:var(--muted)}.account-page .auth-field input,.account-page .auth-field textarea{width:100%;min-width:0;padding:12px 14px;background:var(--input-bg);border:1px solid var(--border-default);border-radius:var(--radius-control);color:var(--text);font:inherit;transition:background-color var(--motion-hover)}.account-page .auth-field textarea{resize:vertical}.account-page .auth-field :is(input,textarea):focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--accent-soft)}
 .account-page .membership-banner{display:grid;gap:12px}.account-page .membership-banner>h2,.account-page .membership-banner>p{margin:0}.account-page .membership-banner>a{justify-self:start}.account-page .membership-plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}.account-page .membership-plans article{min-width:0;padding:26px;border:1px solid var(--border-default);border-radius:var(--radius-panel);background:var(--surface-elevated);color:var(--text)}.account-page .membership-plans article>strong{display:block;font-size:30px;margin:18px 0;color:var(--text)}.account-page .membership-plans p{font-size:12px;color:var(--muted);line-height:1.8;overflow-wrap:anywhere}.account-page .membership-plans .secondary-button{display:inline-flex;margin-top:18px}

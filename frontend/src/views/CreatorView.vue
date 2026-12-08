@@ -14,7 +14,7 @@ import PaginationControls from '../components/PaginationControls.vue';
 import ContentSkeleton from '../components/ContentSkeleton.vue';
 import DetailStickyBar from '../components/DetailStickyBar.vue';
 import PlayingIndicator from '../components/PlayingIndicator.vue';
-import AlbumHeroBackdrop from '../components/AlbumHeroBackdrop.vue';
+import MediaHeroBackdrop from '../components/MediaHeroBackdrop.vue';
 import ReelPreviewButton from '../components/ReelPreviewButton.vue';
 import { usePreviewReelStore } from '../stores/previewReel';
 const route = useRoute();
@@ -82,7 +82,7 @@ onBeforeUnmount(() => { version++; albumVersion++; });
   <ContentSkeleton v-if="loading && !creator" variant="track" label="正在读取创作者主页" />
   <section v-if="error" class="empty-state"><AppIcon name="User" :size="40" /><h1>创作者主页暂不可用</h1><p>{{ error }}</p><button class="secondary-button" @click="load">重新加载</button><RouterLink class="text-link" to="/creators">发现创作者</RouterLink></section>
   <template v-if="creator">
-    <header class="creator-hero" :style="{ '--creator-accent': palette.accent }"><AlbumHeroBackdrop class="creator-backdrop" :album-id="creator.id" :cover="avatarFailed ? '' : creator.avatarUrl || ''" /><div class="creator-portrait"><img v-if="creator.avatarUrl && !avatarFailed" :src="creator.avatarUrl" :alt="creator.nickname" width="180" height="180" decoding="async" @error="avatarFailed = true" /><AppIcon v-else name="User" :size="76" /></div><div><span class="eyebrow">PUBLIC CREATOR / 创作者</span><h1>{{ creator.nickname || '未命名创作者' }}</h1><p>{{ Number(creator.playCount).toLocaleString('zh-CN') }} 次累计播放 <span>·</span> {{ creator.albumCount }} 张公开专辑 <span>·</span> {{ creator.trackCount }} 个公开声音</p></div></header>
+    <header class="creator-hero" :style="{ '--creator-accent': palette.accent }"><MediaHeroBackdrop class="creator-backdrop" :url="creator.heroBgUrl" :type="creator.heroBgType" :album-id="creator.id" :cover="avatarFailed ? '' : creator.avatarUrl || ''" /><div class="creator-portrait"><img v-if="creator.avatarUrl && !avatarFailed" :src="creator.avatarUrl" :alt="creator.nickname" width="180" height="180" decoding="async" @error="avatarFailed = true" /><AppIcon v-else name="User" :size="76" /></div><div><span class="eyebrow">PUBLIC CREATOR / 创作者</span><h1>{{ creator.nickname || '未命名创作者' }}</h1><p>{{ Number(creator.playCount).toLocaleString('zh-CN') }} 次累计播放 <span>·</span> {{ creator.albumCount }} 张公开专辑 <span>·</span> {{ creator.trackCount }} 个公开声音</p></div></header>
     <nav class="creator-actions" aria-label="创作者作品操作">
       <span ref="primaryAction" class="creator-primary-entry"><button v-if="isFeaturedCurrent" class="creator-primary-play" :disabled="player.loading" :aria-label="player.playing ? '暂停当前热门声音' : '继续当前热门声音'" @click="player.toggle"><AppIcon :name="player.playing ? 'Pause' : 'Play'" :size="24" /></button><RouterLink v-else-if="firstTrack" class="creator-primary-play" :to="`/track/${firstTrack.trackId}`" aria-label="打开热门声音详情并选择收听"><AppIcon name="Play" :size="24" /></RouterLink></span>
       <ReelPreviewButton :cover="creator.avatarUrl || ''" :disabled="!tracks.length" @click="previewTracks" />
@@ -118,7 +118,7 @@ onBeforeUnmount(() => { version++; albumVersion++; });
 @media(prefers-reduced-motion:reduce){.creator-track{transition:none}}
 @container main-canvas (max-width:620px){.creator-track{grid-template-columns:24px 40px minmax(0,1fr) 48px;gap:12px}.creator-track-plays{display:none}.creator-hero{gap:20px}.creator-about{max-width:100%}}
 .creator-entry-note{color:var(--muted);font-size:12px;line-height:1.4}
-.creator-backdrop{display:none}
+.creator-backdrop{display:block}.creator-hero{position:relative;isolation:isolate;overflow:hidden}.creator-hero>.creator-portrait,.creator-hero>div:last-child{position:relative;z-index:1}
 @media(min-width:721px){.creator-hero{position:relative;isolation:isolate;overflow:hidden;min-height:clamp(236px,28cqi,276px)}.creator-backdrop{display:block}.creator-hero>.creator-portrait,.creator-hero>div:last-child{position:relative;z-index:1}.creator-portrait{width:clamp(148px,16cqi,232px);box-shadow:none}.creator-about p{max-width:44em;font-size:16px;line-height:1.7}.creator-about h2{font-size:24px}.creator-track{padding:0 16px}.creator-track:focus-within{outline:none}.creator-actions{padding:clamp(18px,2cqi,24px) 0}}
 @media(min-width:721px){.creator-portrait{width:clamp(132px,18cqi,210px)}.creator-track-index>*{transition:opacity var(--motion-fast) var(--ease-spotify)}}
 @media(prefers-reduced-motion:reduce){.creator-track-index>*{transition:none}}

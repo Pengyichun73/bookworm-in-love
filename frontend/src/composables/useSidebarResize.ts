@@ -2,8 +2,9 @@ import { computed, onMounted, onScopeDispose, ref, watch, type Ref } from 'vue';
 import { readLocal, saveLocal } from '../utils/storage';
 
 export function useSidebarResize(collapsed: Ref<boolean>) {
-  const saved = readLocal<number>('bookworm.sidebar-width', 244);
-  const width = ref(Number.isFinite(saved) ? Math.max(196, Math.min(420, saved)) : 244);
+  const legacy = readLocal<unknown>('bookworm.sidebar-width', null);
+  const saved = readLocal<unknown>('bookworm.sidebar-width.v2', typeof legacy === 'number' ? legacy - 20 : 224);
+  const width = ref(typeof saved === 'number' && Number.isFinite(saved) ? Math.max(196, Math.min(420, saved)) : 224);
   const originalWidth = document.documentElement.style.getPropertyValue('--sidebar');
   const desktop = matchMedia('(min-width:721px)');
   let stop: (() => void) | undefined;
@@ -11,7 +12,7 @@ export function useSidebarResize(collapsed: Ref<boolean>) {
     if (desktop.matches) document.documentElement.style.setProperty('--sidebar', `${collapsed.value ? 88 : width.value}px`);
     else document.documentElement.style.removeProperty('--sidebar');
   }
-  function reset() { stop?.(); collapsed.value = false; width.value = 244; saveLocal('bookworm.sidebar-width', width.value); apply(); }
+  function reset() { stop?.(); collapsed.value = false; width.value = 224; saveLocal('bookworm.sidebar-width.v2', width.value); apply(); }
   function resize(event: PointerEvent) {
     if (!desktop.matches || event.button !== 0) return;
     event.preventDefault();
@@ -50,7 +51,7 @@ export function useSidebarResize(collapsed: Ref<boolean>) {
       cancelAnimationFrame(frame);
       flush();
       stop?.();
-      saveLocal('bookworm.sidebar-width', width.value);
+      saveLocal('bookworm.sidebar-width.v2', width.value);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', finish);
@@ -65,12 +66,12 @@ export function useSidebarResize(collapsed: Ref<boolean>) {
     event.stopPropagation();
     if (event.key === 'ArrowLeft' && (collapsed.value || width.value <= 196)) collapsed.value = true;
     else { const base = collapsed.value ? 186 : width.value; collapsed.value = false; width.value = Math.max(196, Math.min(420, base + (event.key === 'ArrowRight' ? 10 : -10))); }
-    saveLocal('bookworm.sidebar-width', width.value);
+    saveLocal('bookworm.sidebar-width.v2', width.value);
     apply();
   }
   watch(collapsed, apply);
   function breakpointChanged() { stop?.(); apply(); }
-  onMounted(() => { apply(); desktop.addEventListener('change', breakpointChanged); });
+  onMounted(() => { apply(); saveLocal('bookworm.sidebar-width.v2', width.value); desktop.addEventListener('change', breakpointChanged); });
   onScopeDispose(() => {
     stop?.(); desktop.removeEventListener('change', breakpointChanged);
     if (originalWidth) document.documentElement.style.setProperty('--sidebar', originalWidth);

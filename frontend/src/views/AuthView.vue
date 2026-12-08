@@ -23,6 +23,8 @@ const errorMessage = ref('');
 const oauthPending = ref('');
 const turnstileToken = ref('');
 const challenge = ref<InstanceType<typeof TurnstileChallenge>>();
+const passwordLengthValid = computed(() => password.value.length >= 8 && password.value.length <= 64);
+const passwordCharactersValid = computed(() => /[a-zA-Z]/.test(password.value) && /[0-9]/.test(password.value));
 
 const redirectTarget = computed(() => {
   const raw = typeof route.query.redirect === 'string' ? route.query.redirect : '';
@@ -125,7 +127,7 @@ onMounted(() => {
       </RouterLink>
       <span class="auth-service-pill">
         <i :class="{ offline: isDemoMode }"></i>
-        {{ isDemoMode ? '离线演示 · 未连接后端' : '网页账号服务' }}
+        {{ isDemoMode ? '离线演示 · 未连接后端' : '网页账号服务 · 安全连接' }}
       </span>
     </div>
 
@@ -133,13 +135,13 @@ onMounted(() => {
       <div class="auth-editorial">
         <span class="eyebrow">YOUR OWN LISTENING ROOM</span>
         <h1>把喜欢的声音，<br />留在你的书架。</h1>
-        <p class="auth-subtitle">使用网页账号同步收藏书架、播放进度、内容购买与客服记录。</p>
+        <p class="auth-subtitle">使用网页账号管理你的声音空间、云端收听进度、购买与客服记录。书架收录保存在当前浏览器。</p>
         <div class="auth-features">
           <article class="auth-feature-row">
             <span class="auth-feature-icon"><AppIcon name="Library" :size="18" /></span>
             <div>
-              <strong>跨端进度续播</strong>
-              <p>登录后同步订阅专辑、单集收藏与播放断点。</p>
+              <strong>统一书架与进度续播</strong>
+              <p>浏览器书架整理喜好，登录后同步云端播放断点。</p>
             </div>
           </article>
           <article class="auth-feature-row">
@@ -160,7 +162,8 @@ onMounted(() => {
       </div>
 
       <section class="auth-card" aria-labelledby="auth-heading">
-        <div class="auth-tabs" role="group" aria-label="登录或注册">
+        <div class="auth-tabs" :class="{ 'is-register': mode === 'register' }" role="group" aria-label="登录或注册">
+          <span class="auth-tab-pill" aria-hidden="true"></span>
           <button
             type="button"
             :aria-pressed="mode === 'login'"
@@ -216,6 +219,7 @@ onMounted(() => {
             </div>
           </label>
 
+          <div class="auth-password-rules" aria-label="密码规则核对"><span :class="{ valid: passwordLengthValid }"><AppIcon name="Check" :size="13" />8–64 位长度</span><span :class="{ valid: passwordCharactersValid }"><AppIcon name="Check" :size="13" />含字母与数字</span><span v-if="mode === 'register'" :class="{ valid: Boolean(password && password === confirmPassword) }"><AppIcon name="Check" :size="13" />两次密码一致</span></div>
           <template v-if="mode === 'register'">
             <label class="auth-field">
               <span>确认密码</span>
@@ -284,10 +288,10 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.auth-page{max-width:1280px;min-width:0;margin:auto;display:grid;gap:26px}.auth-topbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:0}.auth-back-link{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}.auth-service-pill{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border:1px solid var(--border-subtle);border-radius:var(--radius-pill);font-size:10px;color:var(--muted);background:var(--surface-elevated)}.auth-service-pill i{width:5px;height:5px;border-radius:50%;background:var(--primary)}.auth-service-pill i.offline{background:var(--subdued)}
-.auth-split{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:42px;align-items:start;padding:28px 0}.auth-editorial{min-width:0;padding:36px 20px 36px 0;background:radial-gradient(ellipse at 0 0,var(--surface-hover),transparent 70%)}.auth-editorial h1{font-size:clamp(32px,4vw,58px);line-height:1.22;letter-spacing:-.045em;margin:22px 0}.auth-subtitle{font-size:13px;line-height:1.9;color:var(--muted);max-width:420px}.auth-features{display:grid;gap:24px;margin-top:36px}.auth-feature-row{display:flex;align-items:flex-start;gap:14px}.auth-feature-icon{display:grid;place-items:center;width:38px;height:38px;flex-shrink:0;border-radius:var(--radius-md);background:var(--surface-elevated);color:var(--muted)}.auth-feature-row strong{font-size:13px}.auth-feature-row p{font-size:11px;line-height:1.9;color:var(--muted);margin-top:6px}
-.auth-card{min-width:0;padding:28px;border:1px solid var(--border-subtle);border-radius:var(--radius-panel);background:var(--surface-elevated);box-shadow:none}.auth-tabs{display:flex;gap:4px;padding:4px;margin-bottom:24px;border:0;border-radius:var(--radius-pill);background:var(--input-bg)}.auth-tabs button{flex:1;padding:10px;border:0;border-radius:var(--radius-pill);font-size:12px;font-weight:600;background:transparent;color:var(--muted);transition:background-color var(--motion-hover),color var(--motion-hover)}.auth-tabs button.active{background:var(--selected-bg);color:var(--selected-text)}.auth-form{display:grid;gap:18px}.auth-field{display:grid;gap:9px;font-size:12px;color:var(--muted)}.auth-field input{width:100%;min-width:0;min-height:46px;padding:12px 14px;border:1px solid var(--border-default);border-radius:var(--radius-control);background:var(--input-bg);color:var(--text);font-size:13px;transition:background-color var(--motion-hover)}.auth-field input:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--accent-soft)}.auth-password-wrap{position:relative;display:flex;align-items:center}.auth-password-wrap input{padding-right:48px}.auth-eye-btn{position:absolute;right:8px;display:grid;place-items:center;width:34px;height:34px;border:0;background:transparent;color:var(--muted);border-radius:var(--radius-control)}.auth-eye-btn:hover{color:var(--text)}.auth-submit{display:flex;justify-content:space-between;width:100%;min-height:46px;border-radius:var(--radius-pill);gap:12px}.auth-challenge{min-height:90px;min-width:0;max-width:100%;overflow-wrap:anywhere}.auth-challenge :deep(.cf-turnstile),.auth-challenge :deep(iframe){max-width:100%}.auth-error{margin:0;overflow-wrap:anywhere}.auth-demo-note{margin-bottom:20px}
-.auth-divider{display:flex;align-items:center;gap:12px;margin:26px 0 18px;font-size:10px;color:var(--subdued)}.auth-divider:before,.auth-divider:after{content:'';height:1px;flex:1;background:var(--border-subtle)}.oauth-grid{display:grid;grid-template-columns:1fr;gap:10px}.oauth-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px;border:1px solid var(--border-default);border-radius:var(--radius-md);background:var(--input-bg);color:var(--text);transition:background-color var(--motion-hover)}.oauth-card:hover{background:var(--surface-hover)}.oauth-card.unconfigured{opacity:.75}.oauth-name{display:inline-flex;align-items:center;gap:8px;font-size:12px}.oauth-badge{font-size:10px;white-space:nowrap;color:var(--muted)}.oauth-badge.ready{color:var(--primary)}.auth-oauth-note{margin-top:18px;font-size:10px;line-height:1.9;color:var(--subdued);overflow-wrap:anywhere}.auth-oauth-note code{font-size:inherit}.auth-page :is(a,button,input):focus-visible{outline:2px solid var(--focus-ring);outline-offset:4px}
-@media(max-width:1000px){.auth-split{gap:24px}.auth-card{padding:24px}.auth-editorial{padding-top:24px}}@media(max-width:780px){.auth-split{grid-template-columns:1fr;padding:0;gap:22px}.auth-editorial{padding:24px 18px;border-radius:var(--radius-panel)}.auth-editorial h1{font-size:34px;margin:16px 0}.auth-features{display:none}.auth-card{padding:24px 18px}.auth-field input{font-size:16px}.auth-challenge{min-height:90px}}@media(prefers-reduced-motion:reduce){.auth-tabs button,.auth-field input,.oauth-card{transition:none}}
+.auth-page{max-width:1020px;min-width:0;margin:auto;display:grid;gap:24px;line-height:var(--body-leading,1.65)}.auth-topbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}.auth-back-link{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}.auth-service-pill{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border:1px solid var(--border-subtle);border-radius:999px;font-size:12px;color:var(--muted);background:var(--surface-elevated)}.auth-service-pill i{width:5px;height:5px;border-radius:50%;background:var(--primary)}.auth-service-pill i.offline{background:var(--subdued)}
+.auth-split{display:grid;grid-template-columns:minmax(0,430px);justify-content:center;gap:24px;align-items:start}.auth-editorial{display:flex;flex-direction:column;justify-content:flex-start;gap:28px;min-width:0;padding:28px;border:1px solid var(--border-subtle);border-radius:var(--radius-panel);background:radial-gradient(ellipse at 0 0,rgba(30,215,96,.14),transparent 70%),#121212}.auth-editorial h1{font-size:calc(clamp(30px,4.4cqi,50px) * var(--font-scale,1));line-height:1.22;letter-spacing:var(--heading-tracking,-.045em);margin:0}.auth-subtitle{font-size:calc(14px * var(--font-scale,1));color:var(--muted);max-width:420px;margin:0}.auth-features{display:grid;gap:22px;margin:0}.auth-feature-row{display:flex;align-items:flex-start;gap:12px;animation:auth-feature-enter 280ms var(--ease-spotify) both}.auth-feature-row:nth-child(2){animation-delay:45ms}.auth-feature-row:nth-child(3){animation-delay:90ms}.auth-feature-icon{display:grid;place-items:center;width:34px;height:34px;flex-shrink:0;border-radius:var(--radius-md);background:var(--surface-elevated);color:var(--muted)}.auth-feature-row strong{font-size:calc(14px * var(--font-scale,1))}.auth-feature-row p{font-size:12px;color:var(--muted);margin-top:6px}
+.auth-card{min-width:0;padding:24px;border:1px solid var(--border-default);border-radius:var(--radius-panel);background:#181818;box-shadow:none}.auth-tabs{position:relative;isolation:isolate;display:flex;padding:4px;margin-bottom:24px;border:0;border-radius:999px;background:#121212}.auth-tab-pill{position:absolute;inset:4px auto 4px 4px;width:calc((100% - 8px)/2);background:var(--selected-bg);border-radius:999px;transition:transform 220ms var(--ease-spotify);z-index:-1}.is-register .auth-tab-pill{transform:translateX(100%)}.auth-tabs button{flex:1;min-width:0;padding:10px 4px;border:0;border-radius:999px;font-size:12px;font-weight:600;background:transparent;color:var(--muted)}.auth-tabs button.active{color:var(--selected-text)}.auth-form{display:grid;gap:18px}.auth-field{display:grid;gap:9px;font-size:12px;color:var(--muted)}.auth-field input{width:100%;min-width:0;height:46px;padding:10px 14px;border:1px solid var(--border-default);border-radius:var(--radius-control);background:#121212;color:var(--text);font-size:calc(14px * var(--font-scale,1))}.auth-field input:focus{box-shadow:inset 0 0 0 1px #fff}.auth-password-wrap{position:relative;display:flex;align-items:center}.auth-password-wrap input{padding-right:48px}.auth-eye-btn{position:absolute;right:8px;display:grid;place-items:center;width:34px;height:34px;background:transparent;color:var(--muted);border-radius:var(--radius-control)}.auth-eye-btn:hover{color:var(--text)}.auth-password-rules{display:flex;gap:7px 12px;flex-wrap:wrap;font-size:12px;color:var(--muted)}.auth-password-rules span{display:flex;align-items:center;gap:4px}.auth-password-rules .valid{color:var(--primary)}.auth-submit{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:46px;border-radius:999px;gap:12px;background:#1ed760;color:#000}.auth-submit:active:not(:disabled){transform:scale(.96)}.auth-challenge{min-height:102px;min-width:0;max-width:100%;padding:6px;border:1px solid var(--border-subtle);border-radius:8px;background:#121212;overflow-wrap:anywhere}.auth-challenge :deep(.cf-turnstile),.auth-challenge :deep(iframe){max-width:100%}.auth-error{margin:0;overflow-wrap:anywhere}.auth-demo-note{margin-bottom:20px}
+.auth-divider{display:flex;align-items:center;gap:12px;margin:24px 0 16px;font-size:12px;color:var(--muted)}.auth-divider:before,.auth-divider:after{content:'';height:1px;flex:1;background:var(--border-subtle)}.oauth-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.oauth-card{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;padding:12px 6px;border:1px solid var(--border-default);border-radius:24px;background:#121212;color:var(--text)}.oauth-card:hover{background:var(--surface-hover)}.oauth-card.unconfigured{opacity:.75}.oauth-name{display:inline-flex;align-items:center;gap:6px;font-size:12px}.oauth-badge{font-size:12px;color:var(--muted)}.oauth-badge.ready{color:var(--primary)}.auth-oauth-note{margin-top:18px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}.auth-oauth-note code{font-size:inherit}.auth-page :is(a,button,input):focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}@container main-canvas (min-width:800px){.auth-split{grid-template-columns:minmax(0,1.05fr) minmax(320px,430px)}}@media(max-width:480px){.auth-card,.auth-editorial{padding:20px 16px}.auth-field input{font-size:16px}}@keyframes auth-feature-enter{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.auth-feature-row{animation:none}.auth-tab-pill,.auth-submit,.oauth-card{transition:none}.auth-submit:active:not(:disabled){transform:none}}
 .auth-submit{scroll-margin-bottom:calc(var(--player) + 100px)}
+.auth-card{display:block}
 </style>

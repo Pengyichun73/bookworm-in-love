@@ -14,7 +14,7 @@ import AccessBadge from '../components/AccessBadge.vue';
 import type { AlbumInterface } from '../api/albums/interfaces';
 import { useAuthStore } from '../stores/auth';
 import ContentSkeleton from '../components/ContentSkeleton.vue';
-import AlbumHeroBackdrop from '../components/AlbumHeroBackdrop.vue';
+import MediaHeroBackdrop from '../components/MediaHeroBackdrop.vue';
 import { useImageReveal } from '../composables/useImageReveal';
 import DetailStickyBar from '../components/DetailStickyBar.vue';
 import ContextMenu from '../components/ContextMenu.vue';
@@ -213,7 +213,7 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
   <div v-if="album" class="album-page">
     <nav class="breadcrumbs" aria-label="面包屑"><RouterLink to="/">发现</RouterLink><AppIcon name="ChevronRight" :size="13" /><RouterLink to="/categories">{{ album.category || '专辑' }}</RouterLink><AppIcon name="ChevronRight" :size="13" /><span>{{ album.title }}</span></nav>
     <section class="album-hero-banner" aria-labelledby="album-title">
-      <AlbumHeroBackdrop :album-id="album.id" :cover="coverFailed ? '' : album.cover" />
+      <MediaHeroBackdrop :url="pricing?.heroBgUrl" :type="pricing?.heroBgType" :album-id="album.id" :cover="coverFailed ? '' : album.cover" />
       <div class="album-hero-inner">
         <div class="album-hero-cover">
           <template v-if="album.cover && !coverFailed">

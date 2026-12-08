@@ -33,7 +33,7 @@ public class PublicCreatorService {
     }
 
     private String columns() {
-        return "SELECT u.id,u.nickname,u.avatar_url,u.intro,COUNT(DISTINCT a.id) AS album_count,"
+        return "SELECT u.id,u.nickname,u.avatar_url,u.intro,u.hero_bg_url,u.hero_bg_type,COUNT(DISTINCT a.id) AS album_count,"
                 + "COALESCE(SUM((SELECT MAX(s.stat_num) FROM " + catalog + "album_stat s WHERE s.album_id=a.id AND s.stat_type='0401' AND s.is_deleted=0)),0) AS play_count,"
                 + "COALESCE(SUM((SELECT COUNT(*) FROM " + catalog + "track_info t WHERE t.album_id=a.id AND " + TRACK_VISIBLE + ")),0) AS track_count";
     }
@@ -60,7 +60,7 @@ public class PublicCreatorService {
         Long total = jdbc.queryForObject("SELECT COUNT(DISTINCT u.id)" + scope() + filter, Long.class, params.toArray());
         params.add(size);
         params.add((page - 1) * size);
-        var pageRows = jdbc.queryForList("SELECT u.id,u.nickname,u.avatar_url,u.intro,COUNT(DISTINCT a.id) AS album_count,"
+        var pageRows = jdbc.queryForList("SELECT u.id,u.nickname,u.avatar_url,u.intro,u.hero_bg_url,u.hero_bg_type,COUNT(DISTINCT a.id) AS album_count,"
                 + "COALESCE(SUM(s.play_count),0) AS play_count FROM user_info u JOIN " + catalog + "album_info a ON a.user_id=u.id AND " + VISIBLE
                 + " LEFT JOIN (SELECT album_id,MAX(stat_num) AS play_count FROM " + catalog
                 + "album_stat WHERE stat_type='0401' AND is_deleted=0 GROUP BY album_id) s ON s.album_id=a.id"
@@ -78,7 +78,7 @@ public class PublicCreatorService {
         var records = pageRows.stream().map(row -> {
             long identity = ((Number) row.get("id")).longValue();
             return new PublicCreatorVo(identity, (String) row.get("nickname"), (String) row.get("avatar_url"), (String) row.get("intro"),
-                    ((Number) row.get("album_count")).longValue(), trackCounts.getOrDefault(identity, 0L), ((Number) row.get("play_count")).longValue());
+                    ((Number) row.get("album_count")).longValue(), trackCounts.getOrDefault(identity, 0L), ((Number) row.get("play_count")).longValue(), (String) row.get("hero_bg_url"), (String) row.get("hero_bg_type"));
         }).toList();
         return new CreatorPageVo(records, total, page, size, (total + size - 1) / size);
     }
@@ -87,7 +87,7 @@ public class PublicCreatorService {
         if (id <= 0) throw new GuiguException(400, "创作者编号无效");
         var rows = jdbc.query(columns() + scope() + " AND u.id=? GROUP BY u.id",
                 (row, index) -> new PublicCreatorVo(row.getLong("id"), row.getString("nickname"), row.getString("avatar_url"), row.getString("intro"),
-                        row.getLong("album_count"), row.getLong("track_count"), row.getLong("play_count")), id);
+                        row.getLong("album_count"), row.getLong("track_count"), row.getLong("play_count"), row.getString("hero_bg_url"), row.getString("hero_bg_type")), id);
         if (rows.isEmpty()) throw new GuiguException(404, "创作者不存在或暂无公开作品");
         return rows.get(0);
     }

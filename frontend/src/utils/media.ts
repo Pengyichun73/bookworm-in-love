@@ -8,6 +8,7 @@ const mediaPrefixes = [
 
 export function resolveMediaUrl(value: string): string {
   if (!mediaBaseUrl) return value;
+  if (value.startsWith('/media/tingshu/')) return `${mediaBaseUrl}/tingshu/${value.slice('/media/tingshu/'.length)}`;
   const prefix = mediaPrefixes.find(candidate => value.startsWith(candidate));
   return prefix ? `${mediaBaseUrl}/tingshu/${value.slice(prefix.length)}` : value;
 }

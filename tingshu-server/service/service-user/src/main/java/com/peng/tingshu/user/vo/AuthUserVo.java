@@ -12,6 +12,8 @@ public class AuthUserVo {
     private String phoneMasked;
     private String nickname;
     private String avatarUrl;
+    private String heroBgUrl;
+    private String heroBgType;
     private String intro;
     private Integer isVip;
     private Date vipExpireTime;

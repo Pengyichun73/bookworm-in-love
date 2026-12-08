@@ -150,6 +150,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 	}
 
 	private void validatePricing(AlbumInfoVo request) {
+		com.peng.tingshu.common.util.HeroBackground.validate(request.getHeroBgUrl(), request.getHeroBgType());
 		if (request.getPayType() == null || !List.of("0101", "0102", "0103").contains(request.getPayType())) {
 			throw new GuiguException(400, "收听方式无效");
 		}
@@ -191,7 +192,13 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 			throw new GuiguException(201, "该专辑不存在");
 		}
 
-		BeanUtils.copyProperties(albumInfoVo, albumInfo); // 有的属性直接拷贝过期  vo没有的属性用老的AlbumInfo
+		String previousHeroUrl = albumInfo.getHeroBgUrl();
+		String previousHeroType = albumInfo.getHeroBgType();
+		BeanUtils.copyProperties(albumInfoVo, albumInfo);
+		if (!albumInfoVo.isHeroBackgroundSpecified()) {
+			albumInfo.setHeroBgUrl(previousHeroUrl);
+			albumInfo.setHeroBgType(previousHeroType);
+		}
 
 		if (SystemConstant.ALBUM_PAY_TYPE_FREE.equals(albumInfoVo.getPayType())) {
 
@@ -203,6 +210,10 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 			albumInfo.setTracksForFree(albumInfoVo.getTracksForFree() == null ? 5 : albumInfoVo.getTracksForFree());
 		}
 		int i = albumInfoMapper.updateById(albumInfo);
+		if (albumInfoVo.isHeroBackgroundSpecified() && albumInfoVo.getHeroBgUrl() == null) {
+			albumInfoMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<AlbumInfo>()
+					.eq(AlbumInfo::getId, albumId).set(AlbumInfo::getHeroBgUrl, null).set(AlbumInfo::getHeroBgType, null));
+		}
 		log.info("修改专辑的基本信息{}", i > 0 ? "success" : "fail");
 
 		// 2.专辑的标签信息

@@ -19,6 +19,6 @@
   html[data-font-preset] .ai-panel :is(.ai-role,.ai-notice,.ai-context,.ai-input-meta,.ai-heading small,.ai-status,.ai-citations,.ai-details){font-size:calc(12px * var(--font-scale));line-height:var(--body-leading)}
   html[data-font-preset] .ai-panel :is(.answer-text,.answer-text p){font-size:calc(14px * var(--font-scale));line-height:var(--body-leading)}
   html[data-font-preset] .ai-panel :is(.query-details,.citations,summary){font-size:calc(12px * var(--font-scale));line-height:var(--body-leading)}
-  html[data-font-preset] .ai-panel :is(.identity strong,.ranking-card li a,.ranking-card li strong,.ai-session-select strong,.ai-prompts button){font-size:calc(14px * var(--font-scale));line-height:var(--body-leading)}
+  html[data-font-preset] .ai-panel :is(.identity strong,.ai-ranking-card li a,.ai-ranking-card li strong,.ai-session-select strong,.ai-prompts button){font-size:calc(14px * var(--font-scale));line-height:var(--body-leading)}
   html[data-font-preset] .main-content :is(.eyebrow,.quiet-tag,.tiny-label,.album-pricing-tag,.album-facts,small){font-size:calc(12px * var(--font-scale))}
 }

@@ -92,7 +92,8 @@
   --text-meta: .75rem;
   --shell-gap: 8px;
   --main-padding: 24px;
-  --sidebar: 244px;
+  --sidebar: 224px;
+  --now-playing-width: 368px;
   --player: 88px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;

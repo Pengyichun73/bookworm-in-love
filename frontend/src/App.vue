@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from './components/AppIcon.vue';
 import SearchSuggestionArtwork from './components/SearchSuggestionArtwork.vue';
@@ -9,6 +9,7 @@ import AiSupportDrawer from './components/AiSupportDrawer.vue';
 import CommandPalette from './components/CommandPalette.vue';
 import PlaylistPicker from './components/PlaylistPicker.vue';
 import AlbumPreviewReelModal from './components/AlbumPreviewReelModal.vue';
+import { useImmersiveNowPlaying } from './composables/useImmersiveNowPlaying';
 import { useCommandsStore } from './stores/commands';
 import { useLibraryStore } from './stores/library';
 import { useAuthStore } from './stores/auth';
@@ -24,6 +25,10 @@ const router = useRouter();
 const library = useLibraryStore();
 const auth = useAuthStore();
 const commands = useCommandsStore();
+const immersiveNowPlaying = useImmersiveNowPlaying();
+const ImmersiveNowPlaying = defineAsyncComponent(() => import('./components/ImmersiveNowPlaying.vue'));
+const immersiveLoaded = ref(false);
+watch(() => immersiveNowPlaying.state.open, visible => { if (visible) immersiveLoaded.value = true; }, { immediate: true });
 const mainContent = ref<HTMLElement>();
 const mainOverlayStyle = useOverlayHostStyle(() => mainContent.value, false);
 const noticeOverlayStyle = useOverlayNoticeStyle();
@@ -229,6 +234,7 @@ async function copyNoticeTrace() {
   <CommandPalette />
   <PlaylistPicker />
   <AlbumPreviewReelModal />
+  <ImmersiveNowPlaying v-if="immersiveLoaded" :open="immersiveNowPlaying.state.open" :artist-avatar-url="immersiveNowPlaying.state.artistAvatarUrl" :artist-intro="immersiveNowPlaying.state.artistIntro" :artist-track-key="immersiveNowPlaying.state.trackKey" :initial-mode="immersiveNowPlaying.state.initialMode" :return-focus-el="immersiveNowPlaying.trigger.value" @close="immersiveNowPlaying.close" />
   <nav class="mobile-navigation" aria-label="移动端导航"><RouterLink v-for="item in mobileNavigation" :key="item.to" :to="item.to" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span></RouterLink></nav>
   <Transition name="toast">
     <div v-if="library.notice" class="toast-message" :style="noticeOverlayStyle" :class="{ 'error-notice': library.noticeKind === 'error' }" :role="library.noticeKind === 'error' ? 'alert' : 'status'">

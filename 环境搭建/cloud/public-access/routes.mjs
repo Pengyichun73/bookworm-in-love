@@ -23,6 +23,7 @@ const routes = [
   ['DELETE', '/api/album/trackInfo/removeTrackInfo/[0-9]+'],
   ['POST', '/api/album/fileUpload'],
   ['POST', '/api/album/avatarUpload'],
+  ['POST', '/api/album/heroUpload'],
   ['GET', '/api/user/userInfo/(?:findUserSubscribePage|findUserCollectPage)/[0-9]+/[0-9]+'],
   ['GET', '/api/user/userInfo/subscribe/[0-9]+/(?:true|false)'],
   ['GET', '/api/user/userInfo/(?:isSubscribe|collect|isCollect)/[0-9]+'],

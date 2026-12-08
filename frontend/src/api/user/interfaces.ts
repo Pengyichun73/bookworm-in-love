@@ -6,6 +6,8 @@ export interface UserInfoInterface {
   wxOpenId?: string;
   nickname: string;
   avatarUrl: string;
+  heroBgUrl?: string | null;
+  heroBgType?: 'image' | 'video' | null;
   intro?: string;
   isVip: number;
   vipExpireTime: string;
@@ -30,6 +32,8 @@ export interface LoginResponseInterface {
   newlyCreated?: boolean;
 }
 export interface UpdateUserInfoInterface {
+  heroBgUrl?: string | null;
+  heroBgType?: 'image' | 'video' | null;
   avatarUrl?: string;
   nickname?: string;
   intro?: string;

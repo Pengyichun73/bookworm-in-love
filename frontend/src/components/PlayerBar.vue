@@ -109,7 +109,7 @@ function returnToDetails(tab: 'listening' | 'manage') { transcriptSidebarTab.val
 </template>
 
 <style scoped>
-.queue-stage{position:fixed;top:var(--listening-panel-top);right:8px;bottom:var(--listening-panel-bottom);width:var(--now-playing-width,370px);overflow:hidden;border-radius:var(--radius-panel);pointer-events:none}
+.queue-stage{position:fixed;top:var(--listening-panel-top);right:8px;bottom:var(--listening-panel-bottom);width:var(--now-playing-width,368px);overflow:hidden;border-radius:var(--radius-panel);pointer-events:none}
 .queue-stage>.queue-panel{position:absolute;inset:0;width:100%;height:100%;max-height:none;margin:0;min-height:0;border-color:var(--line-soft);border-radius:inherit;pointer-events:auto;box-shadow:none;transform:translate3d(0,0,0)}
 .queue-replace-enter-active>.queue-panel,.queue-replace-leave-active>.queue-panel{transition:transform 320ms cubic-bezier(.4,0,.2,1);will-change:transform}
 .queue-replace-enter-from>.queue-panel,.queue-replace-leave-to>.queue-panel{transform:translate3d(0,100%,0)}

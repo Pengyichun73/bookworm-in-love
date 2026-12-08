@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { albumsService } from '../api';
 import type { TrackDetailInterface } from '../api/albums/interfaces';
@@ -31,7 +31,7 @@ import ListeningResume from '../components/ListeningResume.vue';
 import DetailStickyBar from '../components/DetailStickyBar.vue';
 import { useSubscriptionsStore } from '../stores/subscriptions';
 import { listeningScenes, useAppearanceStore, useListeningScene } from '../stores/appearance';
-import { useOverlay } from '../composables/useOverlay';
+import { useImmersiveNowPlaying } from '../composables/useImmersiveNowPlaying';
 import type { LyricsPosterSource } from '../utils/lyricsPoster';
 
 const route = useRoute();
@@ -67,9 +67,8 @@ const coverFailed = ref(false);
 const albumTracks = ref<ListeningChapter[]>([]);
 const tracksError = ref('');
 const preference = ref<'cover' | 'lyrics' | null>(null);
-const immersive = ref(false);
-const stageEl = ref<HTMLElement>();
-const immersiveOverlay = useOverlay({ open: () => immersive.value, close: () => { immersive.value = false; }, panel: () => stageEl.value, trigger: () => stageEl.value?.querySelector<HTMLButtonElement>('.stage-immersive-toggle'), initialFocus: () => stageEl.value, extraRoots: () => [document.querySelector<HTMLElement>('.player-bar')], modal: true });
+const immersiveNowPlaying = useImmersiveNowPlaying();
+const creatorAvatar = ref('');
 let version = 0;
 const current = computed(() => Boolean(chapter.value && String(player.chapter?.id) === String(chapter.value.id)));
 const relatedTracks = computed(() => albumTracks.value.filter(item => String(item.id) !== String(chapter.value?.id)));
@@ -97,6 +96,7 @@ async function load() {
   album.value = null;
   chapter.value = null;
   coverFailed.value = false;
+  creatorAvatar.value = '';
   error.value = '';
   albumTracks.value = [];
   tracksError.value = '';
@@ -129,6 +129,7 @@ async function loadAlbum(id: number, request: number) {
     album.value.cover = response.data.albumInfo.coverUrl || album.value.cover;
     album.value.creator = response.data.announcer?.nickname || '';
     album.value.creatorId = response.data.announcer?.id;
+    creatorAvatar.value = response.data.announcer?.avatarUrl || '';
     album.value.category = response.data.baseCategoryView?.category1Name || '';
     album.value.count = response.data.albumInfo.includeTrackCount;
   } catch { }
@@ -182,19 +183,11 @@ function toggleSceneMode() {
   else appearance.mode = 'random';
 }
 
-function enterImmersive() {
-  immersive.value = true;
+function enterImmersive(event: MouseEvent) {
+  if (!current.value || !player.chapter) return;
+  player.queueOpen = false;
+  void immersiveNowPlaying.show({ trackKey: String(player.chapter.id), artistAvatarUrl: creatorAvatar.value, initialMode: view.value }, event.currentTarget as HTMLElement);
 }
-
-function leaveImmersive() { immersive.value = false; }
-
-watch(immersive, visible => {
-  document.documentElement.classList.toggle('listening-immersive', visible);
-}, { flush: 'sync' });
-onBeforeUnmount(() => {
-  document.documentElement.classList.remove('listening-immersive');
-});
-watch(() => route.params.id, leaveImmersive);
 
 watch([() => route.params.id, () => auth.token], () => { void load(); }, { immediate: true });
 watch([() => route.params.id, () => route.query.view], () => { preference.value = route.query.view === 'lyrics' || route.query.view === 'cover' ? route.query.view : null; }, { immediate: true });
@@ -227,10 +220,9 @@ watch(() => player.chapter?.id, (next, previous) => {
     <ListeningResume :album="album" :chapter="chapter" />
     <ListeningBookmarks :album="album" :chapter="chapter" />
     <div class="track-layout">
-      <Teleport to="body" :disabled="!immersive">
-      <section ref="stageEl" class="track-stage" :style="immersive ? immersiveOverlay.style.value : undefined" :class="{ 'show-lyrics': view === 'lyrics' && hasLyrics, immersive }" :role="immersive ? 'dialog' : undefined" :aria-modal="immersive || undefined" :aria-label="immersive ? '沉浸收听，按 Escape 退出' : '声音封面与字幕'" tabindex="-1">
+      <section class="track-stage" :class="{ 'show-lyrics': view === 'lyrics' && hasLyrics }" aria-label="声音封面与字幕" tabindex="-1">
         <ListeningBackdrop :scene="scene" :cover="coverFailed ? '' : cover" :motion="appearance.motion" :active="current && player.playing && !player.loading" :lyrics="view === 'lyrics' && hasLyrics" />
-        <header class="stage-toolbar"><span class="track-subtitle-state"><AppIcon :name="hasLyrics ? 'Mic' : 'AudioLines'" :size="14" />{{ immersive ? chapter.title : status }}</span><div class="stage-view-actions"><div class="track-view-switch" role="group" aria-label="显示模式"><button :aria-pressed="view === 'cover'" @click="selectView('cover')">封面</button><button :aria-pressed="view === 'lyrics'" @click="selectView('lyrics')">歌词</button></div><button v-if="!immersive" class="stage-immersive-toggle" aria-label="进入沉浸模式" title="进入沉浸模式" @click="enterImmersive"><AppIcon name="Maximize2" :size="18" /></button><button v-else class="stage-immersive-toggle" aria-label="退出沉浸模式" title="退出沉浸模式（Escape）" @click="leaveImmersive"><AppIcon name="Minimize2" :size="18" /><span>退出</span></button></div></header>
+        <header class="stage-toolbar"><span class="track-subtitle-state"><AppIcon :name="hasLyrics ? 'Mic' : 'AudioLines'" :size="14" />{{ status }}</span><div class="stage-view-actions"><div class="track-view-switch" role="group" aria-label="显示模式"><button :aria-pressed="view === 'cover'" @click="selectView('cover')">封面</button><button :aria-pressed="view === 'lyrics'" @click="selectView('lyrics')">歌词</button></div><button type="button" class="stage-immersive-toggle" :disabled="!current" aria-label="展开当前播放全屏视图" :title="current ? '展开当前播放视图' : '请先播放当前声音，再展开沉浸视图'" @click="enterImmersive"><AppIcon name="Maximize2" :size="18" /></button></div></header>
         <ContentSkeleton v-if="view === 'lyrics' && lyricsLoading" class="stage-lyrics-skeleton" variant="lyrics" label="正在读取已发布字幕" />
         <SyncedLyrics v-else-if="view === 'lyrics' && hasLyrics" :cues="transcript!.cues" :position="current ? player.position : 0" :connected="current" :seekable="seekable" :poster-source="posterSource" @seek="player.seek" />
         <div v-else class="track-cover-stage">
@@ -244,7 +236,6 @@ watch(() => player.chapter?.id, (next, previous) => {
         <footer class="stage-atmosphere"><span><i aria-hidden="true"></i>{{ sceneName }}<small>{{ appearance.mode === 'random' ? '随机氛围' : '固定氛围' }}</small></span><RouterLink to="/settings#listening-appearance"><AppIcon name="Settings" :size="13" />背景设置</RouterLink><div class="stage-scene-tools"><select :value="scene" aria-label="收听场景（选择后固定使用）" @change="selectScene"><option v-for="item in listeningScenes" :key="item.id" :value="item.id">{{ item.name }}</option></select><button type="button" :aria-pressed="appearance.mode === 'random'" :aria-label="appearance.mode === 'random' ? '关闭随机，固定当前场景' : '启用随机场景'" @click="toggleSceneMode"><AppIcon name="RotateCw" :size="13" />随机</button><small>动态随当前播放</small></div></footer>
         <ListeningSpectrum :track-id="chapter.id" />
       </section>
-      </Teleport>
       <aside class="track-information">
         <section v-if="chapter.locked" class="track-action-card"><span class="eyebrow">收听权限</span><p class="track-access-copy">{{ detail?.accessLabel }}</p><div class="track-unlock"><RouterLink v-if="!auth.isAuthenticated" to="/login">登录账号</RouterLink><RouterLink v-if="detail?.payType === '0102'" to="/membership">查看会员权益</RouterLink><RouterLink :to="purchasePath">查看余额购买</RouterLink></div></section>
         <section class="track-about-card"><h2>关于这段声音</h2><p class="track-description">{{ detail?.trackIntro || (album.demo ? '此声音仅用于播放器体验，不是书籍正文。' : '暂未填写声音简介。') }}</p><dl><template v-if="album.creator"><dt>创作者</dt><dd>{{ album.creator }}</dd></template><dt>时长</dt><dd>{{ duration ? formatTime(duration) : '暂缺' }}</dd><template v-if="album.category"><dt>分类</dt><dd>{{ album.category }}</dd></template><template v-if="createdDate"><dt>收录时间</dt><dd>{{ createdDate }}</dd></template><dt>字幕</dt><dd>{{ status }}</dd></dl><p v-if="transcript?.sourceName" class="track-transcript-source">字幕来源：{{ transcript.sourceName }}</p><TranscriptPanel v-if="detail?.playable" :track-id="detail.trackId" :track-title="chapter.title" trigger-label="字幕与审核" /></section>
@@ -274,8 +265,8 @@ watch(() => player.chapter?.id, (next, previous) => {
 @media(max-width:1050px){.track-layout{grid-template-columns:minmax(0,1fr) 250px;gap:16px}.track-action-card,.track-about-card{padding:17px}.track-cover-stage{padding:24px}.track-heading h1{font-size:42px}.track-hero-art{width:155px;height:155px}.track-heading{min-height:240px;padding:26px 22px}}
 @media(max-width:800px){.track-layout{grid-template-columns:1fr}.track-stage{height:590px;max-height:none;min-height:0}.track-information{grid-template-columns:1fr 1fr}.track-action-card{grid-column:1/-1}.track-about-card{grid-row:span 2}.track-breadcrumb{margin-bottom:22px}.track-heading h1{font-size:29px}.track-heading{margin-bottom:22px}.track-cover-stage{padding:24px}.track-large-cover{width:min(100%,320px)}.stage-toolbar{padding:16px 20px}}
 @media(max-width:480px){.track-stage{height:560px;border-radius:13px}.track-information{grid-template-columns:1fr}.track-about-card{grid-row:auto}.track-heading{flex-direction:column;align-items:stretch;padding:26px 20px;gap:22px}.track-hero-art{align-self:center;width:176px;height:176px}.track-heading h1{font-size:30px;margin-bottom:14px}.track-heading p{font-size:11px}.track-primary-toolbar{padding:20px 0;gap:20px}.track-large-cover{max-height:280px;width:min(100%,280px)}.cover-caption h2{font-size:17px}.track-cover-stage{gap:20px}.stage-toolbar{gap:8px;padding:14px}.track-subtitle-state{font-size:9px}.track-view-switch button{padding:5px 10px}.track-list-head,.track-list-row{grid-template-columns:24px minmax(0,1fr) 42px;padding:12px 4px;gap:10px}.track-list-head>span:nth-child(3),.track-list-album{display:none}.track-related h2{font-size:19px}}
-.stage-view-actions{display:flex;align-items:center;gap:12px;flex-shrink:0}.stage-immersive-toggle{display:flex;align-items:center;justify-content:center;gap:7px;min-width:32px;min-height:32px;color:#ffffffb3;border-radius:50%;font-size:12px}.stage-immersive-toggle:hover{color:#fff;background:#ffffff12}.stage-immersive-toggle:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}.track-stage.immersive{position:fixed;inset:8px 8px var(--player);z-index:220;width:auto;height:auto;min-height:0;max-height:none;border-radius:8px;background:#0e1014}.track-stage.immersive.show-lyrics{background:#0e1014}.immersive .track-cover-stage{gap:24px}.immersive .track-large-cover{width:min(45vh,420px);max-height:50vh}.immersive .cover-caption h2{font-size:clamp(24px,4vw,48px)}.immersive :deep(.lyrics-lines){padding-inline:clamp(24px,12vw,200px)}.immersive :deep(.lyrics-reader){--lyrics-base-font:clamp(28px,4vw,56px)}
-@media(max-width:720px){.track-stage.immersive{bottom:calc(var(--player) + 16px + env(safe-area-inset-bottom))}.stage-view-actions{gap:6px}.immersive .stage-toolbar{padding-top:max(16px,env(safe-area-inset-top))}}
+.stage-view-actions{display:flex;align-items:center;gap:12px;flex-shrink:0}.stage-immersive-toggle{display:flex;align-items:center;justify-content:center;gap:7px;min-width:32px;min-height:32px;color:#ffffffb3;border-radius:50%;font-size:12px}.stage-immersive-toggle:hover:not(:disabled){color:#fff;background:#ffffff12}.stage-immersive-toggle:disabled{opacity:.4;cursor:not-allowed}.stage-immersive-toggle:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
+@media(max-width:720px){.stage-view-actions{gap:6px}}
 @media(prefers-reduced-motion:reduce){.track-main-play{transition:none}}
 @media(min-width:721px){.track-heading{min-height:clamp(248px,28cqi,276px);padding:clamp(20px,2.4cqi,28px);border-radius:var(--radius-panel) var(--radius-panel) 0 0}.track-heading h1{font-size:var(--text-display);letter-spacing:-.03em;line-height:1.12;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.track-hero-art{width:clamp(128px,20cqi,192px);height:auto;aspect-ratio:1;box-shadow:none}.track-stage{border-radius:var(--radius-panel)}.track-main-play{width:56px;height:56px}.track-list-row{min-height:56px}.track-list-title strong{font-size:16px;line-height:1.5}}
 @container main-canvas (max-width:800px){.track-layout{grid-template-columns:minmax(0,1fr)}.track-information{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.track-action-card{grid-column:1/-1}.stage-toolbar{flex-wrap:wrap;gap:12px}.track-stage{max-height:none}}

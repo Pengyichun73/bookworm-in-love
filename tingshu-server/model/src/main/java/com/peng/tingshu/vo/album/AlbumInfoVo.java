@@ -33,6 +33,23 @@ public class AlbumInfoVo {
 	@Schema(description = "专辑封面图", required=true)
 	private String coverUrl;
 
+	private String heroBgUrl;
+	private String heroBgType;
+	@com.fasterxml.jackson.annotation.JsonIgnore
+	private boolean heroBackgroundSpecified;
+
+	@com.fasterxml.jackson.annotation.JsonSetter("heroBgUrl")
+	public void setHeroBgUrl(String value) {
+		this.heroBgUrl = value;
+		this.heroBackgroundSpecified = true;
+	}
+
+	@com.fasterxml.jackson.annotation.JsonSetter("heroBgType")
+	public void setHeroBgType(String value) {
+		this.heroBgType = value;
+		this.heroBackgroundSpecified = true;
+	}
+
 	@Schema(description = "预计更新多少集")
 	private Integer estimatedTrackCount;
 

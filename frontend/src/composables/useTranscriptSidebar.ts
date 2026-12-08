@@ -4,6 +4,10 @@ const activePanel = ref<string | null>(null);
 export const transcriptSidebarTab = ref<'listening' | 'manage'>('listening');
 export const transcriptPublicationVersion = reactive<Record<number, number>>({});
 export function hasTranscriptSidebar() { return activePanel.value !== null; }
+export function closeTranscriptSidebar() {
+  activePanel.value = null;
+  document.documentElement.classList.remove('transcript-sidebar-open');
+}
 
 export function notifyTranscriptPublished(trackId: number) {
   transcriptPublicationVersion[trackId] = (transcriptPublicationVersion[trackId] || 0) + 1;
