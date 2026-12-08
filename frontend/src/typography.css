@@ -1,0 +1,24 @@
+@media(min-width:721px){
+  html[data-font-preset]{--font-scale:1;--heading-tracking:-.03em;--body-leading:1.65;--focus-ring:#ffffff}
+  html[data-font-preset=editorial]{--font-heading:'Songti SC','Noto Serif SC','STSong','SimSun',serif}
+  html[data-font-preset=soft]{--font-sans:'Yuanti SC','Microsoft YaHei UI','PingFang SC',system-ui,sans-serif}
+  html[data-text-tone=soft-eye]{--text-primary:#eaeaea;--text-secondary:#a6a6a6}
+  html[data-font-preset] :is(.main-content,.transcript-panel,.ai-panel){font-family:var(--font-sans);line-height:var(--body-leading)}
+  html[data-font-preset] :is(.main-content,.transcript-panel,.ai-panel) :is(h1,h2,h3){font-family:var(--font-heading,var(--font-sans));letter-spacing:var(--heading-tracking)}
+  html[data-text-tone=crisp-glow] :is(.main-content,.ai-panel) :is(h1,h2){text-shadow:0 2px 24px #ffffff24}
+  html[data-font-preset] .main-content .creator-hero h1{font-size:calc(clamp(34px,5.2cqi,66px) * var(--font-scale))}
+  html[data-font-preset] .main-content :is(.disc-section-head,.section-heading,.album-shelf-head) h2{font-size:calc(24px * var(--font-scale))}
+  html[data-font-preset] .main-content :is(.album-title,.creator-card strong,.creator-track-title){font-size:calc(16px * var(--font-scale))}
+  html[data-font-preset] :is(.main-content,.transcript-panel) :is(.album-description,.album-card>p,.creator-card span,.creator-track-copy small,.sidebar-description,.sidebar-about-card dl,.sidebar-queue-item,.sidebar-lyrics-footer,.sidebar-track-heading p){font-size:calc(12px * var(--font-scale));line-height:var(--body-leading)}
+  html[data-font-preset] .main-content :is(.creator-about p,.disc-hero-copy p,.page-heading p){font-size:calc(14px * var(--font-scale));line-height:var(--body-leading)}
+  html[data-font-preset] .transcript-panel :is(.sidebar-about-card h3,.sidebar-queue-card h3,.transcript-header strong){font-size:calc(14px * var(--font-scale))}
+  html[data-font-preset] .transcript-panel :is(.sidebar-eyebrow,.sidebar-pill,.sidebar-queue-card header>button,.sidebar-queue-item>small,.sidebar-preview-note,.sidebar-field,.sidebar-rights,.revision-actions>button,.sidebar-muted){font-size:calc(12px * var(--font-scale))}
+  html[data-font-preset] .transcript-panel .lyrics-timestamp{color:var(--primary);font-size:calc(12px * var(--font-scale))}
+  html[data-font-preset] .ai-panel{font-size:calc(14px * var(--font-scale))}
+  html[data-font-preset] .ai-panel :is(.ai-answer,.ai-answer p,.ai-input textarea,.ai-welcome p){font-size:calc(14px * var(--font-scale));line-height:var(--body-leading)}
+  html[data-font-preset] .ai-panel :is(.ai-role,.ai-notice,.ai-context,.ai-input-meta,.ai-heading small,.ai-status,.ai-citations,.ai-details){font-size:calc(12px * var(--font-scale));line-height:var(--body-leading)}
+  html[data-font-preset] .ai-panel :is(.answer-text,.answer-text p){font-size:calc(14px * var(--font-scale));line-height:var(--body-leading)}
+  html[data-font-preset] .ai-panel :is(.query-details,.citations,summary){font-size:calc(12px * var(--font-scale));line-height:var(--body-leading)}
+  html[data-font-preset] .ai-panel :is(.identity strong,.ranking-card li a,.ranking-card li strong,.ai-session-select strong,.ai-prompts button){font-size:calc(14px * var(--font-scale));line-height:var(--body-leading)}
+  html[data-font-preset] .main-content :is(.eyebrow,.quiet-tag,.tiny-label,.album-pricing-tag,.album-facts,small){font-size:calc(12px * var(--font-scale))}
+}

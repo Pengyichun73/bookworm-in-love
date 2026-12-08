@@ -134,14 +134,14 @@ function playFeatured() {
 @media(prefers-reduced-motion:reduce){.disc-chips button,.disc-hero-card,.disc-continue-card{transition:none}.disc-chips button:active{transform:none}}
 @media(min-width:721px){.disc-header p{font-size:14px;line-height:1.65}.disc-chips button{font-size:14px;transition:background-color var(--dur-base) var(--ease-spotify),color var(--dur-base) var(--ease-spotify)}.disc-hero{border-radius:var(--radius-panel)}.disc-hero-card{border:0;border-radius:var(--radius-card);background:var(--surface-elevated);box-shadow:none}.disc-secondary{background:var(--surface-elevated);font-size:14px}.disc-section-head h2{font-size:24px;font-weight:700;line-height:1.3;letter-spacing:-.02em}.disc-section-head h2 svg{color:var(--muted)}.disc-section-head>a{font-size:14px}.disc-continue-card{border-radius:var(--radius-card)}.discovery-page :is(button,a):focus-visible{outline-offset:2px}}
 @media(min-width:721px){
-  .disc-continue-grid{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .disc-continue-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
   .disc-continue-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:start;gap:10px}
   .disc-continue-art{grid-column:1/-1}
   .disc-card-copy{min-width:0}
   .disc-continue-arrow{margin-left:auto}
-  @container main-canvas (max-width:1020px){.disc-continue-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.disc-hero-card{width:272px}}
+  @container main-canvas (max-width:1020px){.disc-hero-card{width:272px}}
   @container main-canvas (max-width:850px){.disc-header{flex-wrap:wrap;gap:16px}.disc-feature-shell,.disc-feature-shell :deep(.sk-feature),.disc-hero,.disc-hero-inner{min-height:480px}.disc-hero-inner{flex-direction:column;align-items:stretch;justify-content:center;gap:24px}.disc-hero-copy{max-width:100%;width:auto}.disc-hero-card{width:100%;align-self:stretch}}
-  @container main-canvas (max-width:780px){.disc-continue-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-  @container main-canvas (max-width:540px){.disc-continue-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.disc-hero-inner{padding:24px}.disc-scene-tabs{flex-wrap:wrap}.disc-section-head{flex-wrap:wrap;gap:10px}}
+  @container main-canvas (max-width:780px){.disc-continue-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @container main-canvas (max-width:500px){.disc-continue-grid{grid-template-columns:minmax(0,1fr)}.disc-hero-inner{padding:24px}.disc-scene-tabs{flex-wrap:wrap}.disc-section-head{flex-wrap:wrap;gap:10px}}
 }
 </style>

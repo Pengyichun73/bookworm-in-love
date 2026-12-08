@@ -1,10 +1,12 @@
 import Service, { type RequestSession } from '../../utils/request';
-import type { AiChatRequest, AiChatResponse, AiFeedbackRequest } from './interfaces';
+import type { AiChatRequest, AiChatResponse, AiFeedbackRequest, AiHistoryMessage, AiSessionSummary } from './interfaces';
 import { apiBaseUrl } from '../../config';
 import { readSse } from '../../utils/sse';
 
+export class AiStreamCancelled extends Error { constructor() { super('已停止生成'); this.name = 'AiStreamCancelled'; } }
+
 class AiService extends Service {
-  async stream(data: AiChatRequest, callbacks: { delta: (text: string) => void; status?: (value: string) => void }, options: { signal?: AbortSignal; session?: RequestSession } = {}) {
+  async stream(data: AiChatRequest, callbacks: { delta: (text: string) => void; status?: (value: string) => void; meta?: (traceId: string, sessionId: string) => void }, options: { signal?: AbortSignal; session?: RequestSession } = {}) {
     if (!apiBaseUrl) throw new Error('当前为离线体验，智能助手尚未连接。');
     const controller = new AbortController();
     const cancel = () => controller.abort(options.signal?.reason);
@@ -28,6 +30,8 @@ class AiService extends Service {
         if (event === 'meta') {
           if (traceId || typeof object.traceId !== 'string' || !/^[a-f0-9]{32}$/i.test(object.traceId)) throw new Error('流式追溯号无效');
           traceId = object.traceId;
+          if (object.sessionId !== undefined && object.sessionId !== data.sessionId) throw new Error('流式会话标识不一致');
+          callbacks.meta?.(traceId, data.sessionId);
         } else if (!traceId) throw new Error('缺少流式请求标识');
         else if (event === 'status') {
           if (['retrieving', 'answering'].includes(String(object.stage))) callbacks.status?.(String(object.stage));
@@ -40,15 +44,24 @@ class AiService extends Service {
         } else if (event === 'done') {
           if (!result || object.traceId !== traceId) throw new Error('流式终态无效');
           done = true; return false;
+        } else if (event === 'cancelled') {
+          if (object.traceId !== traceId) throw new Error('取消事件追溯号不一致');
+          throw new AiStreamCancelled();
         } else if (event === 'error') throw new Error(typeof object.message === 'string' ? object.message : '回答未完成');
       });
       if (!done || !result) throw new Error('连接已结束但回答未完成，未自动重试。');
       return { data: result };
     } catch (failure) {
+      if (failure instanceof AiStreamCancelled || options.signal?.aborted) throw failure;
       const message = failure instanceof Error ? failure.message : '流式回答未完成';
       throw new Error(traceId ? `${message}（追溯号：${traceId}）` : message);
     } finally { clearTimeout(timeout); options.signal?.removeEventListener('abort', cancel); controller.abort(); }
   }
+
+  sessions(options: { signal?: AbortSignal; session?: RequestSession } = {}) { return this.get<AiSessionSummary[]>({ url: '/api/ai/sessions', data: { limit: 30 }, ...options }); }
+  messages(sessionId: string, options: { signal?: AbortSignal; session?: RequestSession } = {}) { return this.get<AiHistoryMessage[]>({ url: `/api/ai/sessions/${encodeURIComponent(sessionId)}/messages`, ...options }); }
+  removeSession(sessionId: string, options: { signal?: AbortSignal; session?: RequestSession } = {}) { return this.delete<void>({ url: `/api/ai/sessions/${encodeURIComponent(sessionId)}`, ...options }); }
+  cancel(traceId: string, sessionId: string, session?: RequestSession) { return this.post<{ traceId: string; status: string }>({ url: '/api/ai/chat/cancel', data: { traceId, sessionId }, keepalive: true, session }); }
 
   chat(data: AiChatRequest, options: { signal?: AbortSignal; session?: RequestSession } = {}) {
     return this.post<AiChatResponse>({ url: '/api/ai/chat', data, ...options });

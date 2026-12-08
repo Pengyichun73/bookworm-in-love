@@ -4,6 +4,7 @@ import { listeningScenes, useAppearanceStore } from '../stores/appearance';
 import ListeningBackdrop from './ListeningBackdrop.vue';
 import ListeningArtwork from './ListeningArtwork.vue';
 import AppIcon from './AppIcon.vue';
+import TypographySettings from './TypographySettings.vue';
 
 const appearance = useAppearanceStore();
 const selected = computed(() => listeningScenes.find(item => item.id === appearance.scene)!);
@@ -27,6 +28,7 @@ const selected = computed(() => listeningScenes.find(item => item.id === appeara
         <p class="appearance-footnote">此处为静态样式预览。动态仅跟随正在收听的声音；暂停、切至后台或系统启用“减少动态效果”时保持静止。黑胶为装饰性旋转，不表示实际播放进度或节拍。</p>
       </div>
     </div>
+    <TypographySettings />
   </section>
 </template>
 

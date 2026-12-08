@@ -37,6 +37,24 @@ export const useAppearanceStore = defineStore('appearance', () => {
   const scene = ref<ListeningScene>(normalizeScene(stored.scene));
   const motion = ref(stored.motion !== false);
   const assigned = reactive(new Map<string, ListeningScene>());
+  const typographyRaw = readLocal<unknown>('bookworm.typography.v1', {});
+  const typographySaved = typographyRaw && typeof typographyRaw === 'object' ? typographyRaw as Record<string, unknown> : {};
+  const scales = [.92, 1, 1.08, 1.16];
+  const fontScale = ref(scales.includes(Number(typographySaved.scale)) ? Number(typographySaved.scale) : 1);
+  const fontPreset = ref(['sans', 'editorial', 'soft'].includes(String(typographySaved.preset)) ? String(typographySaved.preset) : 'sans');
+  const textTone = ref(['pure', 'soft-eye', 'crisp-glow'].includes(String(typographySaved.tone)) ? String(typographySaved.tone) : 'pure');
+  const headingTracking = ref(Number.isFinite(typographySaved.tracking) ? Math.max(-.05, Math.min(.04, Number(typographySaved.tracking))) : -.03);
+  const bodyLeading = ref(Number.isFinite(typographySaved.leading) ? Math.max(1.45, Math.min(1.9, Number(typographySaved.leading))) : 1.65);
+  const typographyError = ref('');
+  watch([fontScale, fontPreset, textTone, headingTracking, bodyLeading], () => {
+    const root = document.documentElement;
+    root.dataset.fontPreset = fontPreset.value; root.dataset.textTone = textTone.value;
+    root.style.setProperty('--font-scale', String(fontScale.value));
+    root.style.setProperty('--heading-tracking', `${headingTracking.value}em`);
+    root.style.setProperty('--body-leading', String(bodyLeading.value));
+    typographyError.value = saveLocal('bookworm.typography.v1', { scale: fontScale.value, preset: fontPreset.value, tone: textTone.value, tracking: headingTracking.value, leading: bodyLeading.value }) ? '' : '排版已应用，但当前浏览器无法保存偏好。';
+  }, { immediate: true, flush: 'sync' });
+  function resetTypography() { fontScale.value = 1; fontPreset.value = 'sans'; textTone.value = 'pure'; headingTracking.value = -.03; bodyLeading.value = 1.65; }
   let previous: ListeningScene | undefined;
 
   watch([mode, scene, motion], () => saveLocal('bookworm.appearance', { mode: mode.value, scene: scene.value, motion: motion.value }), { flush: 'sync' });
@@ -56,7 +74,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
 
   function select(value: ListeningScene) { scene.value = value; mode.value = 'fixed'; }
 
-  return { mode, scene, motion, resolve, select };
+  return { mode, scene, motion, resolve, select, fontScale, fontPreset, textTone, headingTracking, bodyLeading, typographyError, resetTypography };
 });
 
 export function useListeningScene(trackId: () => string | number) {

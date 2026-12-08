@@ -36,6 +36,7 @@ export interface AiCitation {
 }
 
 export interface AiChatResponse {
+  sessionId?: string;
   answer: string;
   citations: AiCitation[];
   retrievalMode: 'vector' | 'keyword' | string;
@@ -48,6 +49,9 @@ export interface AiChatResponse {
   queryStatus?: 'ok' | 'empty' | 'unavailable' | 'clarification';
   ranking?: RankingSnapshot | null;
 }
+
+export interface AiSessionSummary { sessionId: string; title: string; messageCount: number; lastStatus: string; updatedAt: string }
+export interface AiHistoryMessage { id: number; traceId: string; role: 'user' | 'assistant'; content: string; status: 'completed' | 'cancelled' | 'failed'; queryStatus?: string; retrievalMode?: string; createdAt: string; data?: Omit<AiChatResponse, 'answer'> | null }
 
 export interface AiFeedbackRequest {
   traceId: string;

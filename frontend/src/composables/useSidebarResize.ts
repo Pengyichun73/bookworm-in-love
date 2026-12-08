@@ -3,7 +3,7 @@ import { readLocal, saveLocal } from '../utils/storage';
 
 export function useSidebarResize(collapsed: Ref<boolean>) {
   const saved = readLocal<number>('bookworm.sidebar-width', 244);
-  const width = ref(Number.isFinite(saved) ? Math.max(180, Math.min(420, saved)) : 244);
+  const width = ref(Number.isFinite(saved) ? Math.max(196, Math.min(420, saved)) : 244);
   const originalWidth = document.documentElement.style.getPropertyValue('--sidebar');
   const desktop = matchMedia('(min-width:721px)');
   let stop: (() => void) | undefined;
@@ -16,13 +16,14 @@ export function useSidebarResize(collapsed: Ref<boolean>) {
     if (!desktop.matches || event.button !== 0) return;
     event.preventDefault();
     stop?.();
+    document.documentElement.classList.add('sidebar-resizing');
     let frame = 0;
     let pendingX: number | undefined;
     const flush = () => {
       frame = 0;
       if (pendingX === undefined || !desktop.matches) return;
       collapsed.value = pendingX < 130;
-      if (!collapsed.value) width.value = Math.max(180, Math.min(420, pendingX));
+      if (!collapsed.value) width.value = Math.max(196, Math.min(420, pendingX));
       pendingX = undefined;
       apply();
     };
@@ -32,6 +33,7 @@ export function useSidebarResize(collapsed: Ref<boolean>) {
       if (!frame) frame = requestAnimationFrame(flush);
     };
     stop = () => {
+      document.documentElement.classList.remove('sidebar-resizing');
       cancelAnimationFrame(frame);
       frame = 0;
       pendingX = undefined;
@@ -61,8 +63,8 @@ export function useSidebarResize(collapsed: Ref<boolean>) {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.key === 'ArrowLeft' && (collapsed.value || width.value <= 180)) collapsed.value = true;
-    else { const base = collapsed.value ? 170 : width.value; collapsed.value = false; width.value = Math.max(180, Math.min(420, base + (event.key === 'ArrowRight' ? 10 : -10))); }
+    if (event.key === 'ArrowLeft' && (collapsed.value || width.value <= 196)) collapsed.value = true;
+    else { const base = collapsed.value ? 186 : width.value; collapsed.value = false; width.value = Math.max(196, Math.min(420, base + (event.key === 'ArrowRight' ? 10 : -10))); }
     saveLocal('bookworm.sidebar-width', width.value);
     apply();
   }

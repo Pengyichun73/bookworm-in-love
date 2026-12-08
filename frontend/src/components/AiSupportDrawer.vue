@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { aiService } from '../api';
-import type { AiChatRequest, AiChatResponse } from '../api/ai/interfaces';
+import type { AiChatRequest, AiChatResponse, AiSessionSummary } from '../api/ai/interfaces';
+import { AiStreamCancelled } from '../api/ai/ai';
+import { useAiPanelResize } from '../composables/useAiPanelResize';
+import { readLocal, saveLocal } from '../utils/storage';
 import { isDemoMode } from '../config';
 import { useContentStore } from '../stores/content';
 import { usePlayerStore } from '../stores/player';
@@ -31,6 +34,8 @@ interface Message {
   pending?: boolean;
   stage?: string;
   cancelled?: boolean;
+  traceId?: string;
+  turnId?: number;
 }
 
 const route = useRoute();
@@ -45,8 +50,32 @@ const listEl = ref<HTMLElement>();
 const inputEl = ref<HTMLTextAreaElement>();
 const launchEl = ref<HTMLButtonElement>();
 const panelEl = ref<HTMLElement>();
+const panelSize = useAiPanelResize(panelEl);
+const historyOpen = ref(false);
+const historyLoading = ref(false);
+const historyError = ref('');
+const remoteSessions = ref<AiSessionSummary[]>([]);
+const drafts = reactive(new Map<string, { messages: Message[]; updatedAt: string }>());
+const activeRequestSession = ref('');
+const unread = ref(false);
+const deleting = ref('');
+const scope = computed(() => auth.token ? auth.profile?.id ? `user:${auth.profile.id}` : 'restoring' : 'guest');
+const guestKey = 'bookworm.ai-conversations.v1:guest';
+let archiveTimer: ReturnType<typeof setTimeout> | undefined;
+let historyVersion = 0;
+let historyController: AbortController | undefined;
+let activeCredentials: ReturnType<typeof requestSession> | undefined;
+let activeTrace = '';
+let outputFrame = 0;
+const sessionItems = computed(() => {
+  const items = new Map(remoteSessions.value.map(item => [item.sessionId, item]));
+  for (const [id, draft] of drafts) if (draft.messages.length) items.set(id, { sessionId: id, title: draft.messages.find(item => item.role === 'user')?.content.slice(0, 36) || '新对话', messageCount: draft.messages.length, lastStatus: 'completed', updatedAt: draft.updatedAt });
+  return [...items.values()].sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
+});
+const currentSending = computed(() => sending.value && activeRequestSession.value === sessionId.value);
+watch(() => panelSize.width.value >= 660, wide => { historyOpen.value = wide; }, { immediate: true });
 const overlay = useOverlay({ open: () => open.value, close: () => { open.value = false; }, panel: () => panelEl.value, trigger: () => launchEl.value, initialFocus: () => inputEl.value, modal: 'mobile', dismissOutside: false });
-const newSession = () => `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const newSession = (): string => crypto.randomUUID();
 const sessionId = ref(newSession());
 let sequence = 0;
 let requestVersion = 0;
@@ -69,8 +98,14 @@ const dimensions = ['playStatNum', 'hotScore', 'subscribeStatNum', 'buyStatNum',
 const contextLabel = computed(() => /^\/creator\/\d+$/.test(route.path) ? '将参考当前创作者的公开资料' : route.path === '/ranking' ? '将参考当前榜单分类与类型' : /^\/track\/\d+$/.test(route.path) ? '将参考当前声音的公开资料' : /^\/album\/\d+$/.test(route.path) ? '将参考当前专辑的公开资料' : '仅查询公开资料，不读取私人账号数据');
 const statusLabel = { ok: '已取得公开资料', empty: '当前无匹配结果', unavailable: '数据暂不可用', clarification: '需要补充信息' };
 
-function scrollToBottom() {
-  void nextTick(() => { if (listEl.value && followAnswers.value) listEl.value.scrollTop = listEl.value.scrollHeight; });
+function scrollToBottom() { void nextTick(() => { if (listEl.value) listEl.value.scrollTo({ top: listEl.value.scrollHeight, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }); }
+function anchorTurn(turnId?: number) {
+  if (!turnId || !open.value) return;
+  void nextTick(() => {
+    const root = listEl.value;
+    const item = root?.querySelector<HTMLElement>(`[data-turn-id="${turnId}"]`);
+    if (root && item) root.scrollTo({ top: root.scrollTop + item.getBoundingClientRect().top - root.getBoundingClientRect().top - 18, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  });
 }
 
 function onScroll() {
@@ -80,20 +115,23 @@ function onScroll() {
 
 function togglePanel(value: boolean) {
   open.value = value;
-  if (value) { followAnswers.value = true; scrollToBottom(); }
+  if (value) { unread.value = false; void loadSessions(); anchorTurn(messages.value.filter(item => item.role === 'user').at(-1)?.key); }
 }
 
 function cancelPending() {
   requestVersion++;
   requestController?.abort();
+  if (activeTrace && activeCredentials) void aiService.cancel(activeTrace, activeRequestSession.value, activeCredentials).catch(() => {});
   requestController = undefined;
   sending.value = false;
-  for (const message of messages.value) {
+  const pending = drafts.get(activeRequestSession.value)?.messages || messages.value;
+  for (const message of pending) {
     if (!message.pending) continue;
     message.pending = false;
     message.cancelled = true;
-    message.content = (message.content ? message.content + '\n\n' : '') + '已取消本次回答，已发出停止请求；已发生的模型调用可能仍计费。';
+    message.notice = '已停止本地输出；服务端停止与留存结果以历史记录为准，已发生的模型调用仍可能计费。';
   }
+  activeTrace = ''; activeCredentials = undefined; persistGuest();
 }
 
 function clearConversation() {
@@ -111,13 +149,80 @@ function clearConversation() {
 }
 
 function reset() {
-  clearConversation();
+  historyVersion++; historyController?.abort(); historyLoading.value = false;
+  rememberCurrent();
+  sessionId.value = newSession(); messages.value = []; input.value = ''; analysisNotice.value = ''; deleting.value = '';
   inputEl.value?.focus();
 }
 
-watch([() => auth.sessionRevision, () => auth.profile?.id, () => auth.token], clearConversation, { flush: 'sync' });
-watch(open, value => { if (!value) cancelPending(); });
-onBeforeUnmount(clearConversation);
+function rememberCurrent() { if (messages.value.length) drafts.set(sessionId.value, { messages: messages.value, updatedAt: drafts.get(sessionId.value)?.updatedAt || new Date().toISOString() }); persistGuest(); }
+function persistGuest(immediate = false) {
+  if (scope.value !== 'guest') return;
+  clearTimeout(archiveTimer);
+  const write = () => {
+    if (scope.value !== 'guest') return;
+    const sanitize = (text: string) => text.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[已隐藏凭据]').replace(/((?:密码|验证码|密钥|token|api[_ -]?key)(?:是|为|[：:=]|\s)+)[^\s，,；;。]+/gi, '$1[已隐藏凭据]');
+    const entries = [...drafts].sort((a, b) => Date.parse(b[1].updatedAt) - Date.parse(a[1].updatedAt)).slice(0, 20).map(([id, draft]) => ({ id, updatedAt: draft.updatedAt, messages: draft.messages.slice(-60).map(item => ({ key: item.key, role: item.role, content: sanitize(item.content.slice(0, 20000)), data: item.data, request: item.request ? { ...item.request, question: sanitize(item.request.question) } : undefined, failed: item.failed, cancelled: item.cancelled || item.pending, turnId: item.turnId, traceId: item.traceId })) }));
+    if (!saveLocal(guestKey, entries)) historyError.value = '当前对话仅留在内存，浏览器未能保存游客历史。';
+  };
+  if (immediate) write(); else archiveTimer = setTimeout(write, 200);
+}
+async function loadSessions() {
+  if (!auth.isAuthenticated || isDemoMode || scope.value === 'restoring') return;
+  const version = conversationVersion;
+  try { const response = await aiService.sessions({ session: requestSession() }); if (version === conversationVersion) { remoteSessions.value = response.data; historyError.value = ''; } }
+  catch { if (version === conversationVersion) historyError.value = '会话列表暂时无法读取，当前对话仍保留在面板中。'; }
+}
+async function selectSession(id: string) {
+  rememberCurrent(); deleting.value = ''; historyError.value = ''; historyController?.abort();
+  const generation = ++historyVersion; const version = conversationVersion;
+  sessionId.value = id; input.value = '';
+  const local = drafts.get(id);
+  if (local) { messages.value = local.messages; historyLoading.value = false; }
+  else {
+    messages.value = []; historyLoading.value = true;
+    const controller = new AbortController(); historyController = controller;
+    try {
+      const response = await aiService.messages(id, { signal: controller.signal, session: requestSession() });
+      if (version !== conversationVersion || generation !== historyVersion || controller.signal.aborted) return;
+      const turns = new Map<string, number>();
+      messages.value = response.data.map(item => {
+        const key = ++sequence; if (item.role === 'user') turns.set(item.traceId, key);
+        return { key, role: item.role, content: item.content, traceId: item.traceId, turnId: turns.get(item.traceId), cancelled: item.status === 'cancelled', failed: item.status === 'failed', notice: item.role === 'assistant' && item.status === 'failed' ? '这轮回答未完成，保留现有记录；你可以补充问题后重新提问。' : undefined, data: item.data && item.status === 'completed' ? { ...item.data, answer: item.content } as AiChatResponse : undefined };
+      });
+      drafts.set(id, { messages: messages.value, updatedAt: remoteSessions.value.find(item => item.sessionId === id)?.updatedAt || response.data.at(-1)?.createdAt || new Date().toISOString() });
+    } catch { if (version === conversationVersion && generation === historyVersion && !controller.signal.aborted) historyError.value = '此会话暂时无法读取，未使用其他账号的记录替代。'; }
+    finally { if (version === conversationVersion && generation === historyVersion) historyLoading.value = false; }
+  }
+  if (panelSize.width.value < 660) historyOpen.value = false;
+  anchorTurn(messages.value.find(item => item.role === 'user')?.key);
+}
+async function removeSession(id: string) {
+  if (sending.value && activeRequestSession.value === id) { historyError.value = '请先停止这段会话的生成，再删除。'; return; }
+  const version = conversationVersion;
+  try {
+    if (auth.isAuthenticated && !isDemoMode) await aiService.removeSession(id, { session: requestSession() });
+    if (version !== conversationVersion) return;
+    drafts.delete(id); remoteSessions.value = remoteSessions.value.filter(item => item.sessionId !== id); deleting.value = '';
+    if (sessionId.value === id) { historyVersion++; historyController?.abort(); historyLoading.value = false; sessionId.value = newSession(); messages.value = []; }
+    persistGuest();
+  } catch { if (version === conversationVersion) historyError.value = '删除结果未能确认，请重新读取记录后核对，不连续重复删除。'; }
+}
+function changeAccount() {
+  clearTimeout(archiveTimer); historyController?.abort(); historyVersion++; clearConversation(); drafts.clear(); remoteSessions.value = []; historyError.value = ''; historyLoading.value = false; unread.value = false; deleting.value = '';
+  if (scope.value === 'guest') {
+    const saved = readLocal<unknown>(guestKey, []);
+    if (Array.isArray(saved)) for (const entry of saved.slice(0, 20)) {
+      if (!entry || typeof entry.id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(entry.id) || !Array.isArray(entry.messages)) continue;
+      const restored: Message[] = entry.messages.filter((item: Message) => item && ['user', 'assistant'].includes(item.role) && typeof item.content === 'string').slice(-60);
+      for (const item of restored) sequence = Math.max(sequence, Number(item.key) || 0);
+      drafts.set(entry.id, { messages: restored, updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date().toISOString() });
+    }
+  }
+  if (open.value) void loadSessions();
+}
+watch([scope, () => auth.sessionRevision], changeAccount, { flush: 'sync', immediate: true });
+onBeforeUnmount(() => { clearConversation(); persistGuest(true); historyController?.abort(); cancelAnimationFrame(outputFrame); });
 watch(analysisTrack, () => { contentRange.value = 'heard'; manualBoundary.value = ''; analysisNotice.value = ''; });
 
 function requestSession() { return { token: auth.token, refreshToken: localStorage.getItem('refreshToken') || undefined }; }
@@ -160,18 +265,18 @@ async function submitContent(mode: 'overview' | 'highlights' | 'question') {
 }
 
 async function submit(question = input.value.trim(), previous?: Message, explicitRequest?: AiChatRequest) {
-  if (!question || sending.value) return;
+  if (!question || sending.value || historyLoading.value || scope.value === 'restoring') return;
   if (isDemoMode) {
-    messages.value.push({ key: ++sequence, role: 'assistant', content: '当前为离线体验，公开资料助手尚未连接。' });
+    const turn = ++sequence;
+    messages.value.push({ key: turn, role: 'user', content: question }, { key: ++sequence, role: 'assistant', content: '当前为离线体验，公开资料助手尚未连接。', turnId: turn });
+    rememberCurrent();
     return;
   }
-  const request = previous?.request || explicitRequest || contextRequest(question);
-  if (!previous) {
-    messages.value.push({ key: ++sequence, role: 'user', content: question });
-    input.value = '';
-  }
-  const reply: Message = previous || { key: ++sequence, role: 'assistant', content: '', request };
-  if (!previous) messages.value.push(reply);
+  const request = { ...(previous?.request || explicitRequest || contextRequest(question)), sessionId: sessionId.value };
+  const turn = ++sequence;
+  messages.value.push({ key: turn, role: 'user', content: question }); input.value = '';
+  const reply: Message = { key: ++sequence, role: 'assistant', content: '', request, turnId: turn };
+  messages.value.push(reply);
   const target = messages.value.find(item => item.key === reply.key)!;
   target.content = '';
   target.failed = false;
@@ -184,28 +289,36 @@ async function submit(question = input.value.trim(), previous?: Message, explici
   const version = ++requestVersion;
   const controller = new AbortController();
   requestController = controller;
+  activeCredentials = requestSession(); activeTrace = ''; activeRequestSession.value = sessionId.value;
+  const requestedSession = sessionId.value;
+  rememberCurrent();
   followAnswers.value = true;
   sending.value = true;
-  scrollToBottom();
+  anchorTurn(turn);
   try {
     const response = await aiService.stream(request, {
-      delta: text => { if (version === requestVersion && !controller.signal.aborted) { target.content += text; scrollToBottom(); } },
+      meta: (traceId) => { if (version === requestVersion) { activeTrace = traceId; target.traceId = traceId; } },
+      delta: text => { if (version === requestVersion && !controller.signal.aborted) { target.content += text; if (!outputFrame) outputFrame = requestAnimationFrame(() => { outputFrame = 0; if (sessionId.value === requestedSession) onScroll(); }); } },
       status: stage => { if (version === requestVersion) target.stage = stage; },
-    }, { signal: controller.signal, session: requestSession() });
+    }, { signal: controller.signal, session: activeCredentials });
     if (version !== requestVersion || controller.signal.aborted) return;
     target.data = response.data;
     target.content = response.data.answer;
   } catch (failure) {
     if (version !== requestVersion || controller.signal.aborted) return;
-    target.failed = true;
-    target.content = (target.content ? target.content + '\n\n【回答未完成】' : '') + (failure instanceof Error ? failure.message : '暂时无法取得回复，请稍后重试。');
+    if (failure instanceof AiStreamCancelled) target.cancelled = true;
+    else { target.failed = true; target.notice = failure instanceof Error ? failure.message : '暂时无法取得回复，请稍后重试。'; }
   } finally {
     if (version === requestVersion) {
       target.pending = false;
       requestController = undefined;
       sending.value = false;
-      scrollToBottom();
-      if (open.value) void nextTick(() => { if (overlay.top.value && version === requestVersion) inputEl.value?.focus(); });
+      activeTrace = ''; activeCredentials = undefined;
+      const draft = drafts.get(requestedSession); if (draft) draft.updatedAt = new Date().toISOString();
+      persistGuest(); void loadSessions();
+      if (!open.value || sessionId.value !== requestedSession) unread.value = true;
+      if (sessionId.value === requestedSession) anchorTurn(turn);
+      if (open.value && sessionId.value === requestedSession) void nextTick(() => { if (overlay.top.value && version === requestVersion) inputEl.value?.focus({ preventScroll: true }); });
     }
   }
 }
@@ -247,40 +360,52 @@ async function copyAnswer(message: Message) {
 
 <template>
   <OverlayBackdrop :visible="open && overlay.modal.value && overlay.blocking.value" :layer="overlay.layer.value" />
-  <button ref="launchEl" class="ai-fab" :aria-expanded="open" aria-controls="ai-support-panel" :aria-label="open ? '关闭公开资料助手' : '打开公开资料助手'" @click="togglePanel(!open)"><AppIcon :name="open ? 'X' : 'MessageCircle'" :size="22" /></button>
+  <button ref="launchEl" class="ai-fab" :aria-expanded="open" aria-controls="ai-support-panel" :aria-label="open ? '关闭公开资料助手' : sending ? '助手正在生成，打开查看' : unread ? '助手有新回复，打开查看' : '打开公开资料助手'" @click="togglePanel(!open)"><AppIcon :name="open ? 'X' : 'MessageCircle'" :size="22" /><span v-if="!open && (sending || unread)" class="ai-activity-dot" :class="{ breathing: sending }" aria-hidden="true"></span></button>
   <Transition name="ai-drawer">
-    <section v-if="open" id="ai-support-panel" ref="panelEl" class="ai-panel" :style="overlay.style.value" role="dialog" :aria-modal="overlay.modal.value || undefined" aria-labelledby="ai-support-title">
+    <section v-if="open" id="ai-support-panel" ref="panelEl" class="ai-panel" :class="{ 'is-resizing': panelSize.dragging.value, 'history-visible': historyOpen }" :style="{ ...overlay.style.value, ...panelSize.style.value }" role="dialog" :aria-modal="overlay.modal.value || undefined" aria-labelledby="ai-support-title">
       <header class="ai-header">
         <span class="ai-mark"><AppIcon name="MessageCircle" :size="20" /></span>
         <div class="ai-heading"><strong id="ai-support-title">公开资料助手</strong><small>排行榜 · 专辑资料 · 审核知识</small></div>
+        <button class="icon-button" :aria-expanded="historyOpen" aria-controls="ai-session-history" aria-label="显示或收起历史会话" @click="historyOpen = !historyOpen"><AppIcon name="History" :size="18" /></button>
         <button class="icon-button" aria-label="新对话" title="新对话" :disabled="!messages.length" @click="reset"><AppIcon name="Plus" :size="18" /></button>
         <button class="icon-button" aria-label="关闭助手" @click="togglePanel(false)"><AppIcon name="X" :size="18" /></button>
       </header>
+      <div class="ai-size-presets" role="group" aria-label="助手窗口宽度"><span class="ai-size-pill" :style="{ transform: `translateX(${panelSize.width.value < 500 ? 0 : panelSize.width.value < 660 ? 100 : 200}%)` }" aria-hidden="true"></span><button v-for="preset in [{ label: '紧凑', value: 440 }, { label: '标准', value: 560 }, { label: '宽敞', value: 760 }]" :key="preset.value" type="button" :aria-pressed="preset.value === 440 ? panelSize.width.value < 500 : preset.value === 560 ? panelSize.width.value >= 500 && panelSize.width.value < 660 : panelSize.width.value >= 660" @click="panelSize.preset(preset.value)">{{ preset.label }}</button></div>
+      <output v-if="panelSize.dragging.value" class="ai-size-hud" aria-live="off">{{ Math.round(panelSize.width.value) }} × {{ Math.round(panelSize.height.value) }}</output>
+      <div class="ai-workspace">
+      <aside v-if="historyOpen" id="ai-session-history" class="ai-session-history" aria-label="历史会话" @keydown.esc.stop="historyOpen = false"><header><strong>你的会话</strong><button class="icon-button" aria-label="收起会话列表" @click="historyOpen = false"><AppIcon name="PanelLeftClose" :size="16" /></button></header><p>{{ auth.isAuthenticated && !isDemoMode ? '当前账号 · 服务端保留30天' : '游客 · 仅此浏览器保留最近20段' }}</p><p v-if="historyError" role="status">{{ historyError }} <button @click="loadSessions">重新读取</button></p><div class="ai-session-list"><article v-for="item in sessionItems" :key="item.sessionId" :class="{ selected: sessionId === item.sessionId }"><button class="ai-session-select" :aria-current="sessionId === item.sessionId ? 'true' : undefined" @click="selectSession(item.sessionId)"><strong>{{ item.title }}</strong><small>{{ item.messageCount }} 条消息<template v-if="sending && activeRequestSession === item.sessionId"> · 生成中</template></small></button><button class="icon-button" :aria-label="`删除会话：${item.title}`" @click="deleting = deleting === item.sessionId ? '' : item.sessionId"><AppIcon name="X" :size="14" /></button><div v-if="deleting === item.sessionId" class="ai-delete-confirm"><p>删除此会话？不能撤销。</p><button @click="deleting = ''">取消</button><button @click="removeSession(item.sessionId)">确认删除</button></div></article><p v-if="!sessionItems.length">还没有已保存的会话。</p></div><button class="secondary-button" @click="reset(); historyOpen = false"><AppIcon name="Plus" :size="14" />新对话</button></aside>
+      <div class="ai-conversation">
       <div ref="listEl" class="ai-messages" role="log" aria-label="对话记录" aria-live="polite" :aria-busy="sending" @scroll="onScroll">
-        <div v-if="!messages.length" class="ai-welcome">
+        <ContentSkeleton v-if="historyLoading" variant="message" label="正在读取历史会话" />
+        <div v-else-if="!messages.length" class="ai-welcome">
           <span class="eyebrow">从一个问题开始</span><h2>下一段好声音，<br />一起找找看。</h2><p>榜单会先查询实时接口；内容回答参考公开资料与已审核的知识。</p>
           <div class="ai-prompts"><button v-for="prompt in prompts" :key="prompt" :disabled="sending" @click="submit(prompt)">{{ prompt }}<AppIcon name="ArrowUpRight" :size="14" /></button></div>
         </div>
-        <article v-for="message in messages" :key="message.key" class="ai-message" :class="message.role">
+        <article v-for="message in messages" :key="message.key" class="ai-message" :class="message.role" :data-turn-id="message.role === 'user' ? message.key : undefined" :data-reply-to="message.turnId">
           <span class="ai-role">{{ message.role === 'user' ? '你' : '公开资料助手' }}</span>
           <AiAnswerText v-if="message.content" :content="message.content" :format-steps="message.role === 'assistant'" />
+          <span v-if="message.pending && message.content" class="ai-breathing-caret" aria-label="正在生成"></span>
           <ContentSkeleton v-else-if="message.pending" variant="message" :label="message.stage === 'answering' ? '正在依据来源生成回答' : '正在查询公开资料'" />
           <span v-if="message.data?.queryStatus" class="ai-status" :class="message.data.queryStatus">{{ statusLabel[message.data.queryStatus] }}</span>
           <AiRankingCard v-if="message.data?.ranking" :ranking="message.data.ranking" />
           <AiEvidenceCards v-else-if="message.data?.businessEvidence?.length" :evidence="message.data.businessEvidence" :clarification="message.data.queryStatus === 'clarification'" />
           <AiCitationList v-if="message.data?.citations?.length" :citations="message.data.citations" />
           <AiQueryDetails v-if="message.data" :response="message.data" />
-          <AiAnswerActions v-if="message.role === 'assistant' && message.content && !message.cancelled && !message.pending" :trace-id="message.data?.traceId" :feedback="message.feedback" :pending="message.feedbackPending" :retryable="message.failed || message.data?.queryStatus === 'unavailable'" :busy="sending" @copy="copyAnswer(message)" @feedback="(helpful, reason) => rate(message, helpful, reason)" @retry="submit(message.request?.question, message)" />
+          <AiAnswerActions v-if="message.role === 'assistant' && message.content && !message.cancelled && !message.pending" :trace-id="message.data?.traceId" :feedback="message.feedback" :pending="message.feedbackPending" :retryable="Boolean(message.request) && (message.failed || message.data?.queryStatus === 'unavailable')" :busy="sending" @copy="copyAnswer(message)" @feedback="(helpful, reason) => rate(message, helpful, reason)" @retry="submit(message.request?.question, message)" />
+          <div v-if="message.cancelled" class="ai-stopped"><span>已停止生成</span><button v-if="message.content" @click="copyAnswer(message)">复制片段</button><button v-if="message.request" :disabled="sending" @click="submit(message.request.question, message)">重新生成</button></div>
           <p v-if="message.notice" class="ai-notice" role="status">{{ message.notice }}</p>
         </article>
       </div>
+      <button v-if="currentSending && !followAnswers" type="button" class="ai-latest" @click="scrollToBottom">正在生成 · 查看最新<AppIcon name="ArrowRight" :size="14" /></button>
       <form class="ai-composer" @submit.prevent="sendInput()">
         <small class="ai-context">{{ contextLabel }}</small>
         <details v-if="analysisTrack" :open="contentToolsOpen" class="ai-content-tools" @toggle="contentToolsOpen = ($event.target as HTMLDetailsElement).open"><summary>当前声音内容助手</summary><p>仅使用公开免费、已审核且音频版本匹配的字幕。语义摘要与亮点依据实际原文生成并附时间引用；模型不可用时明确降级，不伪造分析。展开时发送也使用下方范围，收起后恢复普通问答。</p><label>字幕范围<select v-model="contentRange" :disabled="sending"><option value="heard">限定结束时间，避免后续正文</option><option value="all">允许使用全部有效字幕</option></select></label><label v-if="contentRange === 'heard'">结束时间上限（秒）<input v-model="manualBoundary" :disabled="sending" type="text" inputmode="decimal" :placeholder="analysisPosition === null ? '请手动填写；不会自动扩大范围' : `留空使用当前进度 ${analysisPosition} 秒`" /></label><small v-if="contentRange === 'heard'">只使用在上限前完整结束的句子，跨越边界的句子会排除。手填时间是本次范围，不代表已验证收听进度。概览和亮点会按需调用模型，缓存与预算由后端控制。</small><div><button type="button" :disabled="sending" @click="submitContent('overview')">章节摘要</button><button type="button" :disabled="sending" @click="submitContent('highlights')">主题亮点</button><button type="button" :disabled="sending || !input.trim()" @click="submitContent('question')">问当前声音</button></div><p v-if="analysisNotice" role="status">{{ analysisNotice }}</p></details>
-        <button v-if="sending" type="button" class="ai-cancel" @click="cancelPending">取消等待</button>
-        <div class="ai-input"><textarea ref="inputEl" v-model="input" rows="2" maxlength="500" placeholder="问问榜首是谁，或了解一张专辑…" aria-label="输入客服问题" :disabled="sending" @keydown="onKeydown" /><button class="ai-send" type="submit" :disabled="sending || !input.trim()" :aria-label="sending ? '正在查询' : '发送问题'"><AppIcon :name="sending ? 'LoaderCircle' : 'ArrowUpRight'" :size="18" :class="{ spin: sending }" /></button></div>
+        <p v-if="sending && !currentSending" class="ai-context">另一个会话正在生成，你可以继续查看历史。</p>
+        <div class="ai-input"><textarea ref="inputEl" v-model="input" rows="2" maxlength="500" placeholder="问问榜首是谁，或了解一张专辑…" aria-label="输入客服问题" :disabled="sending || scope === 'restoring'" @keydown="onKeydown" /><button v-if="sending" class="ai-stop" type="button" aria-label="停止生成" title="停止生成，保留已输出内容" @click="cancelPending"><span aria-hidden="true"></span></button><button v-else class="ai-send" type="submit" :disabled="!input.trim() || historyLoading || scope === 'restoring'" aria-label="发送问题"><AppIcon name="ArrowUpRight" :size="18" /></button></div>
         <div class="ai-input-meta"><span>Enter 发送 · Shift + Enter 换行</span><span>{{ input.length }}/500</span></div>
       </form>
+      </div></div>
+      <template v-if="panelSize.desktop.value"><div v-for="direction in ['left', 'top', 'corner'] as const" :key="direction" class="ai-resize-handle" :class="direction" role="separator" tabindex="0" :aria-label="direction === 'left' ? '调整助手宽度，左右键调整' : direction === 'top' ? '调整助手高度，上下键调整' : '调整助手窗口大小，方向键调整'" :aria-orientation="direction === 'left' ? 'vertical' : 'horizontal'" @pointerdown="panelSize.resize($event, direction)" @keydown="panelSize.keyboard($event, direction)" @dblclick="panelSize.preset(560)"></div></template>
     </section>
   </Transition>
 </template>
@@ -303,4 +428,15 @@ async function copyAnswer(message: Message) {
 .ai-drawer-enter-active,.ai-drawer-leave-active{transition:opacity var(--motion-panel) var(--ease-out-expo),transform var(--motion-panel) var(--ease-out-expo);will-change:transform,opacity}.ai-drawer-enter-from,.ai-drawer-leave-to{opacity:0;transform:translate3d(16px,0,0)}.ai-drawer-leave-active{pointer-events:none}
 @media(max-width:720px){.ai-panel{left:10px;right:10px;width:auto;bottom:calc(var(--player) + 66px);height:min(650px,calc(100dvh - var(--player) - 86px))}.ai-fab{right:14px;bottom:calc(var(--player) + 12px);width:44px;height:44px}.ai-messages{padding:16px 14px}.ai-heading small{font-size:10px}.ai-input-meta{font-size:8px}}
 @media(prefers-reduced-motion:reduce){.ai-drawer-enter-active,.ai-drawer-leave-active,.ai-fab{transition:none}.spin{animation:none}}
+.ai-panel{container-type:inline-size;container-name:ai-panel;overflow:visible;background:#181818;right:calc(22px + var(--right-offset,0px));transition:right var(--motion-panel) var(--ease-spotify)}
+.ai-fab{right:calc(22px + var(--right-offset,0px));transition:right var(--motion-panel) var(--ease-spotify),transform var(--motion-fast),background-color var(--motion-fast)}
+.ai-header{border-radius:8px 8px 0 0;flex-shrink:0}.ai-workspace{position:relative;display:flex;flex:1;min-height:0;overflow:hidden;border-radius:0 0 8px 8px}.ai-conversation{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}.ai-messages{mask-image:linear-gradient(transparent,#000 12px,#000 calc(100% - 12px),transparent);overflow-anchor:none}.ai-message{flex-shrink:0;overflow-wrap:anywhere}.ai-composer{max-height:55%;overflow:auto}.ai-prompts{display:grid;grid-template-columns:minmax(0,1fr)}
+.ai-session-history{position:absolute;z-index:4;inset:0 auto 0 0;width:min(260px,90%);padding:16px;background:var(--surface-base);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:12px;overflow:hidden}.ai-session-history>header{display:flex;align-items:center;justify-content:space-between;font-size:14px}.ai-session-history p{font-size:12px;color:var(--muted);line-height:1.6}.ai-session-list{flex:1;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:6px}.ai-session-list article{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:6px;border-radius:6px;border:1px solid transparent}.ai-session-list article.selected{background:var(--surface-hover)}.ai-session-select{flex:1;min-width:0;text-align:left;padding:4px}.ai-session-select strong{display:block;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ai-session-select small{display:block;color:var(--muted);font-size:12px;margin-top:5px}.ai-delete-confirm{width:100%;padding:8px;background:var(--surface-elevated);border-radius:6px}.ai-delete-confirm button{font-size:12px;text-decoration:underline;margin:6px 12px 0 0}
+.ai-size-presets{position:relative;display:flex;align-self:flex-end;margin:0 16px 10px;background:var(--surface-base);border-radius:999px;width:210px;flex-shrink:0;isolation:isolate}.ai-size-presets button{flex:1;padding:7px 0;font-size:12px;color:var(--muted);z-index:1}.ai-size-presets button[aria-pressed=true]{color:var(--text)}.ai-size-pill{position:absolute;inset:2px auto 2px 2px;width:calc((100% - 4px)/3);border-radius:999px;background:var(--surface-hover);transition:transform var(--motion-base,var(--dur-base)) var(--ease-spotify)}.ai-size-hud{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:8;padding:6px 12px;border-radius:999px;background:var(--selected-bg);color:var(--selected-text);font-size:12px;font-variant-numeric:tabular-nums;pointer-events:none}
+.ai-resize-handle{position:absolute;z-index:6;touch-action:none}.ai-resize-handle.left{left:-4px;top:12px;bottom:12px;width:8px;cursor:ew-resize}.ai-resize-handle.top{top:-4px;left:12px;right:12px;height:8px;cursor:ns-resize}.ai-resize-handle.corner{top:-5px;left:-5px;width:16px;height:16px;cursor:nwse-resize}.ai-resize-handle:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}.ai-resize-handle:hover{background:#ffffff18;border-radius:4px}.ai-panel.is-resizing{transition:none;user-select:none}
+.ai-stop{display:grid;place-items:center;width:34px;height:34px;flex-shrink:0;background:var(--selected-bg);border-radius:50%;color:var(--selected-text)}.ai-stop>span{width:12px;height:12px;border-radius:2px;background:currentColor}.ai-stopped{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:12px;font-size:12px;color:var(--muted)}.ai-stopped>span{padding:4px 8px;border-radius:999px;background:var(--surface-hover)}.ai-stopped button{color:var(--text);text-decoration:underline}.ai-latest{display:flex;align-items:center;gap:8px;align-self:center;flex-shrink:0;background:var(--surface-hover);border:1px solid var(--line);font-size:12px;border-radius:999px;padding:8px 14px;margin:0 12px 8px}.ai-latest svg{transform:rotate(90deg)}.ai-breathing-caret{display:inline-block;width:5px;height:15px;vertical-align:middle;border-radius:2px;background:var(--text);animation:ai-breathe 1.4s ease-in-out infinite}.ai-activity-dot{position:absolute;right:0;top:0;width:10px;height:10px;background:var(--text);border:2px solid var(--surface-base);border-radius:50%}.ai-activity-dot.breathing{animation:ai-breathe 1.4s ease-in-out infinite}@keyframes ai-breathe{50%{opacity:.35}}
+@container ai-panel (min-width:520px){.ai-prompts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container ai-panel (min-width:660px){.ai-session-history{position:relative;inset:auto;width:210px;flex:0 0 210px}.ai-workspace{align-items:stretch}}
+@media(max-width:720px){.ai-size-presets,.ai-resize-handle{display:none}.ai-panel{right:10px;overflow:hidden}.ai-fab{right:14px}.ai-composer{max-height:50%}.ai-session-history{width:min(280px,90%)}}
+@media(prefers-reduced-motion:reduce){.ai-breathing-caret,.ai-activity-dot.breathing{animation:none}.ai-size-pill,.ai-fab,.ai-panel{transition:none}}
 </style>
