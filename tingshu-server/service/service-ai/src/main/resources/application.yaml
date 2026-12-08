@@ -39,6 +39,9 @@ mybatis-plus:
     log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 
 ai:
+  sessions:
+    retention-days: ${AI_SESSION_RETENTION_DAYS:30}
+    cleanup-ms: ${AI_SESSION_CLEANUP_MS:3600000}
   provider-proxy:
     host: ${AI_PROVIDER_PROXY_HOST:}
     port: ${AI_PROVIDER_PROXY_PORT:0}

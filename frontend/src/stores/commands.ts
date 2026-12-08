@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 import { useRouter } from 'vue-router';
 import { usePlayerStore } from './player';
 import { useLibraryStore } from './library';
+import { usePlaylistsStore } from './playlists';
 import { useAuthStore } from './auth';
 import { isDemoMode } from '../config';
 import type { ListeningAlbum } from '../data/catalog';
@@ -28,6 +29,7 @@ export const useCommandsStore = defineStore('commands', () => {
   const router = useRouter();
   const player = computed(() => usePlayerStore());
   const library = useLibraryStore();
+  const playlists = usePlaylistsStore();
   const auth = useAuthStore();
   const open = ref(false);
   const hosts = shallowRef(new Map<HostCommandId, () => unknown | Promise<unknown>>());
@@ -61,8 +63,7 @@ export const useCommandsStore = defineStore('commands', () => {
   });
   define('album.save', invocation => {
     const album = invocation.album || player.value.album;
-    const saved = album && library.saved.some(item => item.id === album.id);
-    return { label: saved ? '移出本地书架' : '收藏到本地书架', description: album?.title || '先选择专辑；不等同于云端订阅', icon: 'Heart', disabled: !album, run: () => album && library.toggleSaved(album) };
+    return { label: '收藏到歌单…', description: album?.title || '先选择专辑；可多选本地歌单，不等同于云端订阅', icon: 'Heart', disabled: !album, run: () => playlists.choose(album) };
   });
   define('album.copy', invocation => {
     const album = invocation.album || player.value.album;

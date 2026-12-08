@@ -103,9 +103,14 @@ public class AiKnowledgeMetrics {
     }
 
     public void saveRequest(com.peng.tingshu.ai.vo.ChatResponse response, long elapsedMs, Map<String, Object> usage) {
+        saveRequest(response, elapsedMs, usage, null);
+    }
+
+    public void saveRequest(com.peng.tingshu.ai.vo.ChatResponse response, long elapsedMs, Map<String, Object> usage, String terminalStatus) {
         int citations = response == null || response.getCitations() == null ? 0 : response.getCitations().size();
         String traceId = com.peng.tingshu.common.trace.TraceContext.currentId();
-        String mode = response == null ? "error" : response.getRetrievalMode();
+        String mode = "cancelled".equals(terminalStatus) ? "cancelled" : response == null ? "error" : response.getRetrievalMode();
+        if ("cancelled".equals(terminalStatus)) add("chat.cancelled", 1);
         persist(() -> jdbc.update("INSERT INTO ai_kb_request_metric(trace_id,duration_ms,retrieval_mode,citation_count,provider_calls,reported_tokens,usage_complete,estimated_cost) VALUES (?,?,?,?,?,?,?,?)",
                 traceId, elapsedMs, mode, citations, usage.get("providerCalls"), usage.get("reportedTokens"), usage.get("usageComplete"), usage.get("estimatedCost")));
     }

@@ -2,7 +2,7 @@ import { computed, onMounted, onScopeDispose, ref } from 'vue';
 import { readLocal, saveLocal } from '../utils/storage';
 
 const saved = readLocal<unknown>('bookworm.now-playing-width', 350);
-const width = ref(typeof saved === 'number' && Number.isFinite(saved) ? Math.max(300, Math.min(420, saved)) : 350);
+const width = ref((typeof saved === 'number' && Number.isFinite(saved) ? Math.max(300, Math.min(420, saved)) : 350) + 20);
 
 export function useNowPlayingResize() {
   const breakpoint = matchMedia('(min-width:721px)');
@@ -10,7 +10,7 @@ export function useNowPlayingResize() {
   let stop: (() => void) | undefined;
   let frame = 0;
   function apply() { document.documentElement.style.setProperty('--now-playing-width', `${width.value}px`); }
-  function persist() { saveLocal('bookworm.now-playing-width', width.value); }
+  function persist() { saveLocal('bookworm.now-playing-width', width.value - 20); }
   function resize(event: PointerEvent) {
     if (event.button !== 0 || !matchMedia('(min-width:1200px)').matches) return;
     event.preventDefault();
@@ -19,7 +19,7 @@ export function useNowPlayingResize() {
     let pendingWidth = width.value;
     const move = (next: PointerEvent) => {
       if (next.pointerId !== event.pointerId) return;
-      pendingWidth = Math.max(300, Math.min(420, innerWidth - next.clientX - 8));
+      pendingWidth = Math.max(320, Math.min(440, innerWidth - next.clientX - 8));
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => { width.value = pendingWidth; apply(); });
     };
@@ -47,10 +47,10 @@ export function useNowPlayingResize() {
     if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
-    width.value = event.key === 'Home' ? 350 : Math.max(300, Math.min(420, width.value + (event.key === 'ArrowLeft' ? 10 : -10)));
+    width.value = event.key === 'Home' ? 370 : Math.max(320, Math.min(440, width.value + (event.key === 'ArrowLeft' ? 10 : -10)));
     apply(); persist();
   }
-  function reset() { stop?.(); width.value = 350; apply(); persist(); }
+  function reset() { stop?.(); width.value = 370; apply(); persist(); }
   function cancel() { stop?.(); }
   function changed() { stop?.(); desktop.value = breakpoint.matches; }
   onMounted(() => { apply(); breakpoint.addEventListener('change', changed); window.addEventListener('resize', cancel); });

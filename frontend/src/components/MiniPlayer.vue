@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router';
 import { useMiniPlayer } from '../composables/useMiniPlayer';
 import { usePlayerStore } from '../stores/player';
-import { useLibraryStore } from '../stores/library';
+import { usePlaylistsStore } from '../stores/playlists';
 import { usePictureInPictureStore } from '../stores/pictureInPicture';
 import { useImageReveal } from '../composables/useImageReveal';
 import { formatTime } from '../utils/storage';
@@ -12,10 +12,10 @@ import AppIcon from './AppIcon.vue';
 import PlayerSlider from './PlayerSlider.vue';
 
 const player = usePlayerStore();
-const library = useLibraryStore();
+const playlists = usePlaylistsStore();
 const preference = usePictureInPictureStore();
 const router = useRouter();
-const { open, target, show, close, returnToTab, error, supported } = useMiniPlayer();
+const { open, target, show, close, returnToTab, error, supported } = useMiniPlayer(() => preference.autoEnter && player.playing && Boolean(player.chapter));
 const settings = ref(false);
 const offer = ref(false);
 const card = ref<HTMLElement>();
@@ -27,7 +27,7 @@ const offset = ref({ x: 0, y: 0 });
 const identity = computed(() => `${player.album?.id ?? ''}:${player.chapter?.id ?? ''}`);
 const title = computed(() => player.chapter?.title.split(' — ')[0] || '尚未选择声音');
 const artist = computed(() => player.chapter?.title.includes(' — ') ? player.chapter.title.split(' — ').slice(1).join(' — ') : player.album?.creator || '');
-const saved = computed(() => library.saved.some(item => String(item.id) === String(player.album?.id)));
+const saved = computed(() => Boolean(player.album && playlists.contains(player.album, player.chapter)));
 const position = computed(() => preview.value ?? player.position);
 const { image, ready, failed, reveal, fail } = useImageReveal(() => player.album?.cover);
 let mounted = true;
@@ -43,7 +43,8 @@ function openPlayer() {
   offset.value = { x: 0, y: 0 };
   void show();
 }
-function acceptOffer() { preference.autoEnter = true; openPlayer(); }
+function acceptOffer() { preference.autoEnter = true; dismissOffer(); }
+function saveCurrent() { returnToTab(); playlists.choose(player.album, player.chapter); }
 function dismissOffer() { offer.value = false; preference.offerDismissed = true; }
 function mute() {
   if (player.volume) { previousVolume = player.volume; player.setVolume(0); }
@@ -104,7 +105,7 @@ function syncAutoHandler() {
   }
   try {
     navigator.mediaSession.setActionHandler(autoAction, () => {
-      if (mounted && preference.autoEnter && player.playing && player.chapter && !open.value) void show(true);
+      if (mounted && document.hidden && preference.autoEnter && player.playing && player.chapter && !open.value) void show(true);
     });
     autoRegistered = true;
     preference.autoHandlerAvailable = true;
@@ -142,8 +143,8 @@ onBeforeUnmount(() => {
         <button class="pip-dismiss" aria-label="暂不启用画中画" @click="dismissOffer"><AppIcon name="X" :size="16" /></button>
         <span class="pip-invitation-icon"><AppIcon name="Maximize2" :size="22" /></span>
         <span class="pip-kicker">KEEP THE MUSIC CLOSE</span><h2 id="pip-invitation-title">把正在听的，留在桌面。</h2>
-        <p>将播放器留在桌面。播放、切歌和收藏，都不必再找回标签页。</p>
-        <div class="pip-invitation-actions"><button class="pip-invitation-primary" @click="acceptOffer">打开并启用自动画中画<AppIcon name="ArrowUpRight" :size="16" /></button><button @click="openPlayer">仅本次打开</button></div>
+        <p>播放时离开当前标签页，才自动显示小窗；回到这里，小窗自动收起，声音继续播放。</p>
+        <div class="pip-invitation-actions"><button class="pip-invitation-primary" @click="acceptOffer">启用离开页面时自动画中画<AppIcon name="ArrowUpRight" :size="16" /></button><button @click="openPlayer">仅本次手动打开</button></div>
         <small>浏览器可能另行询问自动进入权限，可随时在设置中关闭。</small>
       </aside>
     </Transition>
@@ -175,11 +176,11 @@ onBeforeUnmount(() => {
       <div class="pip-progress"><div class="pip-time"><time>{{ formatTime(position) }}</time><span v-if="!target">页内播放器 · 不会悬浮在其他应用上</span><time>{{ formatTime(player.duration) }}</time></div><PlayerSlider label="画中画播放进度" :value="player.position" :max="player.duration" :disabled="!player.duration || player.loading" :reset-key="identity" :format-value="formatTime" :read-live-value="player.readPosition" :live="player.playing" @preview="preview = $event" @commit="player.seek" /></div>
       </div>
       </div>
-      <div class="pip-identity"><div><button class="pip-title" :title="title" @click="visitTrack">{{ title }}</button><p :title="artist || player.album?.title">{{ artist || player.album?.title }}</p></div><button class="pip-save" :class="{ saved }" :disabled="!player.album || !!library.savedStorageError" :aria-pressed="saved" :aria-label="saved ? '将当前专辑移出本地书架' : '将当前专辑加入本地书架'" :title="saved ? '已收藏当前专辑 · 仅此浏览器' : '收藏当前专辑 · 仅此浏览器'" @click="player.album && library.toggleSaved(player.album)"><AppIcon :name="saved ? 'Check' : 'Plus'" :size="19" /></button></div>
+      <div class="pip-identity"><div><button class="pip-title" :title="title" @click="visitTrack">{{ title }}</button><p :title="artist || player.album?.title">{{ artist || player.album?.title }}</p></div><button class="pip-save" :class="{ saved }" :disabled="!player.album" :aria-label="saved ? '返回页面管理当前声音的歌单' : '返回页面选择歌单收藏当前声音'" :title="saved ? '已收藏 · 返回页面管理歌单' : '收藏当前声音到歌单'" @click="saveCurrent"><AppIcon :name="saved ? 'Check' : 'Plus'" :size="19" /></button></div>
       </div>
       <Transition name="pip-settings"><section v-if="settings" id="pip-settings-panel" ref="settingsPanel" tabindex="-1" class="pip-settings" aria-label="画中画设置" @keydown.esc.stop.prevent="closeSettings">
         <header><div><span class="pip-kicker">YOUR LISTENING SPACE</span><h2>小窗，按你的习惯。</h2></div><button aria-label="关闭画中画设置" @click="closeSettings"><AppIcon name="X" :size="18" /></button></header>
-        <label class="pip-setting"><span><strong>自动进入画中画</strong><small>{{ supported ? '切换标签页时，由浏览器判断并询问授权' : '此浏览器不支持独立画中画' }}</small></span><input v-model="preference.autoEnter" type="checkbox" :disabled="!supported" @change="preference.offerDismissed = true" /></label>
+        <label class="pip-setting"><span><strong>自动进入画中画</strong><small>{{ supported ? '仅播放中离开标签页时开启，返回自动关闭；需浏览器允许' : '此浏览器不支持独立画中画' }}</small></span><input v-model="preference.autoEnter" type="checkbox" :disabled="!supported" @change="preference.offerDismissed = true" /></label>
         <label class="pip-setting"><span><strong>展示封面</strong><small>关闭后保留紧凑的播放控制</small></span><input v-model="preference.artwork" type="checkbox" /></label>
         <div class="pip-setting pip-speed-setting"><span><strong>播放速度</strong><small>与主播放器同步</small></span><div class="pip-speed-choices" role="group" aria-label="画中画播放速度"><button v-for="speed in playbackSpeeds" :key="speed" :aria-pressed="player.speed === speed" :aria-label="`${speed} 倍速`" @click="player.setSpeed(speed)">{{ speed }}×</button></div></div>
         <label class="pip-setting pip-volume"><span><strong>音量</strong><small>{{ Math.round(player.volume * 100) }}%</small></span><input type="range" min="0" max="1" step="0.01" :value="player.volume" aria-label="画中画音量" @input="player.setVolume(Number(($event.target as HTMLInputElement).value))" /></label>

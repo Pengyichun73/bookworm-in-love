@@ -8,6 +8,7 @@ import { isDemoMode } from '../config';
 import { usePlayerStore } from '../stores/player';
 import { useAuthStore } from '../stores/auth';
 import { useLibraryStore } from '../stores/library';
+import { usePlaylistsStore } from '../stores/playlists';
 import { usePublishedTranscript } from '../composables/usePublishedTranscript';
 import { formatTime } from '../utils/storage';
 import AppIcon from '../components/AppIcon.vue';
@@ -38,6 +39,7 @@ const router = useRouter();
 const player = usePlayerStore();
 const auth = useAuthStore();
 const library = useLibraryStore();
+const playlists = usePlaylistsStore();
 const subscriptions = useSubscriptionsStore();
 async function subscribeAlbum() {
   if (!album.value || album.value.demo) return;
@@ -210,7 +212,7 @@ watch(() => player.chapter?.id, (next, previous) => {
       <AlbumHeroBackdrop :album-id="album.id" :cover="album.cover" />
       <div class="track-hero-art"><img v-if="cover && !coverFailed" :src="cover" :alt="chapter.title" @error="coverFailed = true" /><AppIcon v-else name="AudioLines" :size="64" /></div><div class="track-hero-copy"><span class="track-kind">{{ album.demo ? '演示音频' : '音频' }}</span><h1>{{ chapter.title }}</h1><p><strong v-if="album.creator">{{ album.creator }}<span class="track-dot">·</span></strong><RouterLink :to="`/album/${album.id}`">{{ album.title }}</RouterLink><span class="track-dot">·</span>{{ duration ? formatTime(duration) : '时长暂缺' }}<span class="track-dot">·</span>{{ detail?.accessLabel || '演示音频' }}</p></div>
     </header>
-    <div class="track-primary-toolbar"><button class="track-main-play" :disabled="starting || chapter.locked" :aria-label="current && player.playing ? '暂停当前声音' : '播放当前声音'" @click="play"><AppIcon :name="starting || current && player.loading ? 'LoaderCircle' : current && player.playing ? 'Pause' : 'Play'" :size="25" :class="{ spin: starting || current && player.loading }" /></button><button class="icon-button track-save-album" :aria-label="library.saved.some(item => item.id === album?.id) ? '从本地书架移除所属专辑' : '将所属专辑加入本地书架'" :title="library.saved.some(item => item.id === album?.id) ? '已加入本地书架' : '收藏所属专辑到本地书架'" @click="library.toggleSaved(album)"><AppIcon :name="library.saved.some(item => item.id === album?.id) ? 'Check' : 'Plus'" :size="25" /></button><button class="icon-button" aria-label="复制声音链接" title="复制声音链接" @click="share"><AppIcon name="MoreHorizontal" :size="25" /></button><span class="track-toolbar-status"><AppIcon v-if="current && player.playing" name="AudioLines" :size="15" />{{ current && player.playing ? '正在播放' : current ? '已暂停' : '声音详情' }}</span></div>
+    <div class="track-primary-toolbar"><button class="track-main-play" :disabled="starting || chapter.locked" :aria-label="current && player.playing ? '暂停当前声音' : '播放当前声音'" @click="play"><AppIcon :name="starting || current && player.loading ? 'LoaderCircle' : current && player.playing ? 'Pause' : 'Play'" :size="25" :class="{ spin: starting || current && player.loading }" /></button><button class="icon-button track-save-album" :aria-label="playlists.contains(album, chapter) ? '管理当前声音的收藏歌单' : '选择歌单收藏当前声音'" :title="playlists.contains(album, chapter) ? '已加入歌单 · 点击管理' : '收藏当前声音到歌单'" @click="playlists.choose(album, chapter)"><AppIcon :name="playlists.contains(album, chapter) ? 'Check' : 'Plus'" :size="25" /></button><button class="icon-button" aria-label="复制声音链接" title="复制声音链接" @click="share"><AppIcon name="MoreHorizontal" :size="25" /></button><span class="track-toolbar-status"><AppIcon v-if="current && player.playing" name="AudioLines" :size="15" />{{ current && player.playing ? '正在播放' : current ? '已暂停' : '声音详情' }}</span></div>
     <div class="track-creator-access"><AccessBadge v-if="detail" :state="detail.accessState" :label="detail.accessLabel" :pay-type="detail.payType" :price-type="detail.priceType || undefined" /><RouterLink v-if="album.creatorId" class="text-link" :to="`/creator/${album.creatorId}`"><AppIcon name="User" :size="14" />{{ album.creator }} 的主页</RouterLink></div>
     <DetailStickyBar :title="chapter.title" :playing="current && player.playing" :disabled="starting || chapter.locked" @play="play" />
     <div class="track-listening-tools">

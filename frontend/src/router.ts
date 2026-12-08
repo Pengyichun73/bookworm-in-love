@@ -30,6 +30,7 @@ const router = createRouter({
       return savedPosition;
     }
     if (to.path === from.path && to.hash === from.hash && ['/search', '/categories', '/ranking'].includes(to.path)) return false;
+    if (to.path === '/library' && from.path === '/library' && to.hash === from.hash && JSON.stringify({ ...to.query, playlist: undefined }) === JSON.stringify({ ...from.query, playlist: undefined })) return false;
     if (to.name === 'track-detail' && from.name === 'track-detail' && to.path === from.path && to.hash === from.hash) {
       const queryKeys = Object.keys(to.query).filter(key => key !== 'view');
       if (queryKeys.length === Object.keys(from.query).filter(key => key !== 'view').length && queryKeys.every(key => JSON.stringify(to.query[key]) === JSON.stringify(from.query[key]))) return false;

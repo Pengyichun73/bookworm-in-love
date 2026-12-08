@@ -7,7 +7,7 @@ const preference = usePictureInPictureStore();
 <template>
   <section class="settings-panel pip-preferences" aria-labelledby="pip-preferences-heading">
     <header><span class="pip-preferences-mark"><AppIcon name="Maximize2" :size="21" /></span><div><h2 id="pip-preferences-heading">让声音，留在桌面</h2><p>切换工作，也不必离开正在听的这一首。</p></div></header>
-    <div class="setting-row"><div><strong>切换标签页时自动画中画</strong><p>{{ preference.supported ? '开启后向浏览器注册自动进入能力；是否弹出、何时询问授权由浏览器决定。' : '此浏览器暂不支持独立桌面画中画，仍可使用页内迷你播放器。' }}</p></div><button class="pip-toggle" role="switch" :aria-checked="preference.autoEnter" :disabled="!preference.supported" aria-label="切换标签页时自动画中画" @click="preference.autoEnter = !preference.autoEnter; preference.offerDismissed = true"><span /></button></div>
+    <div class="setting-row"><div><strong>切换标签页时自动画中画</strong><p>{{ preference.supported ? '仅在正在播放且离开当前标签页时请求开启，返回后自动关闭；启用设置不会立即弹窗，仍需浏览器允许自动进入。' : '此浏览器暂不支持独立桌面画中画，仍可使用页内迷你播放器。' }}</p></div><button class="pip-toggle" role="switch" :aria-checked="preference.autoEnter" :disabled="!preference.supported" aria-label="切换标签页时自动画中画" @click="preference.autoEnter = !preference.autoEnter; preference.offerDismissed = true"><span /></button></div>
     <div class="setting-row"><div><strong>展示专辑封面</strong><p>关闭后使用紧凑布局，播放与进度控制保持不变。</p></div><button class="pip-toggle" role="switch" :aria-checked="preference.artwork" aria-label="在画中画中展示专辑封面" @click="preference.artwork = !preference.artwork"><span /></button></div>
     <p v-if="preference.autoEnter && preference.autoHandlerAvailable === false" class="pip-setting-notice" role="status">当前浏览器不支持自动进入操作，请使用播放器上的画中画按钮手动开启。</p>
     <p v-if="preference.storageError" class="pip-setting-notice" role="status">{{ preference.storageError }}</p>

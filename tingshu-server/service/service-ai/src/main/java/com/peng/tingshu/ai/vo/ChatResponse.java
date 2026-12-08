@@ -7,6 +7,7 @@ import java.util.List;
 
 @Data
 public class ChatResponse {
+    private String sessionId;
     private String answer;
     private List<Citation> citations = new ArrayList<>();
     private String retrievalMode;

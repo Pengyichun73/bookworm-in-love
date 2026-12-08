@@ -61,6 +61,22 @@ public class AiChatService {
     }
 
     public ChatResponse chat(ChatRequest request, Long userId, String ip) {
+        AiExecution execution = AiExecution.current();
+        boolean owned = execution == null;
+        if (owned) { execution = new AiExecution(null, null); AiExecution.install(execution); }
+        try {
+            ChatResponse response = answer(request, userId, ip);
+            response.setSessionId(request.getSessionId());
+            execution.check();
+            if (execution.hasQuestion()) {
+                execution.complete(() -> chatSessionService.record(userId, request.getSessionId(), request.getQuestion().trim(),
+                        response.getTraceId(), "completed", response, null));
+            }
+            return response;
+        } finally { if (owned) AiExecution.clear(); }
+    }
+
+    private ChatResponse answer(ChatRequest request, Long userId, String ip) {
         long start = System.currentTimeMillis();
         ChatResponse response = new ChatResponse();
         response.setTraceId(TraceContext.ensureId());
@@ -84,6 +100,9 @@ public class AiChatService {
             response.setAnswer("会话标识无效，请重新打开客服。");
             return response;
         }
+        request.setSessionId(chatSessionService.ensureSessionId(request.getSessionId()));
+        AiExecution.current().acceptQuestion();
+        ChatSessionService.SessionState session = chatSessionService.load(userId, request.getSessionId());
         String boundary = boundaryAnswer(question);
         if (boundary != null) {
             response.setAnswer(boundary);
@@ -99,11 +118,6 @@ public class AiChatService {
             analysis.setLatencyMs(System.currentTimeMillis() - start);
             return analysis;
         }
-        String sessionKey = request.getSessionId() == null || userId == null ? null : userId + ":" + request.getSessionId();
-        ChatSessionService.SessionState session = sessionKey == null
-                ? new ChatSessionService.SessionState()
-                : chatSessionService.load(sessionKey);
-
         if (creatorQuestions.supports(question, request.getCreatorId())) {
             var creator = creatorQuestions.query(question, request.getCreatorId());
             response.setAnswer(creator.answer());
@@ -125,10 +139,6 @@ public class AiChatService {
             response.setToolsUsed(ranking.tools());
             response.setRetrievalMode("business");
             response.setLatencyMs(System.currentTimeMillis() - start);
-            if (sessionKey != null) {
-                session.getTurns().add(new ChatSessionService.Turn(question, ranking.answer()));
-                chatSessionService.save(sessionKey, session);
-            }
             return response;
         }
 
@@ -166,10 +176,6 @@ public class AiChatService {
                     : "实时公开目录原文（最多5项，未调用模型）：\n" + records.stream().map(item -> item.title() + "：" + item.text()).collect(java.util.stream.Collectors.joining("\n"))
                     + (question.contains("作者") ? "\n当前公开目录未提供可确认的作者身份，不能将上传者直接认定为作者。" : ""));
             response.setLatencyMs(System.currentTimeMillis() - start);
-            if (sessionKey != null) {
-                session.getTurns().add(new ChatSessionService.Turn(question, response.getAnswer()));
-                chatSessionService.save(sessionKey, session);
-            }
             return response;
         }
         if (!faqQuestion && java.util.regex.Pattern.compile("《[^》]+》").matcher(question).find()
@@ -188,10 +194,6 @@ public class AiChatService {
             ChatResponse faq = faqAnswers.query(question);
             faq.setTraceId(response.getTraceId());
             faq.setLatencyMs(System.currentTimeMillis() - start);
-            if (sessionKey != null) {
-                session.getTurns().add(new ChatSessionService.Turn(question, faq.getAnswer()));
-                chatSessionService.save(sessionKey, session);
-            }
             return faq;
         }
         response.setAnswerMode("knowledge");
@@ -280,11 +282,6 @@ public class AiChatService {
             answer = fallbackAnswer(knowledge.toString(), toolContext, generationAllowed);
         }
 
-        if (sessionKey != null) {
-            session.getTurns().add(new ChatSessionService.Turn(question, answer));
-            chatSessionService.save(sessionKey, session);
-        }
-
         response.setAnswer(answer);
         response.setLatencyMs(System.currentTimeMillis() - start);
         return response;
@@ -295,9 +292,10 @@ public class AiChatService {
         StringBuilder prompt = new StringBuilder();
         if (session.getTurns() != null && !session.getTurns().isEmpty()) {
             prompt.append("最近对话：\n");
-            int from = Math.max(0, session.getTurns().size() - 3);
+            int from = Math.max(0, session.getTurns().size() - 6);
             for (int i = from; i < session.getTurns().size(); i++) {
                 ChatSessionService.Turn turn = session.getTurns().get(i);
+                if (!"completed".equals(turn.getStatus())) continue;
                 prompt.append("用户：").append(turn.getQuestion()).append('\n');
                 prompt.append("客服：").append(turn.getAnswer()).append('\n');
             }

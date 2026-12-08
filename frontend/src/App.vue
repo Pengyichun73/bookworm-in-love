@@ -7,6 +7,7 @@ import SidebarLibrary from './components/SidebarLibrary.vue';
 import PlayerBar from './components/PlayerBar.vue';
 import AiSupportDrawer from './components/AiSupportDrawer.vue';
 import CommandPalette from './components/CommandPalette.vue';
+import PlaylistPicker from './components/PlaylistPicker.vue';
 import { useCommandsStore } from './stores/commands';
 import { useLibraryStore } from './stores/library';
 import { useAuthStore } from './stores/auth';
@@ -225,6 +226,7 @@ async function copyNoticeTrace() {
   <PlayerBar />
   <AiSupportDrawer />
   <CommandPalette />
+  <PlaylistPicker />
   <nav class="mobile-navigation" aria-label="移动端导航"><RouterLink v-for="item in mobileNavigation" :key="item.to" :to="item.to" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span></RouterLink></nav>
   <Transition name="toast">
     <div v-if="library.notice" class="toast-message" :style="noticeOverlayStyle" :class="{ 'error-notice': library.noticeKind === 'error' }" :role="library.noticeKind === 'error' ? 'alert' : 'status'">

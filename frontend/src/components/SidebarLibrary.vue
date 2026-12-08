@@ -8,10 +8,12 @@ import type { ListeningAlbum, ListeningChapter } from '../data/catalog';
 import { formatTime } from '../utils/storage';
 import AppIcon from './AppIcon.vue';
 import SearchSuggestionArtwork from './SearchSuggestionArtwork.vue';
+import { usePlaylistsStore } from '../stores/playlists';
 
 defineProps<{ collapsed: boolean }>();
 const auth = useAuthStore();
 const library = useLibraryStore();
+const playlists = usePlaylistsStore();
 const player = usePlayerStore();
 const progress = useListeningProgressStore();
 const tab = ref<'saved' | 'recent'>('recent');
@@ -45,11 +47,12 @@ function resume(row: LibraryRow) {
 
 <template>
   <section class="sidebar-library" :class="{ compact: collapsed }" aria-label="声音馆藏快捷入口">
-    <header><h2><AppIcon name="Library" :size="17" /><span>留在这里的声音</span></h2><RouterLink class="library-create" to="/studio" aria-label="前往创作中心创建专辑" title="创建专辑"><AppIcon name="Plus" :size="16" /></RouterLink></header>
+    <header><h2><AppIcon name="Library" :size="17" /><span>留在这里的声音</span></h2><button class="library-create" :disabled="!playlists.scope" aria-label="创建自定义歌单" title="创建歌单" @click="playlists.chooseCreate"><AppIcon name="Plus" :size="16" /></button></header>
     <div class="library-quick-tabs" role="group" aria-label="馆藏来源"><button type="button" :aria-pressed="tab === 'recent'" aria-label="最近收听" title="最近收听" @click="tab = 'recent'"><AppIcon name="History" :size="14" /><span>最近</span></button><button type="button" :aria-pressed="tab === 'saved'" aria-label="本机收藏" title="本机收藏" @click="tab = 'saved'"><AppIcon name="Heart" :size="14" /><span>收藏</span></button></div>
     <label v-if="!collapsed" class="library-local-search"><AppIcon name="Search" :size="14" /><input v-model="filter" type="search" placeholder="在馆藏中寻找" aria-label="筛选本机馆藏标题或创作者" /><button v-if="filter" type="button" aria-label="清除馆藏筛选" @click="filter = ''"><AppIcon name="X" :size="12" /></button></label>
     <p v-if="!collapsed" class="library-scope">{{ scope }}</p>
     <div class="library-quick-list">
+      <article v-for="list in playlists.playlists.filter(item => !filter.trim() || item.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))" :key="`playlist-${list.id}`"><RouterLink class="library-row-link" :to="{ path: '/library', query: { playlist: list.id } }" :title="`${list.name} · ${playlists.scopeLabel}`"><SearchSuggestionArtwork :cover="list.items[0]?.cover" /><span v-if="!collapsed" class="library-row-copy"><strong>{{ list.name }}</strong><small>自定义歌单 · {{ list.items.length }} 项</small></span></RouterLink></article>
       <article v-for="row in visible" :key="row.key" :class="{ 'is-current': String(player.album?.id) === String(row.album.id) && (!row.chapter || String(player.chapter?.id) === String(row.chapter.id)) }">
         <RouterLink class="library-row-link" :to="row.chapter ? `/track/${row.chapter.id}` : `/album/${row.album.id}`" :title="row.chapter?.title || row.album.title"><SearchSuggestionArtwork :cover="row.album.cover" /><span v-if="!collapsed" class="library-row-copy"><strong>{{ row.chapter?.title || row.album.title }}</strong><small>{{ row.chapter ? `${row.positionLabel || '上次'} ${formatTime(row.position || 0)} · ${row.album.title}` : row.album.creator || '本机收藏' }}</small></span></RouterLink>
         <button v-if="row.chapter && !collapsed" type="button" class="library-row-resume" :disabled="player.loading" :aria-label="`继续收听 ${row.chapter.title}`" title="从保存的位置继续" @click="resume(row)"><AppIcon name="Play" :size="14" /></button>

@@ -2,7 +2,7 @@ import { onScopeDispose, ref, shallowRef } from 'vue';
 
 interface PipApi { requestWindow(options: { width: number; height: number }): Promise<Window> }
 
-export function useMiniPlayer() {
+export function useMiniPlayer(canAutoEnter: () => boolean = () => true) {
   const open = ref(false);
   const target = shallowRef<HTMLElement>();
   const error = ref('');
@@ -22,6 +22,7 @@ export function useMiniPlayer() {
   function returnToTab() { window.focus(); close(); }
   async function show(automatic = false) {
     if (opening || disposed) return;
+    if (automatic && (!document.hidden || !canAutoEnter())) return;
     if (open.value) {
       if (!automatic) { if (pip) pip.focus(); else close(); }
       return;
@@ -33,7 +34,7 @@ export function useMiniPlayer() {
       const api = (window as Window & { documentPictureInPicture?: PipApi }).documentPictureInPicture;
       if (supported && api) {
         const child = await api.requestWindow({ width: 360, height: 496 });
-        if (disposed || request !== generation) { child.close(); return; }
+        if (disposed || request !== generation || automatic && (!document.hidden || !canAutoEnter())) { child.close(); return; }
         pip = child;
         const base = child.document.createElement('base');
         base.href = document.baseURI;
@@ -92,6 +93,10 @@ export function useMiniPlayer() {
     }
     finally { opening = false; }
   }
-  onScopeDispose(() => { disposed = true; close(); });
+  function visibilityChanged() {
+    if (!document.hidden && (open.value || opening)) close();
+  }
+  document.addEventListener('visibilitychange', visibilityChanged);
+  onScopeDispose(() => { disposed = true; document.removeEventListener('visibilitychange', visibilityChanged); close(); });
   return { open, target, show, close, returnToTab, error, supported };
 }

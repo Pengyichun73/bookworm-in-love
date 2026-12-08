@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { usePlayerStore } from '../stores/player';
-import { useLibraryStore } from '../stores/library';
+import { usePlaylistsStore } from '../stores/playlists';
 import { formatTime } from '../utils/storage';
 import AppIcon from './AppIcon.vue';
 import TranscriptPanel from './TranscriptPanel.vue';
@@ -23,7 +23,7 @@ import { useOverlay, useOverlayHostStyle } from '../composables/useOverlay';
 import OverlayBackdrop from './OverlayBackdrop.vue';
 
 const player = usePlayerStore();
-const library = useLibraryStore();
+const playlists = usePlaylistsStore();
 const playerRoot = ref<HTMLElement>();
 const playerOverlayStyle = useOverlayHostStyle(() => playerRoot.value);
 const { image, ready, failed, reveal, fail } = useImageReveal(() => player.album?.cover);
@@ -45,7 +45,7 @@ onMounted(() => { restartTime(); document.addEventListener('visibilitychange', r
 onBeforeUnmount(() => { cancelAnimationFrame(timeFrame); document.removeEventListener('visibilitychange', restartTime); });
 const identityKey = computed(() => `${player.album?.id ?? ''}:${player.chapter?.id ?? ''}`);
 const hasTrack = computed(() => Boolean(player.album && player.chapter));
-const isSaved = computed(() => Boolean(player.album && library.saved.some(item => item.id === player.album?.id)));
+const isSaved = computed(() => Boolean(player.album && playlists.contains(player.album, player.chapter)));
 const progressScale = computed(() => Number.isFinite(player.duration) && player.duration > 0 && Number.isFinite(displayPosition.value) ? Math.min(1, Math.max(0, displayPosition.value / player.duration)) : 0);
 const formatVolume = (value: number) => `${Math.round(value * 100)}%`;
 const queueClose = ref<HTMLButtonElement>();
@@ -62,7 +62,7 @@ watch(identityKey, () => { positionPreview.value = null; }, { flush: 'sync' });
         <span v-else class="playing-cover empty-cover"><AppIcon name="BookOpen" :size="25" /></span>
         <div class="playing-copy"><RouterLink v-if="player.chapter" class="playing-title-link" :to="`/track/${player.chapter.id}`"><strong>{{ player.chapter.title }}</strong></RouterLink><strong v-else>{{ player.restoring ? '正在找回上次的声音…' : '让好故事，在耳边发生。' }}</strong><span><RouterLink v-if="player.album" :to="`/album/${player.album.id}`">{{ player.album.title }}</RouterLink>{{ player.album ? ` · ${player.album.demo ? '演示音频' : player.album.creator || '查看专辑'}` : player.recoveryMessage || '选一本喜欢的书，开始你的声音旅程' }}</span><small v-if="player.restoredPending" class="player-restored" :title="player.recoveryMessage"><AppIcon name="History" :size="10" />已恢复 {{ formatTime(player.position) }} · 点击继续</small></div>
       </div></Transition>
-      <button v-if="player.album" class="icon-button player-favorite" :class="{ active: isSaved }" :aria-pressed="isSaved" :aria-label="isSaved ? '从本地书架移除当前专辑' : '收藏当前专辑到本地书架'" :title="isSaved ? '已收藏到本地书架' : '收藏当前专辑到本地书架'" @click="library.toggleSaved(player.album)"><AppIcon name="Heart" :size="19" /></button>
+      <button v-if="player.album" class="icon-button player-favorite" :class="{ active: isSaved }" :aria-label="isSaved ? '管理当前声音的收藏歌单' : '选择歌单收藏当前声音'" :title="isSaved ? '已加入歌单 · 点击管理' : '收藏当前声音到歌单'" @click="playlists.choose(player.album, player.chapter)"><AppIcon name="Heart" :size="19" /></button>
       <TranscriptPanel follow-playback trigger-label="详情" />
       <MiniPlayer />
       <RouterLink v-if="player.chapter" class="icon-button track-expand-link" :to="`/track/${player.chapter.id}`" aria-label="打开声音播放页" title="打开声音播放页"><AppIcon name="ArrowUpRight" :size="18" /></RouterLink>
@@ -82,14 +82,15 @@ watch(identityKey, () => { positionPreview.value = null; }, { flush: 'sync' });
       <PlaybackHelp />
       <div class="option-chip" :class="{ 'is-active': player.speed !== 1 }"><PlaybackSpeedControl /></div>
       <div class="option-chip" :class="{ 'is-active': player.timerMinutes > 0 || player.timerAtChapterEnd }"><SleepTimerControl /></div>
-      <button class="icon-button" :class="{ active: player.queueOpen }" aria-label="打开播放列表" :aria-expanded="player.queueOpen" @click="player.queueOpen = !player.queueOpen"><AppIcon name="ListMusic" :size="20" /></button>
+      <button class="icon-button" :class="{ active: player.queueOpen }" :aria-label="player.queueOpen ? '收起播放列表' : '打开播放列表'" aria-controls="playback-queue-panel" :aria-expanded="player.queueOpen" @click="player.queueOpen = !player.queueOpen"><AppIcon name="ListMusic" :size="20" /></button>
       <div class="volume-control"><button class="icon-button" :aria-label="player.volume ? '静音' : '恢复音量'" @click="player.setVolume(player.volume ? 0 : 0.7)"><AppIcon :name="player.volume ? 'Volume2' : 'VolumeX'" :size="18" /></button><PlayerSlider label="音量" :value="player.volume" :max="1" :step="0.01" :format-value="formatVolume" commit-on-input @commit="player.setVolume" /></div>
     </div>
     <div class="mobile-play-control"><button class="icon-button" :class="{ active: player.queueOpen }" aria-label="打开移动端播放队列" :aria-expanded="player.queueOpen" @click="player.queueOpen = !player.queueOpen"><AppIcon name="ListMusic" :size="20" /></button><button class="main-play" :disabled="!hasTrack || player.loading" :aria-label="player.playing ? '暂停' : '播放'" @click="player.toggle()"><AppIcon :name="player.loading ? 'LoaderCircle' : player.playing ? 'Pause' : 'Play'" :size="19" :class="{ spin: player.loading }" /></button></div>
     <span v-if="hasTrack" class="mobile-progress-track" aria-hidden="true"><i :style="{ transform: `scaleX(${progressScale})` }" /></span>
   </footer>
+  <Teleport to="body">
   <OverlayBackdrop :visible="player.queueOpen && queueOverlay.modal.value && queueOverlay.blocking.value" :layer="queueOverlay.layer.value" />
-  <Transition name="panel"><aside v-if="player.queueOpen" ref="queuePanel" class="queue-panel" :style="queueOverlay.style.value" role="dialog" :aria-modal="queueOverlay.modal.value || undefined" aria-label="当前播放列表">
+  <Transition name="queue-replace" :duration="320"><div v-if="player.queueOpen" class="queue-stage" :style="queueOverlay.style.value"><aside id="playback-queue-panel" ref="queuePanel" class="queue-panel" role="dialog" :aria-modal="queueOverlay.modal.value || undefined" aria-label="当前播放列表">
     <header><div><span class="eyebrow">LISTENING QUEUE</span><h2>播放列表 <small v-if="player.chapters.length" class="queue-counter" aria-label="当前声音序号与已载入数量">{{ player.chapterIndex + 1 }} / {{ player.chapters.length }} 已载入</small></h2></div><button ref="queueClose" class="icon-button" aria-label="关闭播放列表" @click="player.queueOpen = false"><AppIcon name="X" /></button></header>
     <div class="queue-tools"><div class="option-chip" :class="{ 'is-active': player.speed !== 1 }"><PlaybackSpeedControl /></div><div class="option-chip" :class="{ 'is-active': player.timerMinutes > 0 || player.timerAtChapterEnd }"><SleepTimerControl /></div></div>
     <div class="queue-body"><div class="queue-quick-tools"><SeekControls /><SleepCountdown /></div><p v-if="player.album?.demo" class="soft-note">{{ demoAudioUrl ? '演示音源仅用于播放器体验，并非书籍正文。' : '未配置演示音源，请选择真实音乐。' }}</p>
@@ -98,10 +99,18 @@ watch(identityKey, () => { positionPreview.value = null; }, { flush: 'sync' });
     <ListeningBookmarks v-if="player.album && player.chapter" :album="player.album" :chapter="player.chapter" />
     <PlaybackQueue />
     </div>
-  </aside></Transition>
+  </aside></div></Transition>
+  </Teleport>
 </template>
 
 <style scoped>
+.queue-stage{position:fixed;top:var(--listening-panel-top);right:8px;bottom:var(--listening-panel-bottom);width:var(--now-playing-width,370px);overflow:hidden;border-radius:var(--radius-panel);pointer-events:none}
+.queue-stage>.queue-panel{position:absolute;inset:0;width:100%;height:100%;max-height:none;margin:0;min-height:0;border-color:var(--line-soft);border-radius:inherit;pointer-events:auto;box-shadow:none;transform:translate3d(0,0,0)}
+.queue-replace-enter-active>.queue-panel,.queue-replace-leave-active>.queue-panel{transition:transform 320ms cubic-bezier(.4,0,.2,1);will-change:transform}
+.queue-replace-enter-from>.queue-panel,.queue-replace-leave-to>.queue-panel{transform:translate3d(0,100%,0)}
+.queue-replace-leave-active>.queue-panel{pointer-events:none}
+@media(max-width:720px){.queue-stage{top:8px;left:8px;right:8px;bottom:calc(132px + env(safe-area-inset-bottom));width:auto}}
+@media(prefers-reduced-motion:reduce){.queue-replace-enter-active>.queue-panel,.queue-replace-leave-active>.queue-panel{transition:none}}
 .player-restored{display:flex;align-items:center;gap:4px;color:var(--primary);font-size:9px;line-height:1.5;margin-top:3px;font-variant-numeric:tabular-nums;animation:resume-arrive 200ms ease}.main-play:active:not(:disabled){transform:scale(.93)}@keyframes resume-arrive{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.player-restored{animation:none}.main-play:active:not(:disabled){transform:none}}@media(max-width:720px){.player-restored{font-size:8px;margin-top:1px}}
 .timeline-total{display:flex;flex-direction:column;align-items:center;gap:1px;line-height:1.2}
 .queue-quick-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}

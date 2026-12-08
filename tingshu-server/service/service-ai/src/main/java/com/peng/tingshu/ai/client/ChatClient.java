@@ -87,6 +87,9 @@ public class ChatClient {
             JSONObject message = choices.getJSONObject(0).getJSONObject("message");
             return message == null ? null : message.getString("content");
         } catch (Exception e) {
+            AiExecution execution = AiExecution.current();
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (execution != null) execution.check();
             log.warn("模型网关调用失败", e);
             return null;
         } finally {
@@ -171,6 +174,9 @@ public class ChatClient {
             }
         } catch (Exception failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (failure instanceof java.util.concurrent.CancellationException || failure instanceof InterruptedException || execution != null && execution.isCancelled()) {
+                throw new java.util.concurrent.CancellationException("AI request cancelled");
+            }
             throw new IllegalStateException("Streaming generation incomplete", failure);
         } finally {
             responseFuture.cancel(true);

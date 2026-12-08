@@ -65,4 +65,4 @@ spring:
         - id: service-ai
           uri: lb://service-ai
           predicates:
-            - Path=/api/ai/chat,/api/ai/chat/stream,/api/ai/feedback
+            - Path=/api/ai/chat,/api/ai/chat/stream,/api/ai/chat/cancel,/api/ai/sessions,/api/ai/sessions/**,/api/ai/feedback
