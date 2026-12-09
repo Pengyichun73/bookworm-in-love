@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AiPageHelpButton from './ai/AiPageHelpButton.vue';
 import { computed } from 'vue';
 import { TRACK_UPLOAD_STATUS_LABEL } from '../composables/useTrackUploadQueue';
 import type { TrackUploadTask } from '../composables/useTrackUploadQueue';
@@ -18,9 +19,15 @@ const emit = defineEmits<{
   remove: [id: string]; clear: []; inspect: [albumId: number];
   check: [id: string]; cancelCheck: [];
   rename: [id: string, title: string];
+  attach: [id: string, file: File];
 }>();
 const clearable = computed(() => props.tasks.some(task => !task.controller && task.id !== props.checkingId && ['saved', 'cancelled'].includes(task.status)));
 function uploaded(task: TrackUploadTask) { return Boolean(task.mediaFileId); }
+function attach(event: Event, id: string) {
+  const input = event.target as HTMLInputElement;
+  if (input.files?.[0]) emit('attach', id, input.files[0]);
+  input.value = '';
+}
 function rename(event: Event, task: TrackUploadTask) {
   const input = event.target as HTMLInputElement;
   const value = input.value.trim();
@@ -36,11 +43,13 @@ function rename(event: Event, task: TrackUploadTask) {
     <p class="upload-tasks-note">上传任务结束后可手动核对保存与质量；单次最多读取 100 条本人声音、60 秒后停止。核对中暂停启动上传，读取未完成时不宣称没有重名或没有保存。</p>
     <ol class="upload-task-list">
       <li v-for="task in tasks" :key="task.id" class="upload-task" :class="[`is-${task.status}`]" :aria-busy="Boolean(task.controller)">
-        <div class="upload-task-top"><AppIcon :name="task.status === 'saved' ? 'Check' : task.status === 'review' || task.status === 'failed' ? 'CircleAlert' : 'AudioLines'" :size="20" /><div class="upload-task-title"><h3>{{ task.input.title }}</h3><p>{{ task.input.file.name }} · {{ (task.input.file.size / 1024 / 1024).toFixed(2) }} MB · 专辑 #{{ task.input.albumId }} · {{ task.input.isOpen === '1' ? '公开' : '不公开' }}</p></div><span class="upload-task-status">{{ task.status === 'uploaded' ? '已上传 · 等待保存' : TRACK_UPLOAD_STATUS_LABEL[task.status] }}</span></div>
-        <label v-if="task.status === 'queued' && !task.controller && !task.mediaFileId" class="upload-rename">章节名称<input :value="task.input.title" maxlength="100" :disabled="disabled" :aria-label="`修改待上传章节名称：${task.input.file.name}`" @input="($event.target as HTMLInputElement).setCustomValidity('')" @change="rename($event, task)" /></label>
+        <div class="upload-task-top"><AppIcon :name="task.status === 'saved' ? 'Check' : task.status === 'review' || task.status === 'failed' ? 'CircleAlert' : 'AudioLines'" :size="20" /><div class="upload-task-title"><h3>{{ task.input.title }}</h3><p>{{ task.fileName }} · {{ (task.fileSize / 1024 / 1024).toFixed(2) }} MB · 专辑 #{{ task.input.albumId }} · {{ task.input.isOpen === '1' ? '公开' : '不公开' }}</p></div><span class="upload-task-status">{{ task.status === 'uploaded' ? '已上传 · 等待保存' : TRACK_UPLOAD_STATUS_LABEL[task.status] }}</span></div>
+        <label v-if="!task.input.file && !task.mediaFileId && task.status === 'cancelled'">重新选择原文件<input type="file" :disabled="disabled" @change="attach($event, task.id)" /></label>
+        <label v-if="task.status === 'queued' && !task.controller && !task.mediaFileId" class="upload-rename">章节名称<input :value="task.input.title" maxlength="100" :disabled="disabled" :aria-label="`修改待上传章节名称：${task.fileName}`" @input="($event.target as HTMLInputElement).setCustomValidity('')" @change="rename($event, task)" /></label>
         <div class="upload-phase-progress" role="progressbar" aria-label="媒资上传与声音保存两个流程步骤，不是字节百分比" :aria-valuemin="0" :aria-valuemax="2" :aria-valuenow="Number(uploaded(task)) + Number(task.status === 'saved')"><span :style="{ transform: `scaleX(${(Number(uploaded(task)) + Number(task.status === 'saved')) / 2})` }"></span></div>
         <div class="upload-task-stages" :aria-label="`上传：${uploaded(task) ? '已确认' : '未确认'}，保存：${task.status === 'saved' ? '已确认' : '未确认'}`"><span :class="{ done: uploaded(task) }"><AppIcon :name="uploaded(task) ? 'Check' : 'Upload'" :size="13" />媒资{{ uploaded(task) ? '已上传' : '待上传' }}</span><i aria-hidden="true"></i><span :class="{ done: task.status === 'saved' }"><AppIcon :name="task.status === 'saved' ? 'Check' : 'BookOpen'" :size="13" />声音{{ task.status === 'saved' ? `已保存 #${task.trackId}` : '未确认保存' }}</span></div>
         <p v-if="task.error" class="upload-task-error" role="status">{{ task.error }}</p>
+        <AiPageHelpButton v-if="['failed', 'review', 'cancelled'].includes(task.status)" label="解释上传状态" :topic="{ kind: 'upload', title: task.input.title, status: task.status, hasMedia: !!task.mediaFileId, trackId: task.trackId, inspection: task.inspection?.result?.summary }" :inspect="task.status === 'review' && !disabled && !activeCount && !checkingId ? () => emit('check', task.id) : undefined" />
         <p v-if="task.mediaFileId && task.status !== 'saved'" class="upload-task-media">已返回媒体编号：{{ task.mediaFileId }}</p>
         <div class="upload-task-actions"><button v-if="task.controller || task.status === 'queued'" type="button" class="text-link" :disabled="Boolean(task.controller?.signal.aborted)" @click="$emit('cancel', task.id)">{{ task.controller?.signal.aborted ? '正在取消…' : '取消本项' }}</button><button v-if="!task.controller && ['failed', 'cancelled'].includes(task.status)" type="button" class="secondary-button" :disabled="disabled || Boolean(checkingId)" @click="$emit('retry', task.id)">{{ task.mediaFileId ? '复用媒资继续保存' : '重试上传本项' }}</button><button v-if="task.status === 'review' || task.status === 'saved'" type="button" class="text-link" :disabled="disabled" @click="$emit('inspect', task.input.albumId)">查看所属专辑声音</button><RouterLink v-if="task.status === 'saved' && task.trackId" class="text-link" :to="`/track/${task.trackId}`">打开声音<AppIcon name="ArrowUpRight" :size="13" /></RouterLink><button v-if="!task.controller && !['review', 'saved'].includes(task.status)" type="button" class="text-link" @click="$emit('remove', task.id)">移除本页任务</button></div>
         <div v-if="!task.controller && ['review', 'saved'].includes(task.status)" class="upload-task-actions"><button type="button" class="secondary-button" :disabled="disabled || Boolean(activeCount) || Boolean(checkingId)" @click="$emit('check', task.id)"><AppIcon name="ShieldCheck" :size="14" />{{ task.inspection ? '重新核对保存与质量' : '核对保存与质量' }}</button><button v-if="checkingId === task.id" type="button" class="text-link" @click="$emit('cancelCheck')">停止核对</button></div>

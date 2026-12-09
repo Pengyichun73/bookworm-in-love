@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { order } from '../api';
 import type { BalanceSummary, OrderInterface } from '../api/order/interfaces';
 import { isDemoMode } from '../config';
@@ -9,6 +9,7 @@ import AppIcon from '../components/AppIcon.vue';
 import ContentSkeleton from '../components/ContentSkeleton.vue';
 
 const route = useRoute();
+const router = useRouter();
 const auth = useAuthStore();
 const quote = ref<OrderInterface | null>(null);
 const balance = ref<BalanceSummary | null>(null);
@@ -16,7 +17,6 @@ const busy = ref(false);
 const error = ref('');
 const orderNo = ref('');
 const fulfillment = ref('');
-let timer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 const insufficient = computed(() => balance.value && quote.value && !balance.value.unlimited && Number(balance.value.availableAmount) < Number(quote.value.orderAmount));
 const money = (value: number | string) => Number(value).toFixed(2);
@@ -24,7 +24,7 @@ const returnAlbum = computed(() => /^\d+$/.test(String(route.query.albumId || ''
 
 async function load() {
   const current = ++generation;
-  clearTimeout(timer);
+  busy.value = false;
   quote.value = null; balance.value = null; error.value = ''; orderNo.value = ''; fulfillment.value = '';
   if (isDemoMode || !auth.isAuthenticated) return;
   const itemType = String(route.query.itemType || '');
@@ -42,17 +42,6 @@ async function load() {
   finally { if (generation === current) busy.value = false; }
 }
 
-async function refreshStatus(current = generation) {
-  try {
-    const response = await order.getBalanceStatus(orderNo.value);
-    if (current !== generation) return;
-    fulfillment.value = response.data.fulfillmentStatus || 'pending';
-    error.value = '';
-    if (fulfillment.value === 'completed') { await auth.initialize(); return; }
-  } catch { if (current === generation) error.value = '已提交支付，状态查询暂不可用。请勿重新购买，可到我的订单查看。'; }
-  if (current === generation) timer = setTimeout(() => void refreshStatus(current), 4000);
-}
-
 async function pay() {
   if (!quote.value || busy.value || insufficient.value || orderNo.value) return;
   const current = generation;
@@ -62,13 +51,12 @@ async function pay() {
     if (current !== generation) return;
     orderNo.value = String(response.data.orderNo);
     fulfillment.value = response.data.fulfillmentStatus || 'pending';
-    try { balance.value = (await order.getBalanceSummary()).data; } catch { }
-    if (current === generation) await refreshStatus(current);
-  } catch (failure) { error.value = failure instanceof Error ? failure.message : '支付未完成，可使用同一结算单重试'; }
-  finally { busy.value = false; }
+    await router.replace(`/orders/${encodeURIComponent(orderNo.value)}`);
+  } catch (failure) { if (current === generation) error.value = failure instanceof Error ? failure.message : '支付结果待核对，可到我的订单查看'; }
+  finally { if (current === generation) busy.value = false; }
 }
-watch([() => route.fullPath, () => auth.isAuthenticated], () => void load(), { immediate: true });
-onBeforeUnmount(() => { generation++; clearTimeout(timer); });
+watch([() => route.fullPath, () => auth.isAuthenticated, () => auth.profile?.id], () => void load(), { immediate: true, flush: 'sync' });
+onBeforeUnmount(() => { generation++; });
 </script>
 
 <template>

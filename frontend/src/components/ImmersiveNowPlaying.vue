@@ -72,6 +72,7 @@ const subtitleTrackId = computed(() => props.open && permitted.value ? trackId.v
 const { transcript, loading: transcriptLoading, error: transcriptError } = usePublishedTranscript(subtitleTrackId, () => auth.token);
 const cues = computed(() => permitted.value && transcript.value?.trackId === trackId.value && transcript.value.available !== false ? transcript.value.cues || [] : []);
 const nextChapter = computed(() => player.chapters[player.chapterIndex + 1] || null);
+const nextAlbum = computed(() => player.queueEntries[player.chapterIndex + 1]?.album ?? player.album);
 const displayPosition = computed(() => positionPreview.value ?? player.position);
 const subtitleStatus = computed(() => contextLoading.value || transcriptLoading.value ? '正在核对字幕来源…' : contextError.value || transcriptError.value ? '字幕暂时没有抵达，可稍后重试或切回封面。' : !permitted.value && trackId.value ? '当前收听资格尚未确认，字幕暂不展示。' : '当前声音暂无已审核同步字幕');
 const backdropStyle = computed(() => ({ ...overlay.style.value, '--imm-accent': palette.value.accent, '--imm-base': palette.value.base, '--imm-edge': palette.value.edge }));
@@ -228,7 +229,7 @@ onBeforeUnmount(() => { disposed = true; contextVersion++; controller?.abort(); 
         <div class="imm-info-cards" :inert="idle">
           <article class="imm-card"><h3>关于创作者</h3><p class="imm-card-title">{{ player.album?.creator || '公开创作者' }}</p><p>{{ artistDescription || '创作者暂未补充公开简介。' }}</p></article>
           <article class="imm-card"><h3>提供者与来源</h3><dl class="imm-credits"><div><dt>平台创作者</dt><dd>{{ player.album?.creator || '—' }}</dd></div><div><dt>所属专辑</dt><dd>{{ player.album?.title || '—' }}</dd></div><div><dt>字幕状态</dt><dd>{{ cues.length ? '已审核同步字幕' : contextLoading || transcriptLoading ? '读取中' : '暂无可用同步字幕' }}</dd></div></dl><p v-if="transcript?.sourceName && cues.length">字幕来源：{{ transcript.sourceName }}</p></article>
-          <article v-if="nextChapter" class="imm-card imm-card-wide"><h3>队列中的下一首</h3><div class="imm-next-row"><div><strong>{{ nextChapter.title }}</strong><small>{{ player.album?.creator || player.album?.title }} · {{ formatTime(nextChapter.duration || 0) }}</small></div><button type="button" class="imm-next-btn" :disabled="player.loading" @click.stop="player.skip(1); scheduleIdle()">切换播放</button></div></article>
+          <article v-if="nextChapter" class="imm-card imm-card-wide"><h3>队列中的下一首</h3><div class="imm-next-row"><div><strong>{{ nextChapter.title }}</strong><small>{{ nextAlbum?.creator || nextAlbum?.title }} · {{ formatTime(nextChapter.duration || 0) }}</small></div><button type="button" class="imm-next-btn" :disabled="player.loading" @click.stop="player.skip(1); scheduleIdle()">切换播放</button></div></article>
         </div>
       </div>
       <div class="imm-idle-caption" aria-hidden="true"><strong>{{ player.chapter?.title || player.album?.title || '未在播放' }}</strong><span>{{ player.album?.creator || '' }}</span></div>

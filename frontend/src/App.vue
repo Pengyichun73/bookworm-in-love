@@ -156,6 +156,11 @@ function handleKey(event: KeyboardEvent) {
   }
 }
 
+watch(() => route.path, () => {
+  if (document.activeElement?.closest('.mobile-navigation, .sidebar .nav-item')) {
+    void nextTick(() => mainContent.value?.focus({ preventScroll: true }));
+  }
+});
 watch(() => route.fullPath, () => {
   document.title = `${String(route.meta.title || '发现')} · 恋上听书`;
   closeSuggestions();
@@ -216,7 +221,7 @@ async function copyNoticeTrace() {
     <RouterLink class="home-button" to="/" aria-label="返回发现首页" title="首页"><AppIcon name="House" :size="23" /></RouterLink>
     <div class="history-controls"><button class="icon-button" aria-label="后退" @click="router.back()"><AppIcon name="ArrowLeft" :size="16" /></button><button class="icon-button" aria-label="前进" @click="router.forward()"><AppIcon name="ArrowRight" :size="16" /></button></div>
     <form ref="searchBox" class="global-search" role="search" @submit.prevent="searchContent" @focusout="leaveSearch">
-      <AppIcon name="Search" :size="18" /><input ref="searchInput" v-model="query" role="combobox" aria-label="搜索专辑或创作者" placeholder="搜索专辑或创作者…" aria-autocomplete="list" aria-controls="search-suggestions" :aria-expanded="suggestionsOpen" :aria-activedescendant="suggestionsOpen && suggestionIndex >= 0 ? `search-suggestion-${suggestionIndex}` : undefined" autocomplete="off" @focus="focusSearch" @input="searchFocused = true" @keydown="searchKey" @compositionstart="composing = true; scheduleSuggestions()" @compositionend="composing = false; scheduleSuggestions()" /><button type="submit" class="search-submit" aria-label="搜索专辑或创作者">搜索</button>
+      <AppIcon name="Search" :size="18" /><input ref="searchInput" v-model="query" role="combobox" aria-label="搜索声音、专辑或创作者" placeholder="搜索声音、专辑或创作者…" aria-autocomplete="list" aria-controls="search-suggestions" :aria-expanded="suggestionsOpen" :aria-activedescendant="suggestionIndex >= 0 && suggestionsOpen ? `search-suggestion-${suggestionIndex}` : undefined" autocomplete="off" @focus="focusSearch" @input="searchFocused = true" @keydown="searchKey" @compositionstart="composing = true; scheduleSuggestions()" @compositionend="composing = false; scheduleSuggestions()" /><button type="submit" class="search-submit" aria-label="搜索声音、专辑或创作者">搜索</button>
       <div v-if="suggestionsOpen" class="search-options">
         <p v-if="suggestionsLoading" role="status">正在读取搜索建议…</p>
         <p v-else-if="suggestionsError" role="status">{{ suggestionsError }}</p>

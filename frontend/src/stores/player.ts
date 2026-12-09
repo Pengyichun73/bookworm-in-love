@@ -14,6 +14,8 @@ import { usePlaybackProgress } from '../composables/usePlaybackProgress';
 import { useSleepTimer } from '../composables/useSleepTimer';
 import { isPlaybackSpeed, playbackSpeeds, seekBackwardSeconds, seekForwardSeconds, smartRewindSeconds } from '../utils/playback';
 import type { PlaybackQueueEntry } from '../utils/playbackQueue';
+import type { shelfReader } from '../utils/shelfPreview';
+import type { PreviewEntry } from './previewReel';
 import { inspectSpectrumCapability } from '../utils/spectrumCapability';
 import { useListeningActivity } from '../composables/useListeningActivity';
 
@@ -72,6 +74,7 @@ export const usePlayerStore = defineStore('player', () => {
   const excludedQueueTracks = new Set<string>();
   let queueEntrySequence = 0;
   let queuePageController: AbortController | undefined;
+  const shelfContinuation = ref<ReturnType<typeof shelfReader> | null>(null);
   const currentQueueEntryId = computed(() => queueEntries.value[chapterIndex.value]?.entryId || '');
   const pendingQueueCount = computed(() => Math.max(0, queueEntries.value.length - chapterIndex.value - 1));
   const canEditQueue = computed(() => Boolean(chapter.value && !loading.value && !queuePageLoading.value));
@@ -165,6 +168,7 @@ export const usePlayerStore = defineStore('player', () => {
     audio.load();
     playing.value = false;
     album.value = null;
+    shelfContinuation.value = null;
     queueEntries.value = [];
     chapterIndex.value = 0;
     position.value = 0;
@@ -241,7 +245,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (sleep.checkDeadline() || sleep.expired.value) return;
     if (sleep.checkChapterEnd(String(chapter.value?.id))) return;
     pausedResume = null;
-    if (pendingQueueCount.value > 0 || (queueContinuationEnabled.value && queuePaging.value && queuePaging.value.lastPage < queuePaging.value.pages)) void skip(1, true);
+    if (pendingQueueCount.value > 0 || (queueContinuationEnabled.value && (shelfContinuation.value || queuePaging.value && queuePaging.value.lastPage < queuePaging.value.pages))) void skip(1, true);
   }
 
   function prepareMedia() {
@@ -307,13 +311,13 @@ export const usePlayerStore = defineStore('player', () => {
   audio.addEventListener('ended', handlePlaybackEnd);
   audio.addEventListener('error', () => { if (!currentSource() || !audio.error || loading.value && resumeVersion !== playVersion) return; loading.value = false; playing.value = false; library.notify('音频暂时无法加载，请稍后再试。'); });
 
-  async function playAlbum(nextAlbum: ListeningAlbum, nextChapters: ListeningChapter[], index = 0, paging?: { page: number; pageSize: number; pages: number }, automatic = false) {
+  async function playAlbum(nextAlbum: ListeningAlbum, nextChapters: ListeningChapter[], index = 0, paging?: { page: number; pageSize: number; pages: number }, automatic = false, shelf?: { entries: PreviewEntry[]; next: ReturnType<typeof shelfReader> | null }) {
     prepareMedia();
     if (nextAlbum.demo && !demoAudioUrl) { library.notify('旧示例音源已停用，请从发现页选择真实音乐。'); return; }
     const nextChapter = nextChapters[index];
     if (!nextChapter) { library.notify('这张专辑暂时没有可播放的章节。'); return; }
     if (!allowPlayback(automatic)) return;
-    if (!restoredPending.value && album.value?.id === nextAlbum.id && chapter.value?.id === nextChapter.id) {
+    if (!shelf && !restoredPending.value && album.value?.id === nextAlbum.id && chapter.value?.id === nextChapter.id) {
       if (nextChapter.resumePosition !== undefined && Number.isFinite(nextChapter.resumePosition) && nextChapter.resumePosition >= 0) {
         seek(nextChapter.resumePosition);
         if (!playing.value) await toggle();
@@ -364,7 +368,8 @@ export const usePlayerStore = defineStore('player', () => {
         queuePaging.value = paging ? { firstPage: paging.page, lastPage: paging.page, pageSize: paging.pageSize, pages: paging.pages } : null;
         queueContinuationEnabled.value = true;
         excludedQueueTracks.clear();
-        queueEntries.value = nextChapters.map(item => makeQueueEntry(item, paging ? 'page' : 'selection', paging?.page));
+        shelfContinuation.value = shelf?.next ?? null;
+        queueEntries.value = nextChapters.map((item, offset) => ({ ...makeQueueEntry(item, paging ? 'page' : 'selection', paging?.page), album: shelf?.entries[offset]?.album ?? nextAlbum }));
       }
       chapterIndex.value = index;
       position.value = 0;
@@ -550,6 +555,9 @@ export const usePlayerStore = defineStore('player', () => {
     const request = beginRequest();
     const queue = queuePaging.value;
     const needsPage = direction > 0 ? chapterIndex.value + direction >= chapters.value.length : chapterIndex.value + direction < 0;
+    while (direction > 0 && !pendingQueueCount.value && shelfContinuation.value && queueContinuationEnabled.value) {
+      if (!await loadShelfPage() || !currentRequest(request)) return;
+    }
     const targetPage = queue ? direction > 0 ? queue.lastPage + 1 : queue.firstPage - 1 : 0;
     if (needsPage && direction > 0 && queue && !queueContinuationEnabled.value) { library.notify('待播已清空；如需继续后续页，请先在队列中恢复分页加载。'); return; }
     if (needsPage && queue && targetPage >= 1 && targetPage <= queue.pages) {
@@ -588,7 +596,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (!currentRequest(request) || !album.value || sleep.checkDeadline() || sleep.expired.value) return;
     const nextIndex = chapterIndex.value + direction;
     if (nextIndex < 0 || nextIndex >= chapters.value.length) { library.notify(direction < 0 ? '已经是第一章了' : '已经是最后一章了'); return; }
-    await playAlbum(album.value, chapters.value, nextIndex, undefined, automatic);
+    await playAlbum(queueEntries.value[nextIndex]?.album ?? album.value, chapters.value, nextIndex, undefined, automatic);
   }
 
   function seek(seconds: number) {
@@ -749,7 +757,7 @@ export const usePlayerStore = defineStore('player', () => {
     return true;
   }
   function resumeQueueContinuation() {
-    if (!canEditQueue.value || !queuePaging.value) return;
+    if (!canEditQueue.value || !(queuePaging.value || shelfContinuation.value)) return;
     queueContinuationEnabled.value = true;
     queueEdited();
     library.notify('已恢复未载入后续页的加载；可点击下一章继续。已移除的声音仍不自动加回。');
@@ -758,18 +766,39 @@ export const usePlayerStore = defineStore('player', () => {
     if (!album.value || loading.value || queuePageLoading.value) return;
     const index = queueEntries.value.findIndex(entry => entry.entryId === entryId);
     if (index < 0 || queueEntries.value[index]?.chapter.locked) return;
-    await playAlbum(album.value, chapters.value, index);
+    await playAlbum(queueEntries.value[index]?.album ?? album.value, chapters.value, index);
+  }
+  async function loadShelfPage() {
+    const next = shelfContinuation.value;
+    if (!next || queuePageLoading.value || !queueContinuationEnabled.value) return;
+    const controller = new AbortController();
+    queuePageController = controller;
+    queuePageLoading.value = true;
+    try {
+      const batch = await next(controller.signal);
+      if (controller.signal.aborted || next !== shelfContinuation.value) return;
+      const known = new Set(chapters.value.map(item => String(item.id)));
+      for (const item of batch.entries) {
+        if (!known.has(String(item.chapter.id)) && !excludedQueueTracks.has(String(item.chapter.id))) queueEntries.value.push({ ...makeQueueEntry(item.chapter, 'selection'), album: item.album });
+      }
+      if (!batch.more) shelfContinuation.value = null;
+      return true;
+    } catch (failure) {
+      if (!controller.signal.aborted) library.notify(failure instanceof Error ? failure.message : '书架读取失败，可重新读取');
+    } finally {
+      if (queuePageController === controller) { queuePageController = undefined; queuePageLoading.value = false; }
+    }
   }
   function enqueue(nextAlbum: ListeningAlbum, nextChapter: ListeningChapter) {
     if (loading.value || queuePageLoading.value) { library.notify('正在切换声音或读取队列，请稍后再添加。'); return; }
     if (nextChapter.locked) { library.notify('请先解锁这段声音。'); return; }
-    if (!album.value || String(album.value.id) !== String(nextAlbum.id)) { library.notify('当前队列按专辑管理，请先播放该专辑再添加声音。'); return; }
+    if (!album.value) { library.notify('请先开始播放，再添加待播声音。'); return; }
     if (chapters.value.some(item => String(item.id) === String(nextChapter.id))) { library.notify('这段声音已在当前队列中。'); return; }
     if (queuePaging.value) { library.notify('分页队列会按专辑顺序自动加载，请从目录直接选择这段声音。'); return; }
-    queueEntries.value = [...queueEntries.value, makeQueueEntry(nextChapter, 'manual')];
+    queueEntries.value = [...queueEntries.value, { ...makeQueueEntry(nextChapter, 'manual'), album: nextAlbum }];
     excludedQueueTracks.delete(String(nextChapter.id));
     queueEdited();
-    library.notify('已加入当前专辑的播放队列');
+    library.notify('已加入播放队列');
   }
 
   watch([() => auth.ready, () => auth.token, () => auth.profile?.id, () => auth.sessionRevision], () => { void restoreLatestPaused(); }, { immediate: true, flush: 'post' });
@@ -778,7 +807,7 @@ export const usePlayerStore = defineStore('player', () => {
     listeningActivityStatus: listeningActivity.status,
     spectrumCapability,
     queueEntries, currentQueueEntryId, pendingQueueCount, canEditQueue, queueSource, queuePageLoading, queueRevision: queueVersion,
-    movePendingEntry, reorderPendingEntry, removePendingEntry, clearPendingQueue, resumeQueueContinuation, playQueueEntry,
+    movePendingEntry, reorderPendingEntry, removePendingEntry, clearPendingQueue, resumeQueueContinuation, playQueueEntry, loadShelfPage, hasShelfContinuation: computed(() => !!shelfContinuation.value), queueContinuationEnabled,
     smartResumeEnabled, setSmartResume, timerAtChapterEnd, setChapterEndTimer,
     defaultSpeed, hasAlbumSpeed, speedForAlbum, setDefaultSpeed, rememberAlbumSpeed,
     localProgressStatus: progress.localStatus, cloudProgressStatus: progress.cloudStatus, pendingProgressCount: progress.pendingCount,

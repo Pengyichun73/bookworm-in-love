@@ -6,6 +6,7 @@ import type { AiChatRequest, AiChatResponse, AiSessionSummary, MediaCard } from 
 import { patchCards, readCards } from '../api/ai/mediaCards';
 import { AiStreamCancelled } from '../api/ai/ai';
 import { useAiPanelResize } from '../composables/useAiPanelResize';
+import { assistantOpen as open, assistantOwnsSidebar, hasTranscriptSidebar } from '../composables/useTranscriptSidebar';
 import { readLocal, saveLocal } from '../utils/storage';
 import { isDemoMode } from '../config';
 import { useContentStore } from '../stores/content';
@@ -21,6 +22,7 @@ import AiEvidenceCards from './ai/AiEvidenceCards.vue';
 import AiCitationList from './ai/AiCitationList.vue';
 import AiQueryDetails from './ai/AiQueryDetails.vue';
 import AiAnswerActions from './ai/AiAnswerActions.vue';
+import { explainTopic, pageHelp, supportPage } from '../composables/usePageSupport';
 
 interface Message {
   key: number;
@@ -45,7 +47,19 @@ const route = useRoute();
 const player = usePlayerStore();
 const auth = useAuthStore();
 const content = useContentStore();
-const open = ref(false);
+const sharedWidth = matchMedia('(max-width: 1280px)');
+function syncSidebar() {
+  assistantOwnsSidebar.value = open.value && sharedWidth.matches;
+  if (assistantOwnsSidebar.value) player.queueOpen = false;
+  document.documentElement.classList.toggle('transcript-sidebar-open', hasTranscriptSidebar() && !assistantOwnsSidebar.value);
+}
+watch(open, visible => {
+  if (visible) syncSidebar();
+  else { pageHelp.value = null; void nextTick(syncSidebar); }
+}, { flush: 'sync' });
+sharedWidth.addEventListener('change', syncSidebar);
+onBeforeUnmount(() => { sharedWidth.removeEventListener('change', syncSidebar); open.value = false; });
+watch(() => player.queueOpen, visible => { if (visible && assistantOwnsSidebar.value) togglePanel(false); }, { flush: 'sync' });
 const input = ref('');
 const sending = ref(false);
 const messages = ref<Message[]>([]);
@@ -54,6 +68,9 @@ const inputEl = ref<HTMLTextAreaElement>();
 const launchEl = ref<HTMLButtonElement>();
 const panelEl = ref<HTMLElement>();
 const panelSize = useAiPanelResize(panelEl);
+const helpBack = ref<HTMLButtonElement>();
+const helpTrigger = ref<HTMLElement>();
+const help = computed(() => pageHelp.value && explainTopic(pageHelp.value.topic.value));
 const historyOpen = ref(false);
 const historyLoading = ref(false);
 const historyError = ref('');
@@ -77,7 +94,7 @@ const sessionItems = computed(() => {
 });
 const currentSending = computed(() => sending.value && activeRequestSession.value === sessionId.value);
 watch(() => panelSize.width.value >= 660, wide => { historyOpen.value = wide; }, { immediate: true });
-const overlay = useOverlay({ open: () => open.value, close: () => { open.value = false; }, panel: () => panelEl.value, trigger: () => launchEl.value, initialFocus: () => inputEl.value, modal: 'mobile', dismissOutside: false });
+const overlay = useOverlay({ open: () => open.value, close: () => togglePanel(false), panel: () => panelEl.value, trigger: () => helpTrigger.value?.isConnected ? helpTrigger.value : launchEl.value, initialFocus: () => helpBack.value || inputEl.value, modal: 'mobile', dismissOutside: false });
 const newSession = (): string => crypto.randomUUID();
 const sessionId = ref(newSession());
 let sequence = 0;
@@ -88,17 +105,20 @@ const feedbackControllers = new Set<AbortController>();
 const followAnswers = ref(true);
 const contentRange = ref<'heard' | 'all'>('heard');
 const manualBoundary = ref('');
-const analysisTrack = computed(() => {
-  const id = /^\/track\/\d+$/.test(route.path) ? Number(route.params.id) : player.album?.demo ? NaN : Number(player.chapter?.id);
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
-});
+const pageKind = computed(() => /^\/(album|track|creator)\/[1-9]\d*$/.exec(route.path)?.[1] || (route.path === '/ranking' ? 'ranking' : ''));
+const playingId = computed(() => !player.album?.demo && Number.isSafeInteger(Number(player.chapter?.id)) && Number(player.chapter?.id) > 0 ? Number(player.chapter!.id) : null);
+const subject = ref<'page' | 'playing' | 'none'>('none');
+function defaultSubject() { subject.value = pageKind.value ? 'page' : playingId.value ? 'playing' : 'none'; }
+watch(() => route.path, defaultSubject, { immediate: true, flush: 'sync' });
+watch(playingId, id => { if (!id && subject.value === 'playing') defaultSubject(); });
+const pageLabel = computed(() => supportPage.value?.value?.path === route.path ? supportPage.value.value.title : String(route.meta.title || '当前页面'));
+const analysisTrack = computed(() => subject.value === 'playing' ? playingId.value : subject.value === 'page' && pageKind.value === 'track' ? Number(route.params.id) : null);
 const analysisPosition = computed(() => analysisTrack.value === Number(player.chapter?.id) && !player.album?.demo
   && Number.isFinite(player.position) && player.position >= 0 ? Math.floor(player.position * 1000) / 1000 : null);
 const analysisNotice = ref('');
 const contentToolsOpen = ref(false);
 const prompts = ['当前排行榜第一个的专辑是什么', '有哪些热门创作者', '最近新增的专辑有哪些', '字幕如何上传'];
 const dimensions = ['playStatNum', 'hotScore', 'subscribeStatNum', 'buyStatNum', 'commentStatNum'];
-const contextLabel = computed(() => /^\/creator\/\d+$/.test(route.path) ? '将参考当前创作者的公开资料' : route.path === '/ranking' ? '将参考当前榜单分类与类型' : /^\/track\/\d+$/.test(route.path) ? '将参考当前声音的公开资料' : /^\/album\/\d+$/.test(route.path) ? '将参考当前专辑的公开资料' : '仅查询公开资料，不读取私人账号数据');
 const statusLabel = { ok: '已取得公开资料', empty: '当前无匹配结果', unavailable: '数据暂不可用', clarification: '需要补充信息' };
 
 function scrollToBottom() { void nextTick(() => { if (listEl.value) listEl.value.scrollTo({ top: listEl.value.scrollHeight, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }); }
@@ -118,8 +138,16 @@ function onScroll() {
 
 function togglePanel(value: boolean) {
   open.value = value;
-  if (value) { unread.value = false; void loadSessions(); anchorTurn(messages.value.filter(item => item.role === 'user').at(-1)?.key); }
+  if (!value) pageHelp.value = null;
+  else helpTrigger.value = undefined;
+  if (value) { unread.value = false; void loadSessions(); }
 }
+watch(pageHelp, entry => {
+  if (!entry) return;
+  helpTrigger.value = entry.trigger; open.value = true;
+  void nextTick(() => helpBack.value?.focus({ preventScroll: true }));
+});
+watch([scope, () => auth.sessionRevision, () => route.fullPath], () => { pageHelp.value = null; }, { flush: 'sync' });
 
 function cancelPending() {
   requestVersion++;
@@ -244,15 +272,12 @@ function requestSession() { return { token: auth.token, refreshToken: localStora
 
 function contextRequest(question: string): AiChatRequest {
   const request: AiChatRequest = { sessionId: sessionId.value, question };
-  if (/^\/creator\/\d+$/.test(route.path)) request.creatorId = Number(route.params.id);
-  const trackPage = /^\/track\/\d+$/.test(route.path);
-  if (trackPage) request.trackId = Number(route.params.id);
-  const albumId = /^\/album\/\d+$/.test(route.path) ? Number(route.params.id) : !player.album?.demo ? Number(player.album?.id) : NaN;
-  if (!trackPage && Number.isSafeInteger(albumId) && albumId > 0) {
-    request.albumId = albumId;
-    if (!player.album?.demo && Number(player.album?.id) === albumId && player.chapter) request.trackId = Number(player.chapter.id);
-  }
-  if (route.path === '/ranking') {
+  if (subject.value === 'playing' && playingId.value) request.trackId = playingId.value;
+  if (subject.value !== 'page') return request;
+  if (pageKind.value === 'creator') request.creatorId = Number(route.params.id);
+  if (pageKind.value === 'track') request.trackId = Number(route.params.id);
+  if (pageKind.value === 'album') request.albumId = Number(route.params.id);
+  if (pageKind.value === 'ranking') {
     const category = Number(route.query.category || content.categoryOptions[0]?.id);
     if (Number.isSafeInteger(category) && category > 0) request.rankingCategoryId = category;
     request.rankingDimension = dimensions.includes(String(route.query.dimension)) ? String(route.query.dimension) : 'playStatNum';
@@ -387,17 +412,18 @@ async function copyAnswer(message: Message) {
   <OverlayBackdrop :visible="open && overlay.modal.value && overlay.blocking.value" :layer="overlay.layer.value" />
   <button ref="launchEl" class="ai-fab" :aria-expanded="open" aria-controls="ai-support-panel" :aria-label="open ? '关闭公开资料助手' : sending ? '助手正在生成，打开查看' : unread ? '助手有新回复，打开查看' : '打开公开资料助手'" @click="togglePanel(!open)"><AppIcon :name="open ? 'X' : 'MessageCircle'" :size="22" /><span v-if="!open && (sending || unread)" class="ai-activity-dot" :class="{ breathing: sending }" aria-hidden="true"></span></button>
   <Transition name="ai-drawer">
-    <section v-if="open" id="ai-support-panel" ref="panelEl" class="ai-panel" :class="{ 'is-resizing': panelSize.dragging.value, 'history-visible': historyOpen }" :style="{ ...overlay.style.value, ...panelSize.style.value }" role="dialog" :aria-modal="overlay.modal.value || undefined" aria-labelledby="ai-support-title">
+    <section v-show="open" id="ai-support-panel" ref="panelEl" class="ai-panel" :inert="!open" :class="{ 'is-resizing': panelSize.dragging.value, 'history-visible': historyOpen }" :style="{ ...overlay.style.value, ...panelSize.style.value }" role="dialog" :aria-modal="overlay.modal.value || undefined" aria-labelledby="ai-support-title">
       <header class="ai-header">
         <span class="ai-mark"><AppIcon name="MessageCircle" :size="20" /></span>
-        <div class="ai-heading"><strong id="ai-support-title">公开资料助手</strong><small>排行榜 · 专辑资料 · 审核知识</small></div>
+        <div class="ai-heading"><strong id="ai-support-title">{{ help ? '页面状态助手' : '公开资料助手' }}</strong><small>{{ help ? help.source : '排行榜 · 专辑资料 · 审核知识' }}</small></div>
         <div class="ai-size-presets" role="group" aria-label="助手窗口宽度"><span class="ai-size-pill" :style="{ transform: `translateX(${panelSize.width.value < 500 ? 0 : panelSize.width.value < 660 ? 100 : 200}%)` }" aria-hidden="true"></span><button v-for="preset in [{ label: '紧凑', value: 440 }, { label: '标准', value: 560 }, { label: '宽敞', value: 760 }]" :key="preset.value" type="button" :aria-pressed="preset.value === 440 ? panelSize.width.value < 500 : preset.value === 560 ? panelSize.width.value >= 500 && panelSize.width.value < 660 : panelSize.width.value >= 660" @click="panelSize.preset(preset.value)">{{ preset.label }}</button></div>
-        <button class="icon-button" :aria-expanded="historyOpen" aria-controls="ai-session-history" aria-label="显示或收起历史会话" @click="historyOpen = !historyOpen"><AppIcon name="History" :size="18" /></button>
-        <button class="icon-button" aria-label="新对话" title="新对话" :disabled="!messages.length" @click="reset"><AppIcon name="Plus" :size="18" /></button>
+        <button v-if="!help" class="icon-button" :aria-expanded="historyOpen" aria-controls="ai-session-history" aria-label="显示或收起历史会话" @click="historyOpen = !historyOpen"><AppIcon name="History" :size="18" /></button>
+        <button v-if="!help" class="icon-button" aria-label="新对话" title="新对话" :disabled="!messages.length" @click="reset"><AppIcon name="Plus" :size="18" /></button>
         <button class="icon-button" aria-label="关闭助手" @click="togglePanel(false)"><AppIcon name="X" :size="18" /></button>
       </header>
       <output v-if="panelSize.dragging.value" class="ai-size-hud" aria-live="off">{{ Math.round(panelSize.width.value) }} × {{ Math.round(panelSize.height.value) }}</output>
-      <div class="ai-workspace">
+      <section v-if="help" class="ai-page-help"><h2>{{ help.title }}</h2><p role="status">{{ help.answer }}</p><nav aria-label="后续操作"><RouterLink v-for="action in help.actions" :key="action.to" class="text-link" :to="action.to" @click="togglePanel(false)">{{ action.label }}</RouterLink><button v-if="pageHelp?.inspect.value" class="text-link" @click="pageHelp.inspect.value(); togglePanel(false)">核对本人保存记录</button></nav><button ref="helpBack" class="secondary-button" @click="togglePanel(false)">返回当前页面</button></section>
+      <div v-else class="ai-workspace">
       <aside v-if="historyOpen" id="ai-session-history" class="ai-session-history" aria-label="历史会话" @keydown.esc.stop="historyOpen = false"><header><strong>你的会话</strong><button class="icon-button" aria-label="收起会话列表" @click="historyOpen = false"><AppIcon name="PanelLeftClose" :size="16" /></button></header><p>{{ auth.isAuthenticated && !isDemoMode ? '当前账号 · 服务端保留30天' : '游客 · 仅此浏览器保留最近20段' }}</p><p v-if="historyError" role="status">{{ historyError }} <button @click="loadSessions">重新读取</button></p><div class="ai-session-list"><article v-for="item in sessionItems" :key="item.sessionId" :class="{ selected: sessionId === item.sessionId }"><button class="ai-session-select" :aria-current="sessionId === item.sessionId ? 'true' : undefined" @click="selectSession(item.sessionId)"><strong>{{ item.title }}</strong><small>{{ item.messageCount }} 条消息<template v-if="sending && activeRequestSession === item.sessionId"> · 生成中</template></small></button><button class="icon-button" :aria-label="`删除会话：${item.title}`" @click="deleting = deleting === item.sessionId ? '' : item.sessionId"><AppIcon name="X" :size="14" /></button><div v-if="deleting === item.sessionId" class="ai-delete-confirm"><p>删除此会话？不能撤销。</p><button @click="deleting = ''">取消</button><button @click="removeSession(item.sessionId)">确认删除</button></div></article><p v-if="!sessionItems.length">还没有已保存的会话。</p></div><button class="secondary-button" @click="reset(); historyOpen = false"><AppIcon name="Plus" :size="14" />新对话</button></aside>
       <div class="ai-conversation">
       <div ref="listEl" class="ai-messages" role="log" aria-label="对话记录" aria-live="polite" :aria-busy="sending" @scroll="onScroll">
@@ -427,7 +453,7 @@ async function copyAnswer(message: Message) {
       </div>
       <button v-if="currentSending && !followAnswers" type="button" class="ai-latest" @click="scrollToBottom">正在生成 · 查看最新<AppIcon name="ArrowRight" :size="14" /></button>
       <form class="ai-composer" @submit.prevent="sendInput()">
-        <small class="ai-context">{{ contextLabel }}</small>
+        <label class="ai-subject">本次提问对象<select v-model="subject"><option v-if="pageKind" value="page">当前页面 · {{ pageLabel }}</option><option v-if="playingId" value="playing">播放器 · {{ player.chapter?.title }}</option><option value="none">通用问题</option></select></label>
         <details v-if="analysisTrack" :open="contentToolsOpen" class="ai-content-tools" @toggle="contentToolsOpen = ($event.target as HTMLDetailsElement).open"><summary>当前声音内容助手</summary><p>仅使用公开免费、已审核且音频版本匹配的字幕。语义摘要与亮点依据实际原文生成并附时间引用；模型不可用时明确降级，不伪造分析。展开时发送也使用下方范围，收起后恢复普通问答。</p><label>字幕范围<select v-model="contentRange" :disabled="sending"><option value="heard">限定结束时间，避免后续正文</option><option value="all">允许使用全部有效字幕</option></select></label><label v-if="contentRange === 'heard'">结束时间上限（秒）<input v-model="manualBoundary" :disabled="sending" type="text" inputmode="decimal" :placeholder="analysisPosition === null ? '请手动填写；不会自动扩大范围' : `留空使用当前进度 ${analysisPosition} 秒`" /></label><small v-if="contentRange === 'heard'">只使用在上限前完整结束的句子，跨越边界的句子会排除。手填时间是本次范围，不代表已验证收听进度。概览和亮点会按需调用模型，缓存与预算由后端控制。</small><div><button type="button" :disabled="sending" @click="submitContent('overview')">章节摘要</button><button type="button" :disabled="sending" @click="submitContent('highlights')">主题亮点</button><button type="button" :disabled="sending || !input.trim()" @click="submitContent('question')">问当前声音</button></div><p v-if="analysisNotice" role="status">{{ analysisNotice }}</p></details>
         <p v-if="sending && !currentSending" class="ai-context">另一个会话正在生成，你可以继续查看历史。</p>
         <div class="ai-input"><textarea ref="inputEl" v-model="input" rows="2" maxlength="500" placeholder="问问榜首是谁，或了解一张专辑…" aria-label="输入客服问题" :disabled="sending || scope === 'restoring'" @keydown="onKeydown" /><button v-if="sending" class="ai-stop" type="button" aria-label="停止生成" title="停止生成，保留已输出内容" @click="cancelPending"><span aria-hidden="true"></span></button><button v-else class="ai-send" type="submit" :disabled="!input.trim() || historyLoading || scope === 'restoring'" aria-label="发送问题"><AppIcon name="ArrowUpRight" :size="18" /></button></div>
@@ -440,6 +466,7 @@ async function copyAnswer(message: Message) {
 </template>
 
 <style scoped>
+.ai-page-help{padding:20px;display:grid;align-content:start;gap:16px;overflow:auto;overflow-wrap:anywhere}.ai-page-help p{line-height:var(--body-leading,1.6)}.ai-page-help nav{display:flex;flex-wrap:wrap;gap:12px}.ai-page-help button{justify-self:start}.ai-subject{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)}.ai-subject select{min-width:0;max-width:70%;background:var(--surface-elevated);color:var(--text);border-radius:6px;padding:4px 8px}
 .ai-fab{position:fixed;right:26px;bottom:calc(var(--player) + 26px);width:52px;height:52px;border-radius:50%;background:var(--surface-elevated);color:var(--text);display:grid;place-items:center;border:1px solid var(--line);box-shadow:var(--shadow-card);z-index:130;transition:transform var(--dur-fast) var(--ease-spotify),background-color var(--dur-fast) var(--ease-spotify)}
 .ai-fab:hover{transform:scale(1.04);background:var(--surface-hover)}
 .ai-panel{position:fixed;right:26px;bottom:calc(var(--player) + 90px);width:440px;height:min(690px,calc(100dvh - var(--player) - 112px));display:flex;flex-direction:column;background:var(--surface-overlay);border:1px solid var(--line);border-radius:var(--radius-panel);box-shadow:var(--shadow-overlay);z-index:131;overflow:hidden;color:var(--text)}

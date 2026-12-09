@@ -48,7 +48,7 @@ function leave(event: DragEvent, entryId: string) {
   if (dropTarget.value === entryId && target instanceof Element && (!(event.relatedTarget instanceof Node) || !target.contains(event.relatedTarget))) dropTarget.value = '';
 }
 const hasMorePages = computed(() => Boolean(player.queueSource && player.queueSource.lastPage < player.queueSource.pages));
-const canClear = computed(() => Boolean(player.canEditQueue && (player.pendingQueueCount > 0 || hasMorePages.value && player.queueSource?.continuationEnabled)));
+const canClear = computed(() => Boolean(player.canEditQueue && (player.pendingQueueCount > 0 || (hasMorePages.value || player.hasShelfContinuation) && player.queueContinuationEnabled)));
 watch(() => player.queueRevision, () => { confirmingClear.value = false; });
 watch(() => player.currentQueueEntryId, () => { confirmingClear.value = false; message.value = ''; endDrag(); });
 watch(() => player.canEditQueue, value => { if (!value) endDrag(); });
@@ -103,12 +103,13 @@ function clear() {
     <h3 v-if="player.queueEntries.length" class="queue-section-title">下一首</h3>
     <ol v-if="pending.length" ref="list" class="queue-entry-list" aria-label="当前项之后的待播队列">
       <li v-for="{ entry, index } in pending" :key="entry.entryId" :data-entry-id="entry.entryId" class="queue-entry" :class="{ 'is-dragged': dragged === entry.entryId, 'drop-before': dropTarget === entry.entryId && dropPlacement === 'before', 'drop-after': dropTarget === entry.entryId && dropPlacement === 'after' }" tabindex="0" @keydown.alt.up.prevent="move(entry.entryId, -1)" @keydown.alt.down.prevent="move(entry.entryId, 1)" @dragover="over($event, entry.entryId)" @drop="drop($event, entry.entryId)" @dragleave="leave($event, entry.entryId)">
-        <div class="queue-entry-heading"><button type="button" class="queue-cover-button" :disabled="player.loading || player.queuePageLoading || entry.chapter.locked" :aria-label="`播放 ${entry.chapter.title}`" @click="player.playQueueEntry(entry.entryId)"><SearchSuggestionArtwork :cover="player.album?.cover" /><span><AppIcon :name="entry.chapter.locked ? 'Lock' : 'Play'" :size="18" /></span></button><div class="queue-entry-copy"><RouterLink :to="`/track/${entry.chapter.id}`" @click="player.queueOpen = false">{{ entry.chapter.title }}</RouterLink><small>{{ player.album?.creator || player.album?.title }}</small></div></div>
+        <div class="queue-entry-heading"><button type="button" class="queue-cover-button" :disabled="player.loading || player.queuePageLoading || entry.chapter.locked" :aria-label="`播放 ${entry.chapter.title}`" @click="player.playQueueEntry(entry.entryId)"><SearchSuggestionArtwork :cover="(entry.album ?? player.album)?.cover" /><span><AppIcon :name="entry.chapter.locked ? 'Lock' : 'Play'" :size="18" /></span></button><div class="queue-entry-copy"><RouterLink :to="`/track/${entry.chapter.id}`" @click="player.queueOpen = false">{{ entry.chapter.title }}</RouterLink><small>{{ (entry.album ?? player.album)?.creator || (entry.album ?? player.album)?.title }}</small></div></div>
         <div class="queue-entry-actions"><span class="queue-drag-handle" :draggable="player.canEditQueue" title="拖动调整待播顺序；或聚焦此行后按 Alt + 上/下" aria-hidden="true" @dragstart="startDrag($event, entry.entryId)" @dragend="endDrag"><AppIcon name="GripVertical" :size="16" /></span><button type="button" :disabled="!player.canEditQueue || index === player.chapterIndex + 1" :aria-label="`上移 ${entry.chapter.title}`" title="上移" @click="move(entry.entryId, -1)"><AppIcon name="ChevronDown" class="queue-up" :size="15" /></button><button type="button" :disabled="!player.canEditQueue || index === player.queueEntries.length - 1" :aria-label="`下移 ${entry.chapter.title}`" title="下移" @click="move(entry.entryId, 1)"><AppIcon name="ChevronDown" :size="15" /></button><button type="button" :disabled="!player.canEditQueue" :aria-label="`从待播移除 ${entry.chapter.title}`" title="移除" @click="remove(entry.entryId)"><AppIcon name="X" :size="15" /></button></div>
       </li>
     </ol>
     <p v-if="player.queueEntries.length && !player.pendingQueueCount" class="queue-source-note">没有已载入的待播项。{{ hasMorePages && player.queueSource?.continuationEnabled ? '下一章会尝试读取后续页。' : '当前声音会保留。' }}</p>
-    <details class="queue-source-note"><summary>队列来源与编辑说明</summary><p>悬停或聚焦时显示编辑操作；Alt + 上/下调整。仅可编辑当前项之后的条目，不修改专辑目录。来源为{{ player.queueSource ? '按需读取的专辑分页' : '当前已选列表' }}，未载入内容不计入当前项数。</p></details>
+    <button v-if="player.hasShelfContinuation" class="text-link" :disabled="!player.canEditQueue" @click="player.queueContinuationEnabled ? player.loadShelfPage() : player.resumeQueueContinuation()">{{ player.queueContinuationEnabled ? '载入后续书架声音' : '恢复书架续播' }}</button>
+    <details class="queue-source-note"><summary>队列来源与编辑说明</summary><p>悬停或聚焦时显示编辑操作；Alt + 上/下调整。仅可编辑当前项之后的条目，不修改专辑目录。未载入内容不计入当前项数。</p></details>
   </section>
 </template>
 

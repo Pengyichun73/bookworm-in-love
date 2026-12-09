@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ContentUnavailable from '../components/ContentUnavailable.vue';
+import AiPageHelpButton from '../components/ai/AiPageHelpButton.vue';
+import { useSupportPage } from '../composables/usePageSupport';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { albumsService } from '../api';
@@ -33,6 +36,7 @@ const reel = usePreviewReelStore();
 const playlists = usePlaylistsStore();
 const player = usePlayerStore();
 const album = ref<ListeningAlbum | null>(null);
+useSupportPage(() => album.value && ({ path: `/album/${album.value.id}`, title: album.value.title }));
 const { image: coverImage, ready: coverReady, failed: coverFailed, reveal: revealCover, fail: failCover } = useImageReveal(() => album.value?.cover);
 const chapters = ref<ListeningChapter[]>([]);
 const loading = ref(false);
@@ -114,6 +118,7 @@ async function load() {
   chapterPages.value = 0;
   const demoAlbum = demoAlbums.find(item => item.id === id);
   if (demoAlbum) { album.value = demoAlbum; chapters.value = demoChapters(demoAlbum); chapterTotal.value = chapters.value.length; return; }
+  if (!/^\d+$/.test(id) || !Number.isSafeInteger(Number(id)) || Number(id) < 1) { error.value = '专辑链接中的编号无效。'; return; }
   if (isDemoMode) { error.value = '当前演示中没有这张专辑，真实专辑将在内容服务接通后提供。'; return; }
   loading.value = true;
   try {
@@ -209,7 +214,7 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
 
 <template>
   <ContentSkeleton v-if="loading && !album" variant="album" label="正在加载专辑与章节目录" />
-  <section v-if="error" class="empty-state"><AppIcon name="BookOpen" :size="38" /><h2>这段声音暂时无法抵达</h2><p>{{ error }}</p><RouterLink class="secondary-button" to="/">返回发现<AppIcon name="ArrowRight" :size="16" /></RouterLink></section>
+  <ContentUnavailable v-if="error" title="这张专辑暂不可用" :message="error" retryable @retry="load" />
   <div v-if="album" class="album-page">
     <nav class="breadcrumbs" aria-label="面包屑"><RouterLink to="/">发现</RouterLink><AppIcon name="ChevronRight" :size="13" /><RouterLink to="/categories">{{ album.category || '专辑' }}</RouterLink><AppIcon name="ChevronRight" :size="13" /><span>{{ album.title }}</span></nav>
     <section class="album-hero-banner" aria-labelledby="album-title">
@@ -276,7 +281,7 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
                 <RouterLink class="album-track-title" :to="`/track/${chapter.id}`">{{ chapter.title }}</RouterLink>
                 <div class="album-track-labels"><AccessBadge v-if="!album.demo" :state="chapter.accessState" :label="chapter.accessLabel" :pay-type="pricing?.payType" :price-type="pricing?.priceType" /><small v-else>界面演示 · 非书籍正文</small><small v-if="chapter.isOpen === '0' || chapter.status && chapter.status !== '0501'">{{ chapter.isOpen === '0' ? '未公开' : '' }} {{ chapter.status && chapter.status !== '0501' ? '审核未通过' : '' }}</small></div>
               </div>
-              <div class="album-track-tail"><span class="album-track-duration">{{ chapter.duration ? formatTime(chapter.duration) : '—' }}</span><button v-if="chapter.locked && chapter.accessState !== 'UNAVAILABLE'" class="album-row-unlock" :aria-label="`余额购买${isPerTrack ? chapter.title : '专辑'}`" @click="purchaseChapter(chapter)">{{ isPerTrack ? '购买本曲' : '购买专辑' }}</button></div>
+              <div class="album-track-tail"><span class="album-track-duration">{{ chapter.duration ? formatTime(chapter.duration) : '—' }}</span><AiPageHelpButton v-if="chapter.locked && !album.demo" label="收听条件" :topic="{ kind: 'access', title: chapter.title, state: chapter.accessState, label: chapter.accessLabel, albumId: album.id, trackId: chapter.id, priceType: pricing?.priceType }" /><button v-if="chapter.locked && chapter.accessState !== 'UNAVAILABLE'" class="album-row-unlock" :aria-label="`余额购买${isPerTrack ? chapter.title : '专辑'}`" @click="purchaseChapter(chapter)">{{ isPerTrack ? '购买本曲' : '购买专辑' }}</button></div>
             </div></ContextMenu>
             <p v-if="!chapters.length" class="empty-copy">暂时没有可播放的章节。</p>
           </template>

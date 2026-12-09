@@ -15,12 +15,15 @@ import type { SearchItemInterface } from '../api/search/interfaces';
 import { useContentStore, toListeningAlbum } from '../stores/content';
 import { useLibraryStore } from '../stores/library';
 import { usePlayerStore } from '../stores/player';
+import { useListeningProgressStore } from '../stores/listeningProgress';
+import { formatTime } from '../utils/storage';
 import { demoAudioUrl, isDemoMode } from '../config';
 import type { ListeningAlbum } from '../data/catalog';
 
 const content = useContentStore();
 const library = useLibraryStore();
 const player = usePlayerStore();
+const progress = useListeningProgressStore();
 const router = useRouter();
 const appearance = useAppearanceStore();
 const heroSceneId = ref<PhotoSoundscapeId>(photoSoundscapes.find(scene => scene.id === appearance.scene)?.id || 'coastal-dusk');
@@ -100,6 +103,10 @@ function playFeatured() {
 <template>
   <div class="discovery-page">
     <header class="disc-header"><div><span class="eyebrow">YOUR LISTENING SHELF</span><h1>为你发现</h1><p>今天想听点什么？挑选一段沉浸时光。</p></div><div class="disc-chips" role="group" aria-label="内容分类筛选"><button :class="{ 'is-selected': !activeCategory }" :aria-pressed="!activeCategory" @click="selectCategory('')">全部</button><button v-for="category in content.categoryOptions" :key="category.id" :class="{ 'is-selected': activeCategory === category.id }" :aria-pressed="activeCategory === category.id" @click="selectCategory(category.id)">{{ category.name }}</button></div></header>
+    <div v-if="!isDemoMode && (player.restoredPending || progress.latest)" class="home-resume">
+      <div><strong>继续收听</strong><p>{{ player.restoredPending ? player.chapter?.title : '上次收听位置' }} · {{ formatTime(player.restoredPending ? player.position : progress.latest?.positionSeconds || 0) }}</p></div>
+      <button class="secondary-button" :disabled="player.loading || player.restoring || player.playing" @click="player.restoredPending ? player.toggle() : player.resumeLatest()"><AppIcon name="Play" :size="16" />{{ player.playing ? '正在播放' : '接着听' }}</button>
+    </div>
     <div class="disc-feature-shell" :aria-busy="content.loading">
       <ContentSkeleton v-if="content.loading && !featured" variant="feature" label="正在加载精选内容" />
       <section v-else class="disc-hero" aria-labelledby="discovery-feature-title">
@@ -120,6 +127,8 @@ function playFeatured() {
 </template>
 
 <style scoped>
+.home-resume { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:14px 18px; background:var(--surface-elevated); border-radius:var(--radius-panel) }
+.home-resume p { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums }
 .discovery-page{display:flex;flex-direction:column;gap:28px;max-width:1440px;min-width:0;margin-inline:auto}
 .disc-header{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:20px}.disc-header h1{margin-top:10px;font-size:clamp(28px,3vw,38px);letter-spacing:-.035em;line-height:1.15}.disc-header p{margin-top:10px;font-size:13px;color:var(--muted)}
 .disc-chips{display:flex;flex-wrap:wrap;gap:8px;min-width:0;max-width:100%}.disc-chips button{min-height:34px;padding:6px 15px;border-radius:var(--radius-pill);background:var(--surface-elevated);color:var(--text);white-space:nowrap;font-size:12px;transition:background-color var(--motion-hover),color var(--motion-hover),transform var(--motion-press)}.disc-chips button:hover{background:var(--surface-hover)}.disc-chips button:active{transform:scale(.96)}.disc-chips button.is-selected{background:var(--selected-bg);color:var(--selected-text)}

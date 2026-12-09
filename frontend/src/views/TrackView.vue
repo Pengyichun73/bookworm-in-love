@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ContentUnavailable from '../components/ContentUnavailable.vue';
+import AiPageHelpButton from '../components/ai/AiPageHelpButton.vue';
+import { useSupportPage } from '../composables/usePageSupport';
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { albumsService } from '../api';
@@ -58,6 +61,7 @@ const appearance = useAppearanceStore();
 const scene = useListeningScene(() => String(route.params.id));
 const sceneName = computed(() => listeningScenes.find(item => item.id === scene.value)?.name);
 const detail = ref<TrackDetailInterface | null>(null);
+useSupportPage(() => detail.value && ({ path: `/track/${detail.value.trackId}`, title: detail.value.trackTitle }));
 const album = ref<ListeningAlbum | null>(null);
 const chapter = ref<ListeningChapter | null>(null);
 const loading = ref(false);
@@ -157,8 +161,8 @@ async function play() {
   try {
     if (current.value) await player.toggle();
     else {
-      const queuedIndex = player.chapters.findIndex(item => String(item.id) === String(chapter.value?.id));
-      if (queuedIndex >= 0 && String(player.album?.id) === String(album.value.id)) await player.playAlbum(player.album!, player.chapters, queuedIndex);
+      const queued = player.queueEntries.find(entry => String(entry.chapter.id) === String(chapter.value?.id) && String((entry.album ?? player.album)?.id) === String(album.value!.id));
+      if (queued) await player.playQueueEntry(queued.entryId);
       else if (album.value.demo) await player.playAlbum(album.value, demoChapters(album.value), demoChapters(album.value).findIndex(item => item.id === chapter.value?.id));
       else await player.playAlbum(album.value, [chapter.value]);
     }
@@ -198,7 +202,7 @@ watch(() => player.chapter?.id, (next, previous) => {
 
 <template>
   <ContentSkeleton v-if="loading" variant="track" label="正在打开声音详情" />
-  <section v-else-if="error" class="empty-state"><AppIcon name="Headphones" :size="40" /><h1>这段声音暂时无法抵达</h1><p role="alert">{{ error }}</p><button class="secondary-button" @click="load">重新加载</button><RouterLink class="text-link" to="/">返回发现</RouterLink></section>
+  <ContentUnavailable v-else-if="error" title="这段声音暂不可用" :message="error" retryable @retry="load" />
   <div v-else-if="album && chapter" class="track-page">
     <nav class="track-breadcrumb" aria-label="面包屑"><RouterLink :to="`/album/${album.id}`"><AppIcon name="ArrowLeft" :size="15" />{{ album.title }}</RouterLink><span>声音详情</span></nav>
     <header class="track-heading">
@@ -237,6 +241,7 @@ watch(() => player.chapter?.id, (next, previous) => {
         <ListeningSpectrum :track-id="chapter.id" />
       </section>
       <aside class="track-information">
+        <AiPageHelpButton v-if="detail && chapter.locked" label="为什么这段声音不能听？" :topic="{ kind: 'access', title: detail.trackTitle, state: detail.accessState, label: detail.accessLabel, trackId: detail.trackId, albumId: detail.albumId, priceType: detail.priceType }" />
         <section v-if="chapter.locked" class="track-action-card"><span class="eyebrow">收听权限</span><p class="track-access-copy">{{ detail?.accessLabel }}</p><div class="track-unlock"><RouterLink v-if="!auth.isAuthenticated" to="/login">登录账号</RouterLink><RouterLink v-if="detail?.payType === '0102'" to="/membership">查看会员权益</RouterLink><RouterLink :to="purchasePath">查看余额购买</RouterLink></div></section>
         <section class="track-about-card"><h2>关于这段声音</h2><p class="track-description">{{ detail?.trackIntro || (album.demo ? '此声音仅用于播放器体验，不是书籍正文。' : '暂未填写声音简介。') }}</p><dl><template v-if="album.creator"><dt>创作者</dt><dd>{{ album.creator }}</dd></template><dt>时长</dt><dd>{{ duration ? formatTime(duration) : '暂缺' }}</dd><template v-if="album.category"><dt>分类</dt><dd>{{ album.category }}</dd></template><template v-if="createdDate"><dt>收录时间</dt><dd>{{ createdDate }}</dd></template><dt>字幕</dt><dd>{{ status }}</dd></dl><p v-if="transcript?.sourceName" class="track-transcript-source">字幕来源：{{ transcript.sourceName }}</p><TranscriptPanel v-if="detail?.playable" :track-id="detail.trackId" :track-title="chapter.title" trigger-label="字幕与审核" /></section>
         <RouterLink class="track-album-card" :to="`/album/${album.id}`"><img v-if="album.cover" :src="album.cover" alt="" /><span><small>所属专辑</small><strong>{{ album.title }}</strong><small v-if="album.count">{{ album.count }} 个声音</small></span><AppIcon name="ChevronRight" :size="16" /></RouterLink>

@@ -63,6 +63,7 @@ let generation = 0;
 const vipActive = computed(() => Boolean(auth.profile?.isVip && auth.profile.vipExpireTime && new Date(auth.profile.vipExpireTime).getTime() > Date.now()));
 const metrics = personalMetrics;
 const services = [
+  { title: '我的已购', subtitle: '查看已购买的专辑与单曲', icon: 'Library', to: '/library?tab=purchases' },
   { title: '收听记录报告', subtitle: '账号快照、最近断点与统计覆盖', icon: 'BarChart3', to: '/listening-report' },
   { title: '会员权益', subtitle: '查看有效期与续费方案', icon: 'Headphones', to: '/membership' },
   { title: '我的订单', subtitle: '购买记录与订单状态', icon: 'BookOpen', to: '/orders' },
@@ -138,7 +139,7 @@ onBeforeUnmount(() => { generation++; overviewController?.abort(); resumeControl
       <p v-if="overview?.unavailableSections.length" class="soft-note" role="status">部分云端记录暂不可用，未使用零值替代。<button class="text-link" @click="load">重试</button></p>
       <div class="personal-metrics" :aria-busy="loading"><RouterLink v-for="metric in metrics" :key="metric.key" :to="metric.to" @pointermove="statSpotlight"><span><AppIcon :name="metric.icon" :size="16" />{{ metric.title }}</span><strong>{{ metricValue(metric.key) }}</strong></RouterLink></div>
       <PersonalStatisticsScope :overview="overview" :loaded-at="loadedAt" :loading="loading" />
-      <p class="personal-storage-note">本地书架与本机收听历史独立保存；这里展示账号的云端记录。</p>
+      <p class="personal-storage-note">这里展示账号的云端收听记录。前往我的书架可管理跨设备收藏。</p>
       <p v-if="!overview && !loading" class="soft-note">尚未取得云端资料，不能判断收听记录或作品是否为空。</p>
       <div v-if="overview || loading" class="personal-columns">
         <div class="personal-main">

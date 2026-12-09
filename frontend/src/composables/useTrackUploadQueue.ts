@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { UploadInspectionResult } from '../utils/trackUploadInspection';
 
 export type TrackUploadStatus = 'queued' | 'uploading' | 'uploaded' | 'saving' | 'saved' | 'failed' | 'review' | 'cancelled';
@@ -14,7 +14,9 @@ export interface TrackUploadInput {
 
 export interface TrackUploadTask {
   id: string;
-  input: TrackUploadInput;
+  input: Omit<TrackUploadInput, 'file'> & { file?: File };
+  fileName: string;
+  fileSize: number;
   status: TrackUploadStatus;
   error: string;
   failedStage?: 'upload' | 'save';
@@ -69,6 +71,36 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
   const concurrency = Math.min(2, Math.max(1, Math.floor(options.concurrency ?? 2)));
   const maxTasks = Math.max(1, Math.floor(options.maxTasks ?? 20));
   const tasks = ref<TrackUploadTask[]>([]);
+  let journalKey = '';
+  const journalError = ref('');
+  const snapshots = computed(() => tasks.value.map(task => ({
+    id: task.id, fileName: task.fileName, fileSize: task.fileSize, status: task.status,
+    input: { albumId: task.input.albumId, title: task.input.title, intro: task.input.intro, isOpen: task.input.isOpen, coverUrl: task.input.coverUrl },
+    attempts: task.attempts, trackId: task.trackId, mediaFileId: task.mediaFileId,
+  })));
+  watch(snapshots, records => {
+    if (!journalKey) return;
+    try { sessionStorage.setItem(journalKey, JSON.stringify(records)); journalError.value = ''; }
+    catch { journalError.value = '浏览器未能保存任务记录，请在离开前记录媒体编号。'; }
+  }, { flush: 'sync' });
+
+  function restore(owner?: number | string) {
+    reset();
+    if (!owner) return;
+    const key = `bookworm.upload-journal.v1:${owner}`;
+    try {
+      const records: typeof snapshots.value = JSON.parse(sessionStorage.getItem(key) || '[]');
+      if (!Array.isArray(records) || records.length > maxTasks) throw new Error();
+      tasks.value = records.map(record => {
+        if (!record.input || !Number.isSafeInteger(record.input.albumId) || typeof record.id !== 'string' || typeof record.fileName !== 'string' || !Object.hasOwn(TRACK_UPLOAD_STATUS_LABEL, record.status)) throw new Error();
+        const saved = record.status === 'saved' && !!record.trackId;
+        const review = record.status === 'saving' || record.status === 'review';
+        return { ...record, input: { ...record.input, file: undefined }, status: saved ? 'saved' : review ? 'review' : 'cancelled',
+          error: saved ? '' : review ? '上次保存结果待核对，请按媒体编号查询已有声音。' : record.mediaFileId ? '可复用已上传媒资继续保存。' : record.attempts ? '上次上传可能已产生媒资，请核对后再选择文件。' : '请选择原文件继续。' };
+      });
+      journalKey = key;
+    } catch { journalError.value = '本标签页的上传记录无法读取，请先在本人作品中核对。'; }
+  }
   let sequence = 0;
   let generation = 0;
   const scheduled = new Set<string>();
@@ -107,6 +139,7 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
     task.attempts += 1;
     try {
       if (!task.mediaFileId) {
+        if (!task.input.file) throw new Error('请重新选择原文件');
         task.status = 'uploading';
         const uploaded = await options.upload(task.input.file, controller.signal);
         if (!current()) return;
@@ -184,6 +217,7 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
       }
       accepted.push({
         id: nextId(),
+        fileName: entry.file.name, fileSize: entry.file.size,
         input: { albumId: entry.albumId, file: entry.file, title, intro: entry.intro, isOpen: entry.isOpen, coverUrl: entry.coverUrl },
         status: 'queued',
         error: '',
@@ -204,6 +238,7 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
     if (checkingId.value) return false;
     const task = tasks.value.find(item => item.id === id);
     if (!task || task.controller || !['failed', 'cancelled'].includes(task.status)) return false;
+    if (!task.mediaFileId && !task.input.file) return false;
     task.error = '';
     task.failedStage = undefined;
     task.status = 'queued';
@@ -227,6 +262,16 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
       return true;
     }
     return false;
+  }
+
+  function attachFile(id: string, file: File) {
+    const task = tasks.value.find(item => item.id === id);
+    if (!task || task.controller || task.mediaFileId || task.input.file || !['failed', 'cancelled'].includes(task.status)) return;
+    if (validateAudioFile(file) || file.name !== task.fileName || file.size !== task.fileSize) {
+      task.error = '文件名或大小与原记录不符，请重新选择。'; return;
+    }
+    task.input.file = file;
+    task.error = '已选择文件，请确认后继续上传。';
   }
 
   function cancelAll() {
@@ -298,6 +343,7 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
   }
 
   function reset() {
+    journalKey = ''; journalError.value = '';
     generation++;
     cancelInspection(); checkingId.value = ''; inspectionController = undefined;
     scheduled.clear();
@@ -306,7 +352,7 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
   }
 
   return {
-    tasks, concurrency, maxTasks, activeCount, queuedCount, savedCount, attentionCount, finishedCount, busy,
+    tasks, concurrency, maxTasks, activeCount, queuedCount, savedCount, attentionCount, finishedCount, busy, restore, attachFile, journalError,
     enqueue, startAll, retry, cancel, cancelAll, remove, renameQueued, clearFinished, reset, inspect, checkingId, cancelInspection,
   };
 }

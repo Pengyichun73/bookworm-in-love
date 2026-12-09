@@ -132,8 +132,8 @@ class CateGory extends Service {
    * @param
    */
   queryOrderInfo(orderNo: string) {
-    return this.get<PaidOrder>({
-      url: `/api/order/orderInfo/getOrderInfo/${orderNo}`,
+    return this.get<PaidOrder & { itemType: string; payWay: string }>({
+      url: `/api/order/orderInfo/getOrderInfo/${encodeURIComponent(orderNo)}`,
       loading:true
     })
   }

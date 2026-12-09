@@ -60,7 +60,7 @@ function resume(row: LibraryRow) {
       </article>
       <p v-if="!collapsed && (tab === 'saved' ? !visibleShelves.length : !visible.length)" class="library-empty">{{ filter ? '馆藏里暂时没有匹配内容。' : tab === 'saved' ? '创建一个书架，留住喜欢的声音。' : '开始收听后，进度会在这里接上。' }}</p>
     </div>
-    <RouterLink v-if="!collapsed" class="library-see-all" :to="tab === 'saved' ? '/library' : '/history'">{{ tab === 'saved' ? '打开本机书架' : '打开本机收听记录' }}<AppIcon name="ArrowUpRight" :size="13" /></RouterLink>
+    <RouterLink v-if="!collapsed" class="library-see-all" :to="tab === 'saved' ? '/library' : '/history'">{{ tab === 'saved' ? '打开我的书架' : '打开本机收听记录' }}<AppIcon name="ArrowUpRight" :size="13" /></RouterLink>
   </section>
 </template>
 

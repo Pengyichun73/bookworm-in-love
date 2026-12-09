@@ -56,6 +56,7 @@ const router = createRouter({
     { path: '/activity', component: CloudActivityView, meta: { title: '云端记录' } },
     { path: '/live/:pathMatch(.*)*', component: LiveUnavailableView, meta: { title: '直播已停用' } },
     { path: '/checkout', component: CheckoutView, meta: { title: '余额结算' } },
+    { path: '/orders/:orderNo', component: () => import('./views/OrderReceiptView.vue'), meta: { title: '订单详情' } },
     { path: '/login', component: AuthView, meta: { title: '账号登录' } },
     { path: '/register', component: AuthView, meta: { title: '注册账号' } },
     { path: '/auth/callback', component: AuthCallbackView, meta: { title: '扫码登录验证' } },
@@ -63,7 +64,7 @@ const router = createRouter({
     ...['membership', 'orders', 'wallet', 'settings'].map((path, index) => ({
       path: `/${path}`, component: AccountView, meta: { title: ['会员中心', '我的订单', '我的钱包', '设置', '个人中心', '直播电台'][index] },
     })),
-    { path: '/:pathMatch(.*)*', redirect: '/' },
+    { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('./components/ContentUnavailable.vue'), meta: { title: '页面未找到' } },
   ],
 });
 
