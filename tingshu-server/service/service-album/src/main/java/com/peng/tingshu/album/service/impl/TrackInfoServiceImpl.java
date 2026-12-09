@@ -41,6 +41,9 @@ import java.util.stream.Collectors;
 @Service
 @SuppressWarnings({"unchecked", "rawtypes"})
 public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo> implements TrackInfoService {
+	@Autowired
+	private com.peng.tingshu.album.service.CoverCacheInvalidation coverCache;
+
 
 	@Autowired
 	private TrackInfoMapper trackInfoMapper;
@@ -115,6 +118,7 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		albumInfo.setIncludeTrackCount(albumInfo.getIncludeTrackCount() + 1);
 		int i = albumInfoMapper.updateById(albumInfo);
 		log.info("更新对应专辑：{}", i > 0 ? "success" : "fail");
+		coverCache.track(trackInfo.getId());
 		return trackInfo.getId();
 	}
 
@@ -156,6 +160,7 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 			trackInfo.setMediaDuration(new BigDecimal(trackMediaInfoVo.getDuration()));
 		}
 		trackInfoMapper.updateById(trackInfo);
+		coverCache.track(trackId);
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -184,6 +189,7 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 
 		// 2.删除声音基本数据
 		i = trackInfoMapper.deleteById(trackId);
+		coverCache.track(trackId);
 		log.info("删除声音基本数据：{}", i > 0 ? "success" : "fail");
 
 		// 3.删除声音的统计数据

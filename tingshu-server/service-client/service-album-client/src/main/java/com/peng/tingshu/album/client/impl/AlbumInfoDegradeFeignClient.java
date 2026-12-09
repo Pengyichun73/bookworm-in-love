@@ -8,6 +8,8 @@ import com.peng.tingshu.model.album.BaseCategory3;
 import com.peng.tingshu.model.album.BaseCategoryView;
 import com.peng.tingshu.model.album.TrackInfo;
 import com.peng.tingshu.vo.album.AlbumStatVo;
+import com.peng.tingshu.vo.album.BatchCoverQuery;
+import com.peng.tingshu.vo.album.BatchCoverResult;
 import com.peng.tingshu.vo.album.TrackListVo;
 import org.springframework.stereotype.Component;
 
@@ -15,6 +17,11 @@ import java.util.List;
 
 @Component
 public class AlbumInfoDegradeFeignClient implements AlbumInfoFeignClient {
+    @Override
+    public Result<BatchCoverResult> batchCovers(BatchCoverQuery query, feign.Request.Options timeout) {
+        return Result.fail();
+    }
+
     @Override
     public Result<com.peng.tingshu.vo.album.KnowledgeSourcePage> knowledgeChanges(String afterTime, long afterId, String upperTime, int limit) {
         return Result.fail();

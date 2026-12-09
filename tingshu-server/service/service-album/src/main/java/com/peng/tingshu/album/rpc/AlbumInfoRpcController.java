@@ -10,6 +10,8 @@ import com.peng.tingshu.model.album.BaseCategory3;
 import com.peng.tingshu.model.album.BaseCategoryView;
 import com.peng.tingshu.model.album.TrackInfo;
 import com.peng.tingshu.vo.album.AlbumStatVo;
+import com.peng.tingshu.vo.album.BatchCoverQuery;
+import com.peng.tingshu.vo.album.BatchCoverResult;
 import com.peng.tingshu.vo.album.TrackListVo;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
@@ -20,6 +22,14 @@ import java.util.List;
 @RestController
 @RequestMapping("/rpc/inner/albuminfo")
 public class AlbumInfoRpcController {
+    @Autowired
+    private com.peng.tingshu.album.service.PublicCoverService publicCovers;
+
+    @PostMapping("/covers/batch")
+    public Result<BatchCoverResult> batchCovers(@RequestBody BatchCoverQuery query) {
+        return Result.ok(publicCovers.lookup(query));
+    }
+
     @Autowired
     private com.peng.tingshu.album.service.KnowledgeSourceService knowledgeSources;
     @Autowired

@@ -7,6 +7,8 @@ import com.peng.tingshu.model.album.BaseCategory3;
 import com.peng.tingshu.model.album.BaseCategoryView;
 import com.peng.tingshu.model.album.TrackInfo;
 import com.peng.tingshu.vo.album.AlbumStatVo;
+import com.peng.tingshu.vo.album.BatchCoverQuery;
+import com.peng.tingshu.vo.album.BatchCoverResult;
 import com.peng.tingshu.vo.album.TrackListVo;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,6 +27,14 @@ import java.util.List;
  */
 @FeignClient(value = "service-album", fallback = AlbumInfoDegradeFeignClient.class, path = "/rpc/inner/albuminfo")
 public interface AlbumInfoFeignClient {
+    default Result<BatchCoverResult> batchCovers(BatchCoverQuery query) {
+        return batchCovers(query, new feign.Request.Options(300, java.util.concurrent.TimeUnit.MILLISECONDS,
+                1500, java.util.concurrent.TimeUnit.MILLISECONDS, false));
+    }
+
+    @PostMapping("/covers/batch")
+    Result<BatchCoverResult> batchCovers(@RequestBody BatchCoverQuery query, feign.Request.Options timeout);
+
     @GetMapping("/knowledge/changes")
     Result<com.peng.tingshu.vo.album.KnowledgeSourcePage> knowledgeChanges(
             @org.springframework.web.bind.annotation.RequestParam("afterTime") String afterTime,

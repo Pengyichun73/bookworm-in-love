@@ -44,6 +44,9 @@ import java.util.stream.Collectors;
 @Service
 @SuppressWarnings({"unchecked", "rawtypes"})
 public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo> implements AlbumInfoService {
+	@Autowired
+	private com.peng.tingshu.album.service.CoverCacheInvalidation coverCache;
+
 
 	@Autowired
 	private AlbumInfoMapper albumInfoMapper;
@@ -124,6 +127,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 			log.info("专辑微服务发送消息到专辑上架队列成功");
 		}
 		knowledgeOutbox.enqueue(albumInfo.getId());
+		coverCache.album(albumInfo.getId());
 		return albumInfo.getId();
 	}
 
@@ -210,6 +214,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 			albumInfo.setTracksForFree(albumInfoVo.getTracksForFree() == null ? 5 : albumInfoVo.getTracksForFree());
 		}
 		int i = albumInfoMapper.updateById(albumInfo);
+		coverCache.album(albumId);
 		if (albumInfoVo.isHeroBackgroundSpecified() && albumInfoVo.getHeroBgUrl() == null) {
 			albumInfoMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<AlbumInfo>()
 					.eq(AlbumInfo::getId, albumId).set(AlbumInfo::getHeroBgUrl, null).set(AlbumInfo::getHeroBgType, null));
@@ -271,6 +276,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 			throw new  GuiguException(201, "该专辑下有声音，不能删除");
 		} else {
 			int i = albumInfoMapper.deleteById(albumId);
+			coverCache.album(albumId);
 			log.info("删除专辑的基本信息：{}", i > 0? "success" : "fail");
 		}
 		// 2.删除专辑的标签信息
