@@ -6,6 +6,7 @@ dist-ssr/
 .eslintcache
 .vercel/
 *.tsbuildinfo
+.cache/
 
 # Java / Maven / Gradle
 target/
@@ -18,6 +19,7 @@ build/
 *.jar
 *.war
 *.ear
+.gradle/
 !.mvn/wrapper/maven-wrapper.jar
 
 # Logs & Runtime / Temporary
@@ -29,6 +31,18 @@ yarn-error.log*
 pnpm-debug.log*
 __pycache__/
 *.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.tmp
+*.temp
+*.pid
+*.pid.lock
+*.hprof
+hs_err_pid*
+replay_pid*
 lerna-debug.log*
 /temp/
 /tingshu-server/temp/
@@ -38,10 +52,15 @@ frontend/.design/
 
 # Local Environment & Secrets
 .env
+.env.*
 .env.local
 .env.*.local
 *.local
 !.env.example
+!.env.*.example
+!/frontend/.env.development
+!/frontend/.env.production
+.private/
 *.pem
 *.key
 *.jks
