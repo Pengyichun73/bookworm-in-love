@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.peng.tingshu.ai.vo.ChatResponse;
+import com.peng.tingshu.ai.vo.MediaCardVo;
 import com.peng.tingshu.common.execption.GuiguException;
 import com.peng.tingshu.common.trace.LogRedactor;
 import lombok.Data;
@@ -33,6 +34,8 @@ public class ChatSessionService {
     private final TransactionTemplate transactions;
     private final ObjectMapper json;
     private final int retentionDays;
+    @org.springframework.beans.factory.annotation.Autowired
+    private AiMediaCoverService mediaCovers;
 
     public ChatSessionService(StringRedisTemplate redis, JdbcTemplate jdbc, PlatformTransactionManager manager, ObjectMapper json,
                               @Value("${ai.sessions.retention-days:30}") int retentionDays) {
@@ -120,6 +123,18 @@ public class ChatSessionService {
         result.put("latencyMs", response.getLatencyMs()); result.put("hydeUsed", response.isHydeUsed());
         result.put("answerMode", response.getAnswerMode()); result.put("queryStatus", response.getQueryStatus());
         result.put("retrievalMode", response.getRetrievalMode()); result.put("traceId", response.getTraceId());
+        if (!response.getMediaCards().isEmpty()) {
+            result.put("mediaCards", response.getMediaCards().stream().map(card -> {
+                JSONObject stable = new JSONObject();
+                stable.put("kind", card.kind());
+                stable.put("id", card.id());
+                stable.put("title", card.title());
+                stable.put("creator", card.creator());
+                stable.put("meta", card.meta());
+                stable.put("path", card.path());
+                return stable;
+            }).toList());
+        }
         return JSON.toJSONString(sanitize(json.convertValue(result, Map.class)));
     }
 
@@ -147,7 +162,7 @@ public class ChatSessionService {
 
     public List<Map<String, Object>> messages(Long userId, String sessionId) {
         requireUser(userId); ensureSessionId(sessionId);
-        return transactions.execute(transaction -> {
+        var messages = transactions.execute(transaction -> {
             var sessions = jdbc.queryForList("SELECT id FROM ai_chat_session WHERE user_id=? AND session_id=? AND is_deleted=0 AND update_time>=? FOR UPDATE", userId, sessionId, cutoff());
             if (sessions.isEmpty()) throw new GuiguException(404, "会话不存在或已过期");
             var rows = jdbc.queryForList("SELECT id,trace_id AS traceId,role,content,status,query_status AS queryStatus,retrieval_mode AS retrievalMode,payload_json,create_time AS createdAt FROM ai_chat_message WHERE user_id=? AND session_id=? AND create_time>=? ORDER BY id", userId, sessionId, cutoff());
@@ -157,6 +172,34 @@ public class ChatSessionService {
             }
             return rows;
         });
+        if (mediaCovers != null) hydrateHistory(messages);
+        return messages;
+    }
+
+    private void hydrateHistory(List<Map<String, Object>> messages) {
+        var cardsByMessage = new java.util.IdentityHashMap<JSONObject, List<MediaCardVo>>();
+        var refs = new java.util.LinkedHashSet<AnswerMediaCards.Ref>();
+        for (var message : messages) {
+            if (!"assistant".equals(message.get("role")) || !"completed".equals(message.get("status"))
+                    || !(message.get("data") instanceof JSONObject data)) continue;
+            try {
+                ChatResponse snapshot = json.convertValue(data, ChatResponse.class);
+                List<MediaCardVo> cards = snapshot.getMediaCards();
+                if (cards == null || cards.isEmpty()) cards = AnswerMediaCards.extract(snapshot);
+                else cards = cards.stream().filter(card -> card != null && card.id() != null && card.id() > 0
+                        && ("track".equals(card.kind()) || "album".equals(card.kind()))
+                        && AnswerMediaCards.Ref.from(card).path().equals(card.path())).limit(50).toList();
+                if (!cards.isEmpty()) {
+                    cardsByMessage.put(data, cards);
+                    cards.forEach(card -> refs.add(AnswerMediaCards.Ref.from(card)));
+                }
+            } catch (IllegalArgumentException invalidSnapshot) {
+                log.debug("历史消息卡片格式不可用");
+            }
+            data.remove("mediaCards");
+        }
+        var urls = mediaCovers.history(refs);
+        cardsByMessage.forEach((data, cards) -> data.put("mediaCards", AnswerMediaCards.merge(cards, urls)));
     }
 
     public void delete(Long userId, String sessionId) {

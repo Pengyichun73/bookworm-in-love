@@ -18,6 +18,8 @@ public class ChatResponse {
     private String answerMode;
     private String queryStatus;
     private RankingSnapshot ranking;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    private List<MediaCardVo> mediaCards = new ArrayList<>();
     private List<com.peng.tingshu.vo.album.CatalogEvidence> businessEvidence = new ArrayList<>();
 
     @Data

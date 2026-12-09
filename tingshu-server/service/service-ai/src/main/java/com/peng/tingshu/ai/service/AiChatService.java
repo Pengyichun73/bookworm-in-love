@@ -43,6 +43,8 @@ public class AiChatService {
     private final CreatorQuestionService creatorQuestions;
     private final AudioContentService audioContent;
     private final FaqAnswerService faqAnswers;
+    @org.springframework.beans.factory.annotation.Autowired
+    private AiMediaCoverService mediaCovers;
 
     public AiChatService(AiProperties properties,
                          RetrievalService retrievalService,
@@ -64,19 +66,24 @@ public class AiChatService {
         AiExecution execution = AiExecution.current();
         boolean owned = execution == null;
         if (owned) { execution = new AiExecution(null, null); AiExecution.install(execution); }
-        try {
-            ChatResponse response = answer(request, userId, ip);
+        try (var lookup = new AnswerCoverLookup(mediaCovers, execution)) {
+            execution.onMediaEvidence(lookup::start);
+            ChatResponse response = answer(request, userId, ip, lookup);
             response.setSessionId(request.getSessionId());
             execution.check();
+            lookup.finish(response);
             if (execution.hasQuestion()) {
                 execution.complete(() -> chatSessionService.record(userId, request.getSessionId(), request.getQuestion().trim(),
                         response.getTraceId(), "completed", response, null));
             }
             return response;
-        } finally { if (owned) AiExecution.clear(); }
+        } finally {
+            execution.onMediaEvidence(null);
+            if (owned) AiExecution.clear();
+        }
     }
 
-    private ChatResponse answer(ChatRequest request, Long userId, String ip) {
+    private ChatResponse answer(ChatRequest request, Long userId, String ip, AnswerCoverLookup lookup) {
         long start = System.currentTimeMillis();
         ChatResponse response = new ChatResponse();
         response.setTraceId(TraceContext.ensureId());
@@ -262,10 +269,12 @@ public class AiChatService {
                 if (businessAvailable && !businessFingerprint.equals(evidenceFingerprint(catalogQuestions.query(question, request.getAlbumId(), request.getTrackId())))) {
                     throw new IllegalStateException("Business source changed");
                 }
+                if (execution != null && (retrieval.isGenerationAllowed() || citations.isEmpty())) execution.mediaEvidence(response);
             };
             AnswerSegments segments = new AnswerSegments((retrieval.isGenerationAllowed() ? originalKnowledge : "") + "\n" + toolContext,
                     text -> { AiExecution execution = AiExecution.current(); if (execution != null) execution.emit(text); }, validate);
             try {
+                lookup.prefetch(response);
                 chatClient.stream(SYSTEM_PROMPT, prompt, segments);
                 answer = segments.finish();
             } catch (RuntimeException failure) {

@@ -1,5 +1,9 @@
 package com.peng.tingshu.ai.service;
 
+import com.peng.tingshu.ai.vo.MediaCardVo;
+import com.peng.tingshu.ai.vo.MediaPatchVo;
+import java.util.List;
+
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -14,6 +18,25 @@ public final class AiExecution {
     private final Consumer<String> delta;
     private final String token;
     private Consumer<String> status = value -> {};
+    private Consumer<List<MediaCardVo>> cardsListener = items -> {};
+    private Consumer<List<MediaPatchVo>> patchListener = patches -> {};
+    private Consumer<com.peng.tingshu.ai.vo.ChatResponse> mediaEvidence;
+    void onMediaEvidence(Consumer<com.peng.tingshu.ai.vo.ChatResponse> listener) { mediaEvidence = listener; }
+    void mediaEvidence(com.peng.tingshu.ai.vo.ChatResponse response) {
+        check();
+        if (mediaEvidence != null) mediaEvidence.accept(response);
+    }
+
+    public void onCards(Consumer<List<MediaCardVo>> listener) { cardsListener = listener; }
+    public void onMediaPatch(Consumer<List<MediaPatchVo>> listener) { patchListener = listener; }
+    public synchronized void emitCards(List<MediaCardVo> items) {
+        check();
+        if (streaming() && !completed && !items.isEmpty()) cardsListener.accept(List.copyOf(items));
+    }
+    public synchronized void emitMediaPatch(List<MediaPatchVo> patches) {
+        check();
+        if (streaming() && !completed && !patches.isEmpty()) patchListener.accept(List.copyOf(patches));
+    }
     private int providerCalls;
     private final int maxProviderCalls;
     private boolean completed;

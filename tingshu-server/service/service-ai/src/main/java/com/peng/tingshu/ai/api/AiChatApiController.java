@@ -96,6 +96,8 @@ public class AiChatApiController {
             synchronized (sendLock) { send.accept("delta", Map.of("text", text)); holder.get().append(text); }
         }, servletRequest.getHeader("token"));
         execution.onStatus(stage -> send.accept("status", Map.of("stage", stage)));
+        execution.onCards(items -> send.accept("cards", Map.of("items", items)));
+        execution.onMediaPatch(patches -> send.accept("media_patch", Map.of("patches", patches)));
         var active = new AiStreamRegistry.ActiveStream(userId, request.getSessionId(), ip, execution);
         holder.set(active);
         registry.register(traceId, active);

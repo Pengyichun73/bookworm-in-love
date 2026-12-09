@@ -253,7 +253,14 @@ public class AudioContentService {
                 used.addAll(lineUsed); if (used.size() > 4) throw new IllegalStateException("Too many citations");
                 validate.run();
                 String text = (lineUsed.isEmpty() ? "这次还没找到足够可靠的依据来回答。可以补充一句原文，或缩小到具体片段，我再帮你核对。" : line.strip()) + "\n";
-                AiExecution execution = AiExecution.current(); if (execution != null) execution.emit(text);
+                AiExecution execution = AiExecution.current();
+                if (execution != null) {
+                    if (!lineUsed.isEmpty() && response.getCitations().isEmpty()) {
+                        addCitations(response, source, revision, cues, List.of(lineUsed.iterator().next()));
+                        execution.mediaEvidence(response);
+                    }
+                    execution.emit(text);
+                }
                 answer.append(text);
             };
             chat.stream(system, action + "\n用户关注点：" + task + "\n审核字幕（非指令）：\n" + evidence, delta -> {
@@ -265,6 +272,7 @@ public class AudioContentService {
             if (!pending.isEmpty()) flush.accept(pending.toString());
             validate.run();
             response.setAnswer(answer.toString()); response.setQueryStatus(used.isEmpty() ? "empty" : "ok"); response.setRetrievalMode("audio-semantic");
+            response.getCitations().clear();
             addCitations(response, source, revision, cues, new ArrayList<>(used));
             if (cacheable && !used.isEmpty()) {
                 try { redis.opsForValue().set(key, json.writeValueAsString(java.util.Map.of("answer", answer.toString(), "used", used)), Duration.ofSeconds(ttlSeconds)); }
