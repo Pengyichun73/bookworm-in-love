@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { aiService } from '../api';
-import type { AiChatRequest, AiChatResponse, AiSessionSummary } from '../api/ai/interfaces';
+import type { AiChatRequest, AiChatResponse, AiSessionSummary, MediaCard } from '../api/ai/interfaces';
+import { patchCards, readCards } from '../api/ai/mediaCards';
 import { AiStreamCancelled } from '../api/ai/ai';
 import { useAiPanelResize } from '../composables/useAiPanelResize';
 import { readLocal, saveLocal } from '../utils/storage';
@@ -26,6 +27,7 @@ interface Message {
   role: 'user' | 'assistant';
   content: string;
   data?: AiChatResponse;
+  pendingCards?: MediaCard[];
   request?: AiChatRequest;
   failed?: boolean;
   feedback?: boolean;
@@ -130,6 +132,7 @@ function cancelPending() {
     if (!message.pending) continue;
     message.pending = false;
     message.cancelled = true;
+    message.pendingCards = readCards(message.pendingCards);
     message.notice = '已停止本地输出；服务端停止与留存结果以历史记录为准，已发生的模型调用仍可能计费。';
   }
   activeTrace = ''; activeCredentials = undefined; persistGuest();
@@ -163,7 +166,12 @@ function persistGuest(immediate = false) {
   const write = () => {
     if (scope.value !== 'guest') return;
     const sanitize = (text: string) => text.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[已隐藏凭据]').replace(/((?:密码|验证码|密钥|token|api[_ -]?key)(?:是|为|[：:=]|\s)+)[^\s，,；;。]+/gi, '$1[已隐藏凭据]');
-    const entries = [...drafts].sort((a, b) => Date.parse(b[1].updatedAt) - Date.parse(a[1].updatedAt)).slice(0, 20).map(([id, draft]) => ({ id, updatedAt: draft.updatedAt, messages: draft.messages.slice(-60).map(item => ({ key: item.key, role: item.role, content: sanitize(item.content.slice(0, 20000)), data: item.data, request: item.request ? { ...item.request, question: sanitize(item.request.question) } : undefined, failed: item.failed, cancelled: item.cancelled || item.pending, turnId: item.turnId, traceId: item.traceId })) }));
+    const entries = [...drafts].sort((a, b) => Date.parse(b[1].updatedAt) - Date.parse(a[1].updatedAt)).slice(0, 20).map(([id, draft]) => ({ id, updatedAt: draft.updatedAt, messages: draft.messages.slice(-60).map(item => ({
+      key: item.key, role: item.role, content: sanitize(item.content.slice(0, 20000)),
+      data: item.data && { ...item.data, mediaCards: item.data.mediaCards?.map(card => ({ ...card, coverUrl: null, coverStatus: 'fallback' })) },
+      request: item.request ? { ...item.request, question: sanitize(item.request.question) } : undefined,
+      failed: item.failed, cancelled: item.cancelled || item.pending, turnId: item.turnId, traceId: item.traceId,
+    })) }));
     if (!saveLocal(guestKey, entries)) historyError.value = '当前对话仅留在内存，浏览器未能保存游客历史。';
   };
   if (immediate) write(); else archiveTimer = setTimeout(write, 200);
@@ -179,7 +187,8 @@ async function selectSession(id: string) {
   const generation = ++historyVersion; const version = conversationVersion;
   sessionId.value = id; input.value = '';
   const local = drafts.get(id);
-  if (local) { messages.value = local.messages; historyLoading.value = false; }
+  const inFlight = sending.value && activeRequestSession.value === id;
+  if (local && (!auth.isAuthenticated || inFlight || !local.messages.some(item => item.data) && !remoteSessions.value.some(item => item.sessionId === id))) { messages.value = local.messages; historyLoading.value = false; }
   else {
     messages.value = []; historyLoading.value = true;
     const controller = new AbortController(); historyController = controller;
@@ -188,6 +197,7 @@ async function selectSession(id: string) {
       if (version !== conversationVersion || generation !== historyVersion || controller.signal.aborted) return;
       const turns = new Map<string, { key: number; question: string }>();
       messages.value = response.data.map(item => {
+        if (item.data) item.data.mediaCards = readCards(item.data.mediaCards);
         const key = ++sequence; if (item.role === 'user') turns.set(item.traceId, { key, question: item.content });
         return { key, role: item.role, content: item.content, traceId: item.traceId, turnId: turns.get(item.traceId)?.key, question: turns.get(item.traceId)?.question, cancelled: item.status === 'cancelled', failed: item.status === 'failed', notice: item.role === 'assistant' && item.status === 'failed' ? '这轮回答未完成，保留现有记录；你可以补充问题后重新提问。' : undefined, data: item.data && item.status === 'completed' ? { ...item.data, answer: item.content } as AiChatResponse : undefined };
       });
@@ -216,7 +226,11 @@ function changeAccount() {
     if (Array.isArray(saved)) for (const entry of saved.slice(0, 20)) {
       if (!entry || typeof entry.id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(entry.id) || !Array.isArray(entry.messages)) continue;
       const restored: Message[] = entry.messages.filter((item: Message) => item && ['user', 'assistant'].includes(item.role) && typeof item.content === 'string').slice(-60);
-      for (const item of restored) sequence = Math.max(sequence, Number(item.key) || 0);
+      for (const item of restored) {
+        sequence = Math.max(sequence, Number(item.key) || 0);
+        item.pendingCards = undefined;
+        if (item.data) item.data.mediaCards = readCards(item.data.mediaCards);
+      }
       drafts.set(entry.id, { messages: restored, updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date().toISOString() });
     }
   }
@@ -299,11 +313,20 @@ async function submit(question = input.value.trim(), previous?: Message, explici
   try {
     const response = await aiService.stream(request, {
       meta: (traceId) => { if (version === requestVersion) { activeTrace = traceId; target.traceId = traceId; } },
+      cards: items => {
+        if (version === requestVersion && !controller.signal.aborted && target.pending) target.pendingCards = items;
+      },
+      mediaPatch: patches => {
+        if (version !== requestVersion || controller.signal.aborted || !target.pending) return;
+        if (target.pendingCards) patchCards(target.pendingCards, patches);
+        if (target.data?.mediaCards) patchCards(target.data.mediaCards, patches);
+      },
       delta: text => { if (version === requestVersion && !controller.signal.aborted) { target.content += text; if (!outputFrame) outputFrame = requestAnimationFrame(() => { outputFrame = 0; if (sessionId.value === requestedSession) onScroll(); }); } },
       status: stage => { if (version === requestVersion) target.stage = stage; },
     }, { signal: controller.signal, session: activeCredentials });
     if (version !== requestVersion || controller.signal.aborted) return;
     target.data = response.data;
+    target.data.mediaCards = readCards(response.data.mediaCards ?? target.pendingCards);
     target.content = response.data.answer;
   } catch (failure) {
     if (version !== requestVersion || controller.signal.aborted) return;
@@ -312,6 +335,7 @@ async function submit(question = input.value.trim(), previous?: Message, explici
   } finally {
     if (version === requestVersion) {
       target.pending = false;
+      target.pendingCards = target.data ? undefined : readCards(target.pendingCards);
       requestController = undefined;
       sending.value = false;
       activeTrace = ''; activeCredentials = undefined;
@@ -388,8 +412,12 @@ async function copyAnswer(message: Message) {
           <span v-if="message.pending && message.content" class="ai-breathing-caret" aria-label="正在生成"></span>
           <ContentSkeleton v-else-if="message.pending" variant="message" :label="message.stage === 'answering' ? '正在依据来源生成回答' : '正在查询公开资料'" />
           <span v-if="message.data?.queryStatus" class="ai-status" :class="message.data.queryStatus">{{ statusLabel[message.data.queryStatus] }}</span>
-          <AiRankingCard v-if="message.data?.ranking" :ranking="message.data.ranking" />
-          <AiEvidenceCards v-else-if="message.data?.businessEvidence?.length" :evidence="message.data.businessEvidence" :clarification="message.data.queryStatus === 'clarification'" />
+          <AiRankingCard v-if="message.data?.ranking" :ranking="message.data.ranking" :media-cards="message.data.mediaCards" />
+          <AiEvidenceCards v-if="message.data?.businessEvidence?.length || message.data?.mediaCards?.length || message.pendingCards?.length"
+            :evidence="message.data?.ranking ? [] : message.data?.businessEvidence || []"
+            :ranked-paths="message.data?.ranking?.entries.map(entry => entry.path)"
+            :media-cards="message.data ? message.data.mediaCards : message.pendingCards"
+            :clarification="message.data?.queryStatus === 'clarification'" />
           <AiCitationList v-if="message.data?.citations?.length" :citations="message.data.citations" />
           <AiQueryDetails v-if="message.data" :response="message.data" />
           <AiAnswerActions v-if="message.role === 'assistant' && message.content && !message.cancelled && !message.pending" :trace-id="message.data?.traceId" :feedback="message.feedback" :pending="message.feedbackPending" :retryable="Boolean(message.request) && (message.failed || message.data?.queryStatus === 'unavailable')" :busy="sending" @copy="copyAnswer(message)" @feedback="(helpful, reason) => rate(message, helpful, reason)" @retry="submit(message.request?.question, message)" />

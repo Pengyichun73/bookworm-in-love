@@ -2,11 +2,21 @@ import Service, { type RequestSession } from '../../utils/request';
 import type { AiChatRequest, AiChatResponse, AiFeedbackRequest, AiHistoryMessage, AiSessionSummary } from './interfaces';
 import { apiBaseUrl } from '../../config';
 import { readSse } from '../../utils/sse';
+import type { MediaCard, MediaPatch } from './interfaces';
+import { readCards, readPatches } from './mediaCards';
+
+interface StreamCallbacks {
+  delta: (text: string) => void;
+  status?: (value: string) => void;
+  meta?: (traceId: string, sessionId: string) => void;
+  cards?: (items: MediaCard[]) => void;
+  mediaPatch?: (patches: MediaPatch[]) => void;
+}
 
 export class AiStreamCancelled extends Error { constructor() { super('已停止生成'); this.name = 'AiStreamCancelled'; } }
 
 class AiService extends Service {
-  async stream(data: AiChatRequest, callbacks: { delta: (text: string) => void; status?: (value: string) => void; meta?: (traceId: string, sessionId: string) => void }, options: { signal?: AbortSignal; session?: RequestSession } = {}) {
+  async stream(data: AiChatRequest, callbacks: StreamCallbacks, options: { signal?: AbortSignal; session?: RequestSession } = {}) {
     if (!apiBaseUrl) throw new Error('当前为离线体验，智能助手尚未连接。');
     const controller = new AbortController();
     const cancel = () => controller.abort(options.signal?.reason);
@@ -35,12 +45,17 @@ class AiService extends Service {
         } else if (!traceId) throw new Error('缺少流式请求标识');
         else if (event === 'status') {
           if (['retrieving', 'answering'].includes(String(object.stage))) callbacks.status?.(String(object.stage));
+        } else if (event === 'cards' || event === 'media_patch') {
+          if (result || controller.signal.aborted) return;
+          if (event === 'cards') callbacks.cards?.(readCards(object.items, true));
+          else callbacks.mediaPatch?.(readPatches(object.patches));
         } else if (event === 'delta') {
           if (result || typeof object.text !== 'string' || text.length + object.text.length > 20000) throw new Error('流式正文无效');
           text += object.text; callbacks.delta(object.text);
         } else if (event === 'result') {
           if (result || object.answer !== text || object.traceId !== traceId || !Array.isArray(object.citations) || !Array.isArray(object.toolsUsed)) throw new Error('流式最终结果与正文不一致');
           result = object as unknown as AiChatResponse;
+          result.mediaCards = readCards(object.mediaCards);
         } else if (event === 'done') {
           if (!result || object.traceId !== traceId) throw new Error('流式终态无效');
           done = true; return false;

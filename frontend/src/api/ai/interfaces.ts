@@ -35,7 +35,23 @@ export interface AiCitation {
   sourceId?: number;
 }
 
+export interface MediaPatch {
+  kind: 'album' | 'track';
+  id: number;
+  coverUrl: string | null;
+  coverStatus: 'ready' | 'fallback';
+}
+
+export interface MediaCard extends Omit<MediaPatch, 'coverStatus'> {
+  title: string;
+  creator: string | null;
+  meta: string | null;
+  path: string;
+  coverStatus: MediaPatch['coverStatus'] | 'loading';
+}
+
 export interface AiChatResponse {
+  mediaCards?: MediaCard[];
   sessionId?: string;
   answer: string;
   citations: AiCitation[];
