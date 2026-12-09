@@ -24,4 +24,10 @@ public class PublicCreatorApiController {
 
     @GetMapping("/{id}/tracks")
     public Result tracks(@PathVariable long id) { return Result.ok(creators.popularTracks(id)); }
+
+    @GetMapping("/tracks/search")
+    public Result searchTracks(@RequestParam String q, @RequestParam(defaultValue = "1") int page,
+                               @RequestParam(defaultValue = "20") int size) {
+        return Result.ok(creators.searchTracks(q, page, size));
+    }
 }

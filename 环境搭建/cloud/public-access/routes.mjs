@@ -1,5 +1,8 @@
 const routes = [
   ['GET', '/api/user/creators(?:/[0-9]+(?:/(?:albums|tracks))?)?'],
+  ['GET', '/api/user/creators/tracks/search'],
+  ['GET', '/api/user/bookshelves'],
+  ['PUT', '/api/user/bookshelves'],
   ['GET', '/api/user/userInfo/purchases/[0-9]+/[0-9]+'],
   ['GET', '/api/user/auth/(me|oauth/providers)'],
   ['GET', '/api/user/profile/overview'],

@@ -112,6 +112,23 @@ public class PublicCreatorService {
                 + " GROUP BY t.id,a.id ORDER BY playCount DESC,t.id DESC LIMIT 10", id);
     }
 
+    public Map<String, Object> searchTracks(String keyword, int page, int size) {
+        validatePage(page, size);
+        String title = keyword.strip();
+        if (title.isEmpty() || title.length() > 80) throw new GuiguException(400, "声音关键词需为1～80字");
+        String escaped = title.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        var rows = jdbc.queryForList("SELECT t.id AS trackId,t.track_title AS trackTitle,t.media_duration AS mediaDuration,"
+                + "COALESCE(NULLIF(t.cover_url,''),a.cover_url) AS coverUrl,a.id AS albumId,a.album_title AS albumTitle,"
+                + "u.nickname AS creator,a.pay_type AS payType,a.price_type AS priceType,"
+                + "CASE WHEN t.order_num>0 AND t.order_num<=a.tracks_for_free THEN 1 ELSE 0 END AS freePreview"
+                + " FROM " + catalog + "track_info t JOIN " + catalog + "album_info a ON a.id=t.album_id"
+                + " LEFT JOIN user_info u ON u.id=a.user_id AND " + ACTIVE
+                + " WHERE " + TRACK_VISIBLE + " AND " + VISIBLE + " AND t.track_title LIKE ? ESCAPE '!'"
+                + " ORDER BY (t.track_title=?) DESC,(t.track_title LIKE ? ESCAPE '!') DESC,t.track_title,t.id LIMIT ? OFFSET ?",
+                "%" + escaped + "%", title, escaped + "%", size + 1, (page - 1) * size);
+        return Map.of("records", rows.subList(0, Math.min(size, rows.size())), "hasMore", rows.size() > size);
+    }
+
     private void validatePage(int page, int size) {
         if (page < 1 || size < 1 || size > 50 || (long) page * size > 10000) throw new GuiguException(400, "创作者分页参数无效");
     }
