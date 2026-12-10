@@ -60,7 +60,7 @@ public class HeroMediaService {
         }
     }
 
-    private boolean matches(byte[] bytes, String extension) throws Exception {
+    boolean matches(byte[] bytes, String extension) throws Exception {
         if (bytes.length < 16) return false;
         if ("jpg".equals(extension) || "png".equals(extension)) {
             boolean signature = "jpg".equals(extension)

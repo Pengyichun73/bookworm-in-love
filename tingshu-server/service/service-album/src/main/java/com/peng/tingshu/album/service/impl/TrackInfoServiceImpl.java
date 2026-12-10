@@ -43,6 +43,8 @@ import java.util.stream.Collectors;
 public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo> implements TrackInfoService {
 	@Autowired
 	private com.peng.tingshu.album.service.CoverCacheInvalidation coverCache;
+	@Autowired
+	private com.peng.tingshu.album.service.ContentVisualService visuals;
 
 
 	@Autowired
@@ -79,7 +81,9 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 
 		// 1.保存声音基本信息
 		TrackInfo trackInfo = new TrackInfo();
-		BeanUtils.copyProperties(trackInfoVo, trackInfo);
+		BeanUtils.copyProperties(trackInfoVo, trackInfo, "canvasUrl", "canvasType", "canvasPosterUrl", "canvasLoopMode");
+		visuals.prepare(trackInfo);
+		visuals.applyCanvas(trackInfo, trackInfoVo);
 		trackInfo.setUserId(AuthContextHolder.getUserId());
 
 		trackInfo.setStatus(SystemConstant.TRACK_STATUS_PASS);  // 声音默认审核通过
@@ -128,6 +132,7 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 	}
 
 	@Override
+	@Transactional(rollbackFor = Exception.class)
 	public void updateTrackInfo(Long trackId, TrackInfoVo trackInfoVo) {
 		// 修改声音基本信息表
 		TrackInfo trackInfo = trackInfoMapper.selectById(trackId);
@@ -145,7 +150,12 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		}
 		String mediaFileIdOld = trackInfo.getMediaFileId();
 
-		BeanUtils.copyProperties(trackInfoVo, trackInfo);
+		String previousCover = trackInfo.getCoverUrl();
+		BeanUtils.copyProperties(trackInfoVo, trackInfo, "coverUrl", "canvasUrl", "canvasType", "canvasPosterUrl", "canvasLoopMode");
+		if (trackInfoVo.isCoverSpecified()) trackInfo.setCoverUrl(trackInfoVo.getCoverUrl());
+		if (!Objects.equals(previousCover, trackInfo.getCoverUrl()) || trackInfo.getThemeColor() == null
+				|| trackInfo.getStickyColor() == null) visuals.prepare(trackInfo);
+		visuals.applyCanvas(trackInfo, trackInfoVo);
 
 		if (!StringUtils.isEmpty(mediaFileIdNew) && !mediaFileIdNew.equals(mediaFileIdOld)) {
 			contentPermissionService.requireMediaOwner(mediaFileIdNew);
@@ -160,6 +170,30 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 			trackInfo.setMediaDuration(new BigDecimal(trackMediaInfoVo.getDuration()));
 		}
 		trackInfoMapper.updateById(trackInfo);
+		var visualUpdate = new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<TrackInfo>()
+				.eq(TrackInfo::getId, trackId).set(TrackInfo::getCoverUrl, trackInfo.getCoverUrl());
+		if (trackInfoVo.isCanvasSpecified()) {
+			visualUpdate.set(TrackInfo::getCanvasUrl, trackInfo.getCanvasUrl())
+					.set(TrackInfo::getCanvasType, trackInfo.getCanvasType())
+					.set(TrackInfo::getCanvasPosterUrl, trackInfo.getCanvasPosterUrl())
+					.set(TrackInfo::getCanvasLoopMode, trackInfo.getCanvasLoopMode());
+		}
+		trackInfoMapper.update(null, visualUpdate);
+		coverCache.track(trackId);
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	@Override
+	public void updateCanvas(Long trackId, TrackInfoVo request) {
+		TrackInfo track = trackInfoMapper.selectById(trackId);
+		if (track == null) throw new GuiguException(404, "声音不存在");
+		contentPermissionService.requireOwnerOrAdmin(track.getUserId());
+		if (!request.isCanvasSpecified()) throw new GuiguException(400, "请提供 Canvas 配置");
+		visuals.applyCanvas(track, request);
+		trackInfoMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<TrackInfo>()
+				.eq(TrackInfo::getId, trackId).set(TrackInfo::getCanvasUrl, track.getCanvasUrl())
+				.set(TrackInfo::getCanvasType, track.getCanvasType()).set(TrackInfo::getCanvasPosterUrl, track.getCanvasPosterUrl())
+				.set(TrackInfo::getCanvasLoopMode, track.getCanvasLoopMode()));
 		coverCache.track(trackId);
 	}
 
@@ -366,6 +400,12 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 
 		var access = listeningAccessService.snapshot(albumInfo);
 		pageParam.getRecords().forEach(track -> {
+			TrackInfo visualTrack = new TrackInfo();
+			BeanUtils.copyProperties(track, visualTrack);
+			var visual = visuals.resolve(visualTrack, albumInfo);
+			track.setThemeColor(visual.themeColor());
+			track.setStickyColor(visual.stickyColor());
+			track.setCanvasType(visual.canvasType());
 			var decision = access.decide(track.getTrackId(), track.getOrderNum(), track.getStatus(), track.getIsOpen(), includeRestricted);
 			track.setPlayable(decision.playable());
 			track.setIsShowPaidMark(!decision.playable());

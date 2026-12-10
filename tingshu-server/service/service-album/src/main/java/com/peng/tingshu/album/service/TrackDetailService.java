@@ -12,13 +12,15 @@ public class TrackDetailService {
     private final AlbumInfoMapper albums;
     private final ContentPermissionService permissions;
     private final ListeningAccessService access;
+    private final ContentVisualService visuals;
 
     public TrackDetailService(TrackInfoMapper tracks, AlbumInfoMapper albums,
-                              ContentPermissionService permissions, ListeningAccessService access) {
+                              ContentPermissionService permissions, ListeningAccessService access, ContentVisualService visuals) {
         this.tracks = tracks;
         this.albums = albums;
         this.permissions = permissions;
         this.access = access;
+        this.visuals = visuals;
     }
 
     public TrackDetailVo detail(Long id) {
@@ -32,9 +34,12 @@ public class TrackDetailService {
                 && "1".equals(track.getIsOpen()) && "0501".equals(track.getStatus());
         if (!published && !manager) throw new GuiguException(404, "声音暂不可用");
         var decision = access.snapshot(album).decide(track.getId(), track.getOrderNum(), track.getStatus(), track.getIsOpen(), manager);
+        var visual = visuals.resolve(track, album);
         return new TrackDetailVo(track.getId(), album.getId(), track.getTrackTitle(), track.getTrackIntro(),
                 track.getCoverUrl(), album.getAlbumTitle(), album.getCoverUrl(), album.getAlbumIntro(),
                 track.getMediaDuration(), track.getOrderNum(), track.getCreateTime(), album.getPayType(),
-                album.getPriceType(), decision.playable(), decision.state(), decision.label());
+                album.getPriceType(), decision.playable(), decision.state(), decision.label(),
+                visual.themeColor(), visual.stickyColor(), visual.canvasUrl(), visual.canvasType(),
+                visual.canvasPosterUrl(), visual.canvasLoopMode());
     }
 }

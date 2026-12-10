@@ -9,6 +9,27 @@ import lombok.Data;
 @Schema(description = "声音信息")
 public class TrackInfoVo {
 
+	private String canvasUrl;
+	private String canvasType;
+	private String canvasPosterUrl;
+	private String canvasLoopMode;
+	@com.fasterxml.jackson.annotation.JsonIgnore
+	private boolean canvasSpecified;
+	@com.fasterxml.jackson.annotation.JsonIgnore
+	private boolean coverSpecified;
+
+	@com.fasterxml.jackson.annotation.JsonSetter("coverUrl")
+	public void setCoverUrl(String value) { coverUrl = value; coverSpecified = true; }
+
+	@com.fasterxml.jackson.annotation.JsonSetter("canvasUrl")
+	public void setCanvasUrl(String value) { canvasUrl = value; canvasSpecified = true; }
+	@com.fasterxml.jackson.annotation.JsonSetter("canvasType")
+	public void setCanvasType(String value) { canvasType = value; canvasSpecified = true; }
+	@com.fasterxml.jackson.annotation.JsonSetter("canvasPosterUrl")
+	public void setCanvasPosterUrl(String value) { canvasPosterUrl = value; canvasSpecified = true; }
+	@com.fasterxml.jackson.annotation.JsonSetter("canvasLoopMode")
+	public void setCanvasLoopMode(String value) { canvasLoopMode = value; canvasSpecified = true; }
+
 	@Positive(message = "专辑Id不能为空")
 	@Schema(description = "专辑id", required = true)
 	private Long albumId;

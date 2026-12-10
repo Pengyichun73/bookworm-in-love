@@ -23,6 +23,8 @@ public interface TrackInfoService extends IService<TrackInfo> {
 
     void updateTrackInfo(Long trackId, TrackInfoVo trackInfoVo);
 
+    void updateCanvas(Long trackId, TrackInfoVo trackInfoVo);
+
     void removeTrackInfo(Long trackId);
 
     List<TrackListVo> getTrackListByIds(List<Long> trackIdList);

@@ -23,54 +23,42 @@ import java.util.Iterator;
 public class CoverPaletteService {
     private final MinioClient minioClient;
     private final MinioProperties properties;
+    private final CoverThemeColorService themes;
 
     public void save(MultipartFile file, String url, String suppliedColor) {
+        if (url == null) return;
+        String objectName = url.substring(url.lastIndexOf('/') + 1);
+        if (!objectName.matches("[a-fA-F0-9]{32}\\.(?i:png|jpg|jpeg|webp|gif)")) return;
         try {
-            String objectName = url.substring(url.lastIndexOf('/') + 1);
-            if (!objectName.matches("[a-fA-F0-9]{32}\\.(?i:png|jpg|jpeg|webp|gif)")) return;
-            if (suppliedColor != null && suppliedColor.matches("#[a-fA-F0-9]{6}")) {
-                write(objectName, suppliedColor.toLowerCase(java.util.Locale.ROOT));
-                return;
-            }
             try (ImageInputStream input = ImageIO.createImageInputStream(file.getInputStream())) {
-                if (input == null) return;
+                if (input == null) { write(objectName, CoverThemeColorService.DEFAULT); return; }
                 Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
-                if (!readers.hasNext()) return;
+                if (!readers.hasNext()) { write(objectName, CoverThemeColorService.DEFAULT); return; }
                 ImageReader reader = readers.next();
                 try {
                     reader.setInput(input, true, true);
                     int width = reader.getWidth(0);
                     int height = reader.getHeight(0);
-                    if (width <= 0 || height <= 0 || (long) width * height > 40_000_000) return;
+                    if (width <= 0 || height <= 0 || (long) width * height > 40_000_000) { write(objectName, CoverThemeColorService.DEFAULT); return; }
                     ImageReadParam parameters = reader.getDefaultReadParam();
-                    parameters.setSourceSubsampling(Math.max(1, width / 32), Math.max(1, height / 32), 0, 0);
+                    parameters.setSourceSubsampling(Math.max(1, width / 36), Math.max(1, height / 36), 0, 0);
                     BufferedImage image = reader.read(0, parameters);
-                    long red = 0;
-                    long green = 0;
-                    long blue = 0;
-                    long samples = 0;
-                    for (int row = 0; row < image.getHeight(); row++) {
-                        for (int column = 0; column < image.getWidth(); column++) {
-                            int pixel = image.getRGB(column, row);
-                            if ((pixel >>> 24) < 128) continue;
-                            red += (pixel >> 16) & 255;
-                            green += (pixel >> 8) & 255;
-                            blue += pixel & 255;
-                            samples++;
-                        }
-                    }
-                    if (samples == 0) return;
-                    String color = String.format("#%02x%02x%02x", red / samples, green / samples, blue / samples);
-                    write(objectName, color);
+                    write(objectName, themes.extract(image));
                 } finally { reader.dispose(); }
             }
         } catch (Exception failure) {
             log.warn("封面主色元数据保存失败，不影响图片上传：{}", failure.getClass().getSimpleName());
+            try {
+                write(objectName, CoverThemeColorService.DEFAULT);
+            } catch (Exception fallbackFailure) {
+                log.warn("封面默认色元数据保存失败：{}", fallbackFailure.getClass().getSimpleName());
+            }
         }
     }
 
-    private void write(String objectName, String color) throws Exception {
-        byte[] metadata = ("{\"version\":1,\"color\":\"" + color + "\"}").getBytes(StandardCharsets.UTF_8);
+    private void write(String objectName, CoverThemeColorService.Theme theme) throws Exception {
+        byte[] metadata = ("{\"version\":2,\"color\":\"" + theme.themeColor()
+                + "\",\"themeColor\":\"" + theme.themeColor() + "\",\"stickyColor\":\"" + theme.stickyColor() + "\"}").getBytes(StandardCharsets.UTF_8);
         minioClient.putObject(PutObjectArgs.builder().bucket(properties.getBucketName())
                 .object(objectName + ".palette.json").contentType("application/json")
                 .stream(new ByteArrayInputStream(metadata), metadata.length, -1).build());

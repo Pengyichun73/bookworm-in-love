@@ -46,6 +46,8 @@ import java.util.stream.Collectors;
 public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo> implements AlbumInfoService {
 	@Autowired
 	private com.peng.tingshu.album.service.CoverCacheInvalidation coverCache;
+	@Autowired
+	private com.peng.tingshu.album.service.ContentVisualService visuals;
 
 
 	@Autowired
@@ -75,6 +77,7 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 
 		AlbumInfo albumInfo = new AlbumInfo();
 		BeanUtils.copyProperties(albumInfoVo, albumInfo);
+		visuals.prepare(albumInfo);
 		albumInfo.setUserId(userId);
 		albumInfo.setIncludeTrackCount(0);
 		albumInfo.setStatus(SystemConstant.ALBUM_STATUS_PASS);//默认审核通过
@@ -199,6 +202,8 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 		String previousHeroUrl = albumInfo.getHeroBgUrl();
 		String previousHeroType = albumInfo.getHeroBgType();
 		BeanUtils.copyProperties(albumInfoVo, albumInfo);
+		if (!java.util.Objects.equals(ownedAlbum.getCoverUrl(), albumInfo.getCoverUrl())
+				|| albumInfo.getThemeColor() == null || albumInfo.getStickyColor() == null) visuals.prepare(albumInfo);
 		if (!albumInfoVo.isHeroBackgroundSpecified()) {
 			albumInfo.setHeroBgUrl(previousHeroUrl);
 			albumInfo.setHeroBgType(previousHeroType);

@@ -17,13 +17,15 @@ public class PlaybackService {
     private final TrackInfoMapper trackMapper;
     private final ContentPermissionService permissions;
     private final ListeningAccessService access;
+    private final ContentVisualService visuals;
 
     public PlaybackService(AlbumInfoMapper albumMapper, TrackInfoMapper trackMapper,
-                           ContentPermissionService permissions, ListeningAccessService access) {
+                           ContentPermissionService permissions, ListeningAccessService access, ContentVisualService visuals) {
         this.albumMapper = albumMapper;
         this.trackMapper = trackMapper;
         this.permissions = permissions;
         this.access = access;
+        this.visuals = visuals;
     }
 
     public Map<String, Object> resolve(Long trackId) {
@@ -37,7 +39,13 @@ public class PlaybackService {
         boolean managerPreview = restricted && permissions.isOwnerOrAdmin(album.getUserId());
         var decision = access.snapshot(album).decide(trackId, track.getOrderNum(), track.getStatus(), track.getIsOpen(), managerPreview);
         if (!decision.playable()) throw new GuiguException(403, decision.label());
-        return Map.of("trackId", trackId, "mediaUrl", track.getMediaUrl(), "mediaDuration", track.getMediaDuration());
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("trackId", trackId);
+        result.put("mediaUrl", track.getMediaUrl());
+        result.put("mediaDuration", track.getMediaDuration());
+        result.put("coverUrl", StringUtils.hasText(track.getCoverUrl()) ? track.getCoverUrl() : album.getCoverUrl());
+        visuals.resolve(track, album).putInto(result);
+        return result;
     }
 
 }

@@ -10,6 +10,14 @@ import java.util.Date;
 @Schema(description = "用户专辑声音列表信息")
 public class AlbumTrackListVo {
 
+	private String coverUrl;
+	private String themeColor;
+	private String stickyColor;
+	private String canvasUrl;
+	private String canvasType;
+	private String canvasPosterUrl;
+	private String canvasLoopMode;
+
 	@Schema(description = "声音id")
 	private Long trackId;
 

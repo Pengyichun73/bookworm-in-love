@@ -103,6 +103,15 @@ public class TrackInfoApiController {
 	}
 
 	//http://localhost:8500/api/album/trackInfo/updateTrackInfo/51943
+	@PutMapping("/{trackId}/canvas")
+	@TingshuLogin
+	@Operation(summary = "仅更新声音 Canvas")
+	@AuditLog(action = "TRACK_CANVAS_UPDATE", resourceType = "track", resourceId = "#p0")
+	public Result updateCanvas(@PathVariable Long trackId, @RequestBody TrackInfoVo request) {
+		trackInfoService.updateCanvas(trackId, request);
+		return Result.ok();
+	}
+
 	@PutMapping("/updateTrackInfo/{trackId}")
 	@TingshuLogin
 	@Operation(summary = "修改声音")

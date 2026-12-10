@@ -78,6 +78,8 @@ def main():
                 if not entry.filename.lower().endswith(('.jks', '.pem', '.key', '.keystore', '.p12', '.pfx')):
                     target.writestr(entry, source.read(entry.filename))
         java_build = {'context': str(artifact), 'dockerfile': str(ROOT / '环境搭建/cloud/docker/Dockerfile.java')}
+        if name == 'service-album':
+            java_build['args'] = {'INSTALL_CANVAS_TOOLS': 'true'}
         services[name] = {**common, 'image': 'bookworm/' + name + ':local', 'build': build('Dockerfile.java', MODULE=module),
             'network_mode': 'service:ssh-tunnel', 'mem_limit': '640m', 'environment': environment,
             'volumes': [mounts(path, '/run/bookworm/application.properties'),

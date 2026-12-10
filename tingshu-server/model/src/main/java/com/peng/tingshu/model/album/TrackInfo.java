@@ -13,6 +13,13 @@ import java.math.BigDecimal;
 @TableName("track_info")
 public class TrackInfo extends BaseEntity {
 
+	private String themeColor;
+	private String stickyColor;
+	private String canvasUrl;
+	private String canvasType;
+	private String canvasPosterUrl;
+	private String canvasLoopMode;
+
 	private static final long serialVersionUID = 1L;
 
 	@Schema(description = "用户id")

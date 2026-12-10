@@ -29,6 +29,16 @@ public class FileUploadApiController {
     @Autowired
     private com.peng.tingshu.album.service.HeroMediaService heroMediaService;
 
+    @Autowired
+    private com.peng.tingshu.album.service.CanvasMediaService canvasMediaService;
+
+    @PostMapping("/fileUpload/canvas")
+    @TingshuLogin
+    @Operation(summary = "上传并规范化声音 Canvas")
+    public Result<java.util.Map<String, Object>> canvasUpload(@RequestParam("file") MultipartFile file) {
+        return Result.ok(canvasMediaService.upload(file));
+    }
+
     @PostMapping("/heroUpload")
     @TingshuLogin
     @Operation(summary = "上传页面背景图片或视频")

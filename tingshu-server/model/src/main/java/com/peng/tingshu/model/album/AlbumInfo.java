@@ -14,6 +14,9 @@ import java.util.List;
 @TableName("album_info")
 public class AlbumInfo extends BaseEntity {
 
+	private String themeColor;
+	private String stickyColor;
+
 	private static final long serialVersionUID = 1L;
 
 	@Schema(description = "用户id")
