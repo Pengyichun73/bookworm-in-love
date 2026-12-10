@@ -14,6 +14,8 @@ import AppIcon from './AppIcon.vue';
 import SyncedLyrics from './SyncedLyrics.vue';
 import PlayerSlider from './PlayerSlider.vue';
 import MediaHeroBackdrop from './MediaHeroBackdrop.vue';
+import type { ContentVisualFields } from '../api/albums/interfaces';
+import { useVisualPreferencesStore } from '../stores/visualPreferences';
 
 type VisualMode = 'cover' | 'artist' | 'lyrics';
 const props = withDefaults(defineProps<{
@@ -43,10 +45,9 @@ const contextError = ref('');
 const permitted = ref(false);
 const creatorPhoto = ref('');
 const creatorIntro = ref('');
-const heroUrl = ref<string | null>(null);
-const heroType = ref<string | null>(null);
-const reducedQuery = matchMedia('(prefers-reduced-motion: reduce)');
-const reduced = ref(reducedQuery.matches);
+const trackVisual = ref<ContentVisualFields | null>(null);
+const visual = useVisualPreferencesStore();
+const reduced = computed(() => visual.effectiveReducedMotion);
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 let returnTimer: ReturnType<typeof setTimeout> | undefined;
 let scrollFrame = 0;
@@ -55,7 +56,9 @@ let contextVersion = 0;
 let controller: AbortController | undefined;
 let disposed = false;
 let ownsFullscreen = false;
+let fullscreenTarget: HTMLElement | undefined;
 let manualFullscreenExit = false;
+let movingIdleFocus = false;
 
 const overlay = useOverlay({ open: () => props.open, close: () => emit('close'), panel: () => rootEl.value, trigger: () => props.returnFocusEl?.isConnected ? props.returnFocusEl : document.querySelector<HTMLButtonElement>('.player-bar .transcript-toggle'), initialFocus: () => rootEl.value, modal: true, dismissOutside: false });
 const trackKey = computed(() => String(player.chapter?.id || ''));
@@ -63,11 +66,12 @@ const trackId = computed(() => {
   const value = Number(trackKey.value);
   return !player.album?.demo && Number.isSafeInteger(value) && value > 0 ? value : 0;
 });
-const coverUrl = computed(() => player.album?.cover ? resolveMediaUrl(player.album.cover) : '');
+const coverUrl = computed(() => resolveMediaUrl(player.chapter?.coverUrl || player.album?.cover || ''));
 const suppliedArtistMatches = computed(() => !props.artistTrackKey || props.artistTrackKey === trackKey.value);
 const artistPhoto = computed(() => resolveMediaUrl(creatorPhoto.value || (suppliedArtistMatches.value ? props.artistAvatarUrl || '' : '')));
 const artistDescription = computed(() => creatorIntro.value || (suppliedArtistMatches.value ? props.artistIntro || '' : ''));
-const palette = useAlbumPalette(() => props.open ? player.album?.id : undefined, () => props.open ? coverUrl.value : undefined);
+const palette = useAlbumPalette(() => props.open ? player.album?.id : undefined, () => props.open ? coverUrl.value : undefined,
+  () => props.open ? player.chapter : undefined);
 const subtitleTrackId = computed(() => props.open && permitted.value ? trackId.value : 0);
 const { transcript, loading: transcriptLoading, error: transcriptError } = usePublishedTranscript(subtitleTrackId, () => auth.token);
 const cues = computed(() => permitted.value && transcript.value?.trackId === trackId.value && transcript.value.available !== false ? transcript.value.cues || [] : []);
@@ -86,7 +90,7 @@ async function loadContext() {
   const revision = ++contextVersion;
   controller?.abort(); controller = new AbortController();
   const request = controller;
-  permitted.value = false; contextError.value = ''; creatorPhoto.value = ''; creatorIntro.value = ''; heroUrl.value = null; heroType.value = null;
+  permitted.value = false; contextError.value = ''; creatorPhoto.value = ''; creatorIntro.value = ''; trackVisual.value = null;
   if (!props.open || !trackId.value || !player.album || isDemoMode) { contextLoading.value = false; return; }
   const id = trackId.value;
   const albumId = Number(player.album.id);
@@ -96,7 +100,7 @@ async function loadContext() {
   const permission = async () => {
     try {
       const detail = (await albumsService.getTrackDetail(id, { signal: request.signal, session })).data;
-      if (valid() && detail.trackId === id) permitted.value = detail.playable === true;
+      if (valid() && detail.trackId === id) { permitted.value = detail.playable === true; trackVisual.value = detail; }
     } catch { if (valid()) contextError.value = '当前播放资格暂时无法核对。'; }
   };
   const albumContext = async () => {
@@ -104,7 +108,6 @@ async function loadContext() {
     try {
       const detail = (await albumsService.getAlbumDetail(albumId, { signal: request.signal, session })).data;
       if (!valid() || detail.albumInfo.id !== albumId) return;
-      heroUrl.value = detail.albumInfo.heroBgUrl || null; heroType.value = detail.albumInfo.heroBgType || null;
       creatorPhoto.value = detail.announcer?.avatarUrl || '';
       if (detail.announcer?.id) {
         try {
@@ -119,20 +122,27 @@ async function loadContext() {
 }
 function clearIdleTimer() { clearTimeout(idleTimer); idleTimer = undefined; clearTimeout(returnTimer); returnTimer = undefined; }
 function scheduleIdle() {
+  if (movingIdleFocus) return;
   clearIdleTimer();
   if (idle.value && scrollEl.value) scrollEl.value.scrollTo({ top: scrollEl.value.scrollTop, behavior: 'instant' });
   idle.value = false;
-  if (!props.open || seeking.value || pointerHolding.value || document.hidden) return;
+  if (!props.open || !overlay.top.value || seeking.value || pointerHolding.value || document.hidden) return;
   idleTimer = setTimeout(() => {
-    if (!props.open || seeking.value || pointerHolding.value || document.hidden) return;
+    if (!props.open || !overlay.top.value || seeking.value || pointerHolding.value || document.hidden) return;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && rootEl.value?.contains(focused) && focused.closest('.imm-topbar, .imm-bottom-bar, .imm-info-cards')) {
+      movingIdleFocus = true;
+      try { rootEl.value.focus({ preventScroll: true }); } finally { movingIdleFocus = false; }
+    }
     idle.value = true;
     returnTimer = setTimeout(() => {
       if (!props.open || !idle.value) return;
       scrollEl.value?.scrollTo({ top: 0, behavior: reduced.value ? 'instant' : 'smooth' });
-    }, 240);
+    }, reduced.value ? 0 : 240);
   }, 2000);
 }
 function onScroll() {
+  if (!props.open) return;
   cancelAnimationFrame(scrollFrame);
   scrollFrame = requestAnimationFrame(() => {
     scrollProgress.value = Math.max(0, Math.min(1, (scrollEl.value?.scrollTop || 0) / 360));
@@ -158,6 +168,7 @@ async function toggleBrowserFullscreen() {
       await document.exitFullscreen();
     } else if (!document.fullscreenElement && rootEl.value?.requestFullscreen) {
       const target = rootEl.value;
+      fullscreenTarget = target;
       await target.requestFullscreen();
       if ((!props.open || disposed) && document.fullscreenElement === target) await document.exitFullscreen();
     }
@@ -166,19 +177,21 @@ async function toggleBrowserFullscreen() {
 function onFullscreenChange() {
   const previouslyOwned = ownsFullscreen;
   ownsFullscreen = Boolean(rootEl.value && document.fullscreenElement === rootEl.value);
+  if (ownsFullscreen) fullscreenTarget = rootEl.value;
   isFullscreen.value = ownsFullscreen;
   if (previouslyOwned && !ownsFullscreen && props.open && !manualFullscreenExit) emit('close');
   if (!ownsFullscreen) manualFullscreenExit = false;
 }
 async function exitOwnedFullscreen() {
-  const owned = rootEl.value && document.fullscreenElement === rootEl.value;
+  const targetFullscreen = fullscreenTarget || rootEl.value;
+  const owned = targetFullscreen && document.fullscreenElement === targetFullscreen;
+  fullscreenTarget = undefined;
   ownsFullscreen = false; isFullscreen.value = false; manualFullscreenExit = false;
   if (!owned) return;
   try { await document.exitFullscreen(); } catch { }
   const target = props.returnFocusEl?.isConnected ? props.returnFocusEl : document.querySelector<HTMLButtonElement>('.player-bar .transcript-toggle');
   if (!props.open && !document.fullscreenElement && !hasModalOverlay() && target?.isConnected && target.getClientRects().length && !target.matches(':disabled')) target.focus({ preventScroll: true });
 }
-function changedMotion() { reduced.value = reducedQuery.matches; }
 function visibility() { if (document.hidden) clearIdleTimer(); else scheduleIdle(); }
 function releaseListeners() {
   document.removeEventListener('fullscreenchange', onFullscreenChange);
@@ -186,20 +199,17 @@ function releaseListeners() {
   window.removeEventListener('pointerup', pointerUp);
   window.removeEventListener('pointercancel', pointerUp);
   window.removeEventListener('blur', pointerUp);
-  reducedQuery.removeEventListener('change', changedMotion);
 }
 watch(() => props.open, async visible => {
   clearIdleTimer(); idle.value = false; seeking.value = false; pointerHolding.value = false; positionPreview.value = null; pointerOrigin = null;
   releaseListeners();
   if (!visible) { void exitOwnedFullscreen(); cancelAnimationFrame(scrollFrame); return; }
   mode.value = props.initialMode; scrollProgress.value = 0;
-  reduced.value = reducedQuery.matches;
   document.addEventListener('fullscreenchange', onFullscreenChange);
   document.addEventListener('visibilitychange', visibility);
   window.addEventListener('pointerup', pointerUp);
   window.addEventListener('pointercancel', pointerUp);
   window.addEventListener('blur', pointerUp);
-  reducedQuery.addEventListener('change', changedMotion);
   await nextTick();
   if (props.open) { if (scrollEl.value) scrollEl.value.scrollTop = 0; scheduleIdle(); }
 }, { immediate: true });
@@ -207,14 +217,19 @@ watch([() => props.open, trackKey, () => player.album?.id, () => auth.sessionRev
 watch([coverUrl, artistPhoto], () => { coverFailed.value = false; artistFailed.value = false; });
 watch(trackKey, () => { positionPreview.value = null; seeking.value = false; if (!trackKey.value) emit('close'); else if (props.open) scheduleIdle(); });
 watch(() => auth.sessionRevision, () => { if (props.open) emit('close'); });
+watch(() => overlay.top.value, top => {
+  if (top) scheduleIdle();
+  else { clearIdleTimer(); idle.value = false; }
+});
+watch(reduced, () => { if (props.open) scheduleIdle(); });
 onBeforeUnmount(() => { disposed = true; contextVersion++; controller?.abort(); clearIdleTimer(); cancelAnimationFrame(scrollFrame); releaseListeners(); void exitOwnedFullscreen(); });
 </script>
 
 <template>
   <Teleport to="body"><Transition name="imm-fade">
     <section v-if="open" ref="rootEl" class="imm-overlay" :class="{ 'is-idle': idle }" :style="backdropStyle" role="dialog" aria-modal="true" aria-label="当前播放全屏沉浸视图" tabindex="-1" @pointermove="onPointerMove" @pointerdown.capture="pointerDown" @click.capture="scheduleIdle" @keydown.capture="scheduleIdle" @focusin="scheduleIdle" @wheel.passive="scheduleIdle">
-      <MediaHeroBackdrop v-if="heroUrl && heroType" class="imm-custom-background" :url="heroUrl" :type="heroType" :album-id="player.album?.id" :cover="coverUrl" />
-      <header class="imm-topbar"><span class="imm-source">{{ player.album?.title || '当前播放' }}</span><div class="imm-tools">
+      <MediaHeroBackdrop class="imm-custom-background" :url="permitted ? trackVisual?.canvasUrl : null" :type="trackVisual?.canvasType" :poster="trackVisual?.canvasPosterUrl" :loop-mode="trackVisual?.canvasLoopMode" :pending="contextLoading && !trackVisual" :identity="trackKey" :album-id="player.album?.id" :cover="coverUrl" :theme-color="player.chapter?.themeColor" :sticky-color="player.chapter?.stickyColor" :active="open && player.playing && !player.loading" />
+      <header class="imm-topbar" :inert="idle"><span class="imm-source">{{ player.album?.title || '当前播放' }}</span><div class="imm-tools">
         <button type="button" class="imm-tool-btn" :class="{ active: mode === 'cover' }" :aria-pressed="mode === 'cover'" title="显示封面" aria-label="显示封面" @click.stop="setMode('cover')"><AppIcon name="Disc3" :size="18" /></button>
         <button type="button" class="imm-tool-btn" :class="{ active: mode === 'artist' }" :aria-pressed="mode === 'artist'" title="显示艺人照片" aria-label="显示艺人照片" @click.stop="setMode('artist')"><AppIcon name="User" :size="18" /></button>
         <button type="button" class="imm-tool-btn" :class="{ active: mode === 'lyrics' }" :aria-pressed="mode === 'lyrics'" title="显示歌词" aria-label="显示歌词" @click.stop="setMode('lyrics')"><AppIcon name="Mic" :size="18" /></button>
@@ -233,7 +248,7 @@ onBeforeUnmount(() => { disposed = true; contextVersion++; controller?.abort(); 
         </div>
       </div>
       <div class="imm-idle-caption" aria-hidden="true"><strong>{{ player.chapter?.title || player.album?.title || '未在播放' }}</strong><span>{{ player.album?.creator || '' }}</span></div>
-      <footer class="imm-bottom-bar">
+      <footer class="imm-bottom-bar" :inert="idle">
         <div class="imm-bar-meta"><img v-if="coverUrl && !coverFailed" class="imm-bar-thumb" :src="coverUrl" alt="" @error="coverFailed = true" /><span v-else class="imm-bar-thumb imm-bar-thumb-empty"><AppIcon name="AudioLines" :size="18" /></span><div class="imm-bar-copy"><strong>{{ player.chapter?.title || '未在播放' }}</strong><span>{{ player.album?.creator || player.album?.title || '' }}</span></div></div>
         <div class="imm-bar-center"><div class="imm-bar-controls"><button type="button" class="imm-tool-btn" aria-label="上一章" :disabled="!player.chapter || player.loading" @click.stop="player.skip(-1); scheduleIdle()"><AppIcon name="SkipBack" :size="18" /></button><button type="button" class="imm-play-btn" :disabled="!player.chapter || player.loading" :aria-label="player.playing ? '暂停' : '播放'" @click.stop="player.toggle(); scheduleIdle()"><AppIcon :name="player.loading ? 'LoaderCircle' : player.playing ? 'Pause' : 'Play'" :size="18" /></button><button type="button" class="imm-tool-btn" aria-label="下一章" :disabled="!player.chapter || player.loading" @click.stop="player.skip(1); scheduleIdle()"><AppIcon name="SkipForward" :size="18" /></button></div><div class="imm-timeline"><span>{{ formatTime(displayPosition) }}</span><PlayerSlider label="沉浸视图播放进度" :value="player.position" :max="player.duration" :disabled="!player.chapter || player.loading" :reset-key="trackKey" :format-value="formatTime" :read-live-value="player.readPosition" :live="player.playing" @preview="previewPosition" @commit="seek" /><span>{{ formatTime(player.duration) }}</span></div></div>
         <div class="imm-bar-right"><span>静止 2 秒进入纯净视图 · Esc 退出</span></div>

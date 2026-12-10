@@ -16,6 +16,7 @@ import AppIcon from '../components/AppIcon.vue';
 import AccessBadge from '../components/AccessBadge.vue';
 import { useTrackUploadQueue, validateAudioFile } from '../composables/useTrackUploadQueue';
 import TrackUploadTasks from '../components/TrackUploadTasks.vue';
+import CanvasMediaEditor from '../components/CanvasMediaEditor.vue';
 import { inspectTrackUpload } from '../utils/trackUploadInspection';
 import AlbumCard from '../components/AlbumCard.vue';
 import HeroMediaPicker, { type HeroMedia } from '../components/HeroMediaPicker.vue';
@@ -444,6 +445,7 @@ onBeforeUnmount(() => {
               <div v-else-if="savedTracks.length" class="studio-saved-tracks"><button v-for="(track, index) in savedTracks" :key="track.id" type="button" class="studio-track-row" :class="{ 'is-selected': savedTrackId === track.id }" :disabled="Boolean(busy) || previewLoading" :aria-pressed="savedTrackId === track.id" @click="previewTrack(track.id)"><span class="studio-track-number">{{ (tracksPage - 1) * tracksPageSize + index + 1 }}</span><strong>{{ track.title }}</strong><span class="studio-track-action"><AppIcon :name="savedTrackId === track.id && playing ? 'Volume2' : 'Play'" :size="15" />{{ savedTrackId === track.id ? '已载入' : '试听' }}</span></button></div>
               <p v-else class="studio-empty">{{ selectedAlbumId ? '这张专辑还没有已保存的声音。' : '选择一张专辑，开始整理你的声音。' }}</p>
               <PaginationControls v-if="canWrite" :page="tracksPage" :page-size="tracksPageSize" :total="tracksTotal" :disabled="tracksLoading || Boolean(busy)" label="个声音" @change="loadTracks" />
+              <CanvasMediaEditor :tracks="savedTracks" :disabled="!canWrite || Boolean(busy) || tracksLoading" />
             </section>
           </div>
         </Transition>

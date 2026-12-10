@@ -17,7 +17,7 @@ import {
   WorksInfoPageInterface,
   ProcessParams
 } from "../albums/interfaces"
-import type { ListeningProgressMetadata } from './interfaces'
+import type { ContentVisualFields, ListeningProgressMetadata } from './interfaces'
 
 class CateGory extends Service {
   getTrackDetail(id: number, options: { session?: RequestSession; signal?: AbortSignal } = {}) {
@@ -89,7 +89,7 @@ class CateGory extends Service {
   }
 
   getPlayback(id: number, signal?: AbortSignal, session?: RequestSession) {
-    return this.get<{ trackId: number; mediaUrl: string; mediaDuration: number }>({
+    return this.get<ContentVisualFields & { trackId: number; mediaUrl: string; mediaDuration: number; coverUrl?: string | null }>({
       url: `/api/album/trackInfo/play/${id}`,
       signal,
       session,

@@ -7,11 +7,13 @@ import { useAuthStore } from '../stores/auth';
 import { formatTime } from '../utils/storage';
 import type { LyricsPosterSource } from '../utils/lyricsPoster';
 import LyricsPosterDialog from './LyricsPosterDialog.vue';
+import { useVisualPreferencesStore } from '../stores/visualPreferences';
 
 const props = defineProps<{ cues: TranscriptCue[]; position: number; connected: boolean; seekable: boolean; posterSource?: LyricsPosterSource }>();
 const emit = defineEmits<{ seek: [seconds: number] }>();
 const display = useLyricsDisplayStore();
 const auth = useAuthStore();
+const visual = useVisualPreferencesStore();
 const posterOpen = ref(false);
 const posterAllowed = computed(() => Boolean(props.posterSource && Number.isSafeInteger(props.posterSource.trackId) && props.posterSource.trackId > 0 && Number.isSafeInteger(props.posterSource.revisionId) && props.posterSource.revisionId > 0 && props.cues.length));
 const displayStyle = computed(() => ({ '--lyrics-font-scale': display.size === 'small' ? .85 : display.size === 'large' ? 1.15 : 1, '--lyrics-text-align': display.alignment }));
@@ -55,7 +57,7 @@ function scrollCurrent() {
       const line = viewport.value.querySelector<HTMLElement>(`[data-line="${active.value}"]`);
       if (!line || !viewport.value.clientHeight) return;
       const top = line.offsetTop - viewport.value.clientHeight / 2 + line.clientHeight / 2;
-      if (Math.abs(viewport.value.scrollTop - top) > 1) viewport.value.scrollTo({ top, behavior: reducedMotion.value ? 'instant' : 'smooth' });
+      if (Math.abs(viewport.value.scrollTop - top) > 1) viewport.value.scrollTo({ top, behavior: reducedMotion.value || visual.effectiveReducedMotion ? 'instant' : 'smooth' });
     });
   });
 }
@@ -88,6 +90,7 @@ function isActive(cue: TranscriptCue) { return props.connected && cue.startMs <=
 function motionChanged(event: MediaQueryListEvent) { reducedMotion.value = event.matches; scrollCurrent(); }
 function visibilityChanged() { if (document.hidden) cancelAnimationFrame(scrollFrame); else scrollCurrent(); }
 watch([active, () => props.connected], scrollCurrent);
+watch(() => visual.effectiveReducedMotion, scrollCurrent);
 watch(() => props.cues, () => { touching = false; touchOrigin = undefined; follow(); });
 watch([() => display.size, () => display.alignment, () => display.showTimes], () => { void nextTick(updateLayout); });
 watch([() => auth.sessionRevision, () => auth.token, () => props.posterSource, () => props.cues], () => { posterOpen.value = false; }, { flush: 'sync' });

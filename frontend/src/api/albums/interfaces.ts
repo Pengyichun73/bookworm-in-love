@@ -1,3 +1,12 @@
+export interface ContentVisualFields {
+  themeColor?: string | null;
+  stickyColor?: string | null;
+  canvasUrl?: string | null;
+  canvasType?: 'image' | 'video' | 'none' | null;
+  canvasPosterUrl?: string | null;
+  canvasLoopMode?: 'continuous' | 'rebound' | 'hardcut' | null;
+}
+
 // 专辑属性值接口
 export interface AlbumAttributeValueVoListInterface {
   attributeId: number
@@ -18,7 +27,7 @@ export interface AttributeListInterface {
   [propName: string]: any
 }
 // 专辑信息接口
-export interface AlbumInfoInterface extends AnyInterface {
+export interface AlbumInfoInterface extends AnyInterface, ContentVisualFields {
   heroBgUrl?: string | null
   heroBgType?: 'image' | 'video' | null
   albumTitle: string
@@ -39,7 +48,7 @@ export interface AlbumInfoInterface extends AnyInterface {
   id?: number | string
 }
 // 声音信息接口
-export interface TrackInfoInterface extends AnyInterface {
+export interface TrackInfoInterface extends AnyInterface, ContentVisualFields {
   id?: number | string
   albumId?: number | string
   mediaFileId: string
@@ -51,7 +60,7 @@ export interface TrackInfoInterface extends AnyInterface {
   isOpen: number | string
 }
 
-export interface TrackDetailInterface {
+export interface TrackDetailInterface extends ContentVisualFields {
   previewStartSec?: number | null;
   previewEndSec?: number | null;
   previewSource?: string | null;
@@ -151,7 +160,7 @@ export interface AnnouncerInterface {
   vipExpireTime: null | string;
 }
 
-export interface AlbumInterface {
+export interface AlbumInterface extends ContentVisualFields {
   heroBgUrl?: string | null;
   heroBgType?: 'image' | 'video' | null;
   id: number;
@@ -216,7 +225,8 @@ export interface AlbumDetailInterface {
   startPlayTrackId: null | number;
 }
 // 专辑声音接口
-export interface TrackInterface {
+export interface TrackInterface extends ContentVisualFields {
+  coverUrl?: string | null;
   previewStartSec?: number | null;
   previewEndSec?: number | null;
   previewSource?: string | null;

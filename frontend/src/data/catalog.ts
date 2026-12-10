@@ -1,4 +1,6 @@
-export interface ListeningAlbum {
+import type { ContentVisualFields } from '../api/albums/interfaces';
+
+export interface ListeningAlbum extends ContentVisualFields {
   id: number | string;
   title: string;
   creator: string;
@@ -12,7 +14,8 @@ export interface ListeningAlbum {
   priceType?: string;
 }
 
-export interface ListeningChapter {
+export interface ListeningChapter extends ContentVisualFields {
+  coverUrl?: string | null;
   previewStartSec?: number | null;
   previewEndSec?: number | null;
   previewSource?: string | null;

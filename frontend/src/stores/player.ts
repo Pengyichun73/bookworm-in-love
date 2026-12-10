@@ -3,6 +3,7 @@ import { ref, computed, watch, onScopeDispose } from 'vue';
 import { albumsService } from '../api';
 import { demoAudioUrl, isDemoMode } from '../config';
 import type { ListeningAlbum, ListeningChapter } from '../data/catalog';
+import { contentVisual } from '../utils/contentVisual';
 import { readLocal, saveLocal } from '../utils/storage';
 import { useLibraryStore } from './library';
 import { useMediaSession } from '../composables/useMediaSession';
@@ -348,6 +349,8 @@ export const usePlayerStore = defineStore('player', () => {
         ]);
         mediaUrl = playback.data.mediaUrl;
         if (!currentRequest(request)) return;
+        Object.assign(nextChapter, contentVisual(playback.data));
+        nextChapter.coverUrl = playback.data.coverUrl;
         if (!explicit && !automatic) {
           const selected = chooseListeningPosition(listeningProgress.find(nextAlbum.id, nextChapter.id), cloud?.record || null);
           startAt = selected.position;
@@ -468,7 +471,7 @@ export const usePlayerStore = defineStore('player', () => {
       const mediaDuration = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
       const complete = mediaDuration > 0 && target.positionSeconds >= mediaDuration;
       const restoredPosition = complete || !mediaDuration ? 0 : Math.min(target.positionSeconds, mediaDuration);
-      const restoredChapter: ListeningChapter = { id: detail.trackId, title: detail.trackTitle, duration: mediaDuration, locked: false, accessState: detail.accessState, accessLabel: detail.accessLabel };
+      const restoredChapter: ListeningChapter = { ...contentVisual(detail), coverUrl: detail.coverUrl || detail.albumCoverUrl, id: detail.trackId, title: detail.trackTitle, duration: mediaDuration, locked: false, accessState: detail.accessState, accessLabel: detail.accessLabel };
       let restoredQueue = [restoredChapter];
       let restoredIndex = 0;
       let paging: typeof queuePaging.value = null;

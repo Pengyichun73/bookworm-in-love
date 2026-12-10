@@ -5,9 +5,11 @@ import { useAlbumPalette } from '../composables/useAlbumPalette';
 import { useListeningMotion } from '../composables/useListeningMotion';
 import { photoSoundscapes } from '../data/soundscapes';
 import AtmosphereImage from './AtmosphereImage.vue';
+import { useVisualPreferencesStore } from '../stores/visualPreferences';
 
 const props = withDefaults(defineProps<{ scene: ListeningScene; cover?: string; motion?: boolean; active?: boolean; lyrics?: boolean }>(), { cover: '', motion: true, active: false, lyrics: false });
 const palette = useAlbumPalette(() => undefined, () => props.cover);
+const visual = useVisualPreferencesStore();
 const { running } = useListeningMotion(() => props.active, () => props.motion);
 const photoScene = computed(() => photoSoundscapes.find(scene => scene.id === props.scene));
 const styleVars = computed(() => {
@@ -19,7 +21,7 @@ const styleVars = computed(() => {
 <template>
   <div class="listening-backdrop" :class="{ 'is-running': running, 'for-lyrics': lyrics, 'motion-disabled': !running }" :style="styleVars" aria-hidden="true">
     <Transition name="ambience-fade">
-      <div :key="scene" class="ambience-scene" :class="`scene-${scene}`">
+      <div v-if="visual.values.ambientColorEnabled" :key="scene" class="ambience-scene" :class="`scene-${scene}`">
         <AtmosphereImage v-if="photoScene" :scene="photoScene" :active="active" :motion="motion" :reading="lyrics" />
         <template v-else-if="scene === 'gallery-mat'">
           <div class="gallery-beam"></div>

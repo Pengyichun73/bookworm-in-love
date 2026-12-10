@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { contentVisual } from '../utils/contentVisual';
 import ContentUnavailable from '../components/ContentUnavailable.vue';
 import AiPageHelpButton from '../components/ai/AiPageHelpButton.vue';
 import { useSupportPage } from '../composables/usePageSupport';
@@ -19,6 +20,7 @@ import { useAuthStore } from '../stores/auth';
 import ContentSkeleton from '../components/ContentSkeleton.vue';
 import MediaHeroBackdrop from '../components/MediaHeroBackdrop.vue';
 import { useImageReveal } from '../composables/useImageReveal';
+import { useAlbumPalette } from '../composables/useAlbumPalette';
 import DetailStickyBar from '../components/DetailStickyBar.vue';
 import ContextMenu from '../components/ContextMenu.vue';
 import { useSubscriptionsStore } from '../stores/subscriptions';
@@ -36,6 +38,7 @@ const reel = usePreviewReelStore();
 const playlists = usePlaylistsStore();
 const player = usePlayerStore();
 const album = ref<ListeningAlbum | null>(null);
+const albumPalette = useAlbumPalette(() => album.value?.id, () => album.value?.cover, () => pricing.value || undefined);
 useSupportPage(() => album.value && ({ path: `/album/${album.value.id}`, title: album.value.title }));
 const { image: coverImage, ready: coverReady, failed: coverFailed, reveal: revealCover, fail: failCover } = useImageReveal(() => album.value?.cover);
 const chapters = ref<ListeningChapter[]>([]);
@@ -155,7 +158,7 @@ async function loadChapters(page: number) {
     chapterPages.value = Number(response.data.pages);
     const lastPage = Math.max(1, chapterPages.value);
     if (page > lastPage) { await loadChapters(lastPage); return; }
-    chapters.value = response.data.records.map(track => ({ id: track.trackId, title: track.trackTitle, duration: track.mediaDuration, locked: track.playable === undefined ? track.isShowPaidMark : !track.playable, accessState: track.accessState, accessLabel: track.accessLabel, status: track.status, isOpen: track.isOpen }));
+    chapters.value = response.data.records.map(track => ({ ...contentVisual(track), coverUrl: track.coverUrl, id: track.trackId, title: track.trackTitle, duration: track.mediaDuration, locked: track.playable === undefined ? track.isShowPaidMark : !track.playable, accessState: track.accessState, accessLabel: track.accessLabel, status: track.status, isOpen: track.isOpen }));
   } catch (failure) { if (version === chapterVersion) chapterError.value = failure instanceof Error ? failure.message : '章节读取失败'; }
   finally { if (version === chapterVersion) chapterLoading.value = false; }
 }
@@ -218,7 +221,7 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
   <div v-if="album" class="album-page">
     <nav class="breadcrumbs" aria-label="面包屑"><RouterLink to="/">发现</RouterLink><AppIcon name="ChevronRight" :size="13" /><RouterLink to="/categories">{{ album.category || '专辑' }}</RouterLink><AppIcon name="ChevronRight" :size="13" /><span>{{ album.title }}</span></nav>
     <section class="album-hero-banner" aria-labelledby="album-title">
-      <MediaHeroBackdrop :url="pricing?.heroBgUrl" :type="pricing?.heroBgType" :album-id="album.id" :cover="coverFailed ? '' : album.cover" />
+      <MediaHeroBackdrop :url="pricing?.heroBgUrl" :type="pricing?.heroBgType" :album-id="album.id" :cover="coverFailed ? '' : album.cover" :theme-color="pricing?.themeColor" :sticky-color="pricing?.stickyColor" />
       <div class="album-hero-inner">
         <div class="album-hero-cover">
           <template v-if="album.cover && !coverFailed">
@@ -250,7 +253,7 @@ onBeforeUnmount(() => { loadVersion++; chapterVersion++; clearTimeout(copyTimer)
     <p v-if="pricingSummary" class="album-pricing-summary">{{ pricingSummary }}</p>
     <p v-if="album.demo" class="demo-notice"><AppIcon name="Headphones" :size="16" />{{ demoAudioUrl ? '本专辑为界面演示，配置的演示音源不是书籍正文。' : '本专辑仅供界面展示，未配置演示音源。' }}收藏仅保存在本地，不产生服务端订阅或购买记录。</p>
     <p v-if="isAdminPreview" class="soft-note">管理预览 · {{ pricing?.isOpen !== '1' ? '专辑未公开' : '专辑审核未通过' }}，普通听众不可访问。</p>
-    <DetailStickyBar :title="album.title" :target="primaryAction" :playing="isCurrentAlbumPlaying" :disabled="primaryDisabled" :action-label="primaryLabel" :icon="hasLockedChapters && firstUnlockedIndex < 0 ? 'Lock' : 'Play'" @play="handlePrimaryAction" />
+    <DetailStickyBar :title="album.title" :target="primaryAction" :sticky-color="albumPalette.stickyColor" :playing="isCurrentAlbumPlaying" :disabled="primaryDisabled" :action-label="primaryLabel" :icon="hasLockedChapters && firstUnlockedIndex < 0 ? 'Lock' : 'Play'" @play="handlePrimaryAction" />
     <div class="album-stage-grid">
       <section ref="chapterList" class="album-main" tabindex="-1" aria-label="专辑内容">
         <nav class="album-tabs" aria-label="专辑内容切换"><button :class="{ selected: activeTab === 'chapters' }" :aria-pressed="activeTab === 'chapters'" @click="activeTab = 'chapters'">章节目录<span>{{ chapterLoading ? '…' : chapterTotal }}</span></button><button :class="{ selected: activeTab === 'intro' }" :aria-pressed="activeTab === 'intro'" @click="activeTab = 'intro'">专辑介绍</button></nav>

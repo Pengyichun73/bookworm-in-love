@@ -13,6 +13,7 @@ import { formatTime } from '../utils/storage';
 import SyncedLyrics from './SyncedLyrics.vue';
 import AppIcon from './AppIcon.vue';
 import ListeningBackdrop from './ListeningBackdrop.vue';
+import MediaHeroBackdrop from './MediaHeroBackdrop.vue';
 import ContentSkeleton from './ContentSkeleton.vue';
 import { useAppearanceStore, useListeningScene } from '../stores/appearance';
 import { hasModalOverlay, useOverlay } from '../composables/useOverlay';
@@ -50,6 +51,7 @@ const tab = transcriptSidebarTab;
 const lyricsCollapsed = ref(false);
 const lyricsExpanded = ref(false);
 const metadata = ref<TrackDetailInterface | null>(null);
+const metadataLoading = ref(false);
 const cues = ref<TranscriptCue[]>([]);
 const revisions = ref<TranscriptRevision[]>([]);
 const canReview = ref(false);
@@ -84,6 +86,8 @@ const trackId = computed(() => props.trackId ?? (player.album?.demo ? 0 : Number
 const appearance = useAppearanceStore();
 const scene = useListeningScene(() => props.trackId ?? player.chapter?.id ?? 'none');
 const connected = computed(() => trackId.value > 0 && trackId.value === Number(player.chapter?.id));
+const canvasVisual = computed(() => metadata.value?.trackId === trackId.value ? metadata.value : null);
+const hasCanvas = computed(() => canvasVisual.value?.playable === true && Boolean(canvasVisual.value.canvasUrl));
 const displayedPlayerTrack = computed(() => props.trackId === undefined || connected.value);
 const title = computed(() => props.trackTitle || metadata.value?.trackTitle || (displayedPlayerTrack.value ? player.chapter?.title : '') || '还没有选择声音');
 const albumId = computed(() => metadata.value?.albumId || (displayedPlayerTrack.value ? player.album?.id : undefined));
@@ -154,8 +158,9 @@ async function load() {
   managementError.value = '';
   managementLoading.value = false;
   loading.value = id > 0;
+  metadataLoading.value = id > 0;
   if (!id) return;
-  void albumsService.getTrackDetail(id).then(response => { if (valid(request, id)) metadata.value = response.data; }).catch(() => {});
+  void albumsService.getTrackDetail(id).then(response => { if (valid(request, id)) metadata.value = response.data; }).catch(() => {}).finally(() => { if (valid(request, id)) metadataLoading.value = false; });
   if (auth.isAuthenticated) void loadManagement(id, request);
   try {
     const published = await transcriptsService.published(id);
@@ -304,7 +309,16 @@ async function review(id: number, decision: string) {
         <div class="transcript-scroll">
           <p v-if="notice" class="transcript-notice" role="status"><AppIcon name="Check" :size="15" />{{ notice }}</p>
           <template v-if="tab === 'listening'">
-            <section class="now-playing-card"><div class="sidebar-cover"><img v-if="cover && !coverFailed" :src="cover" :alt="title" decoding="async" width="420" height="420" @error="coverFailed = true" /><div v-else class="sidebar-cover-empty"><AppIcon name="AudioLines" :size="60" /><span>把声音留在这里</span></div><span v-if="connected && (player.playing || player.restoredPending)" class="sidebar-playing"><AppIcon :name="player.restoredPending ? 'History' : 'AudioLines'" :size="13" />{{ player.restoredPending ? '接着上次的位置' : '正在播放' }}</span></div><div class="sidebar-track-heading"><div><RouterLink v-if="trackId" :to="`/track/${trackId}`" @click="close"><h2>{{ title }}</h2></RouterLink><h2 v-else>{{ title }}</h2><p>{{ creator || albumTitle || '选一段喜欢的声音，慢慢听。' }}</p></div><button v-if="connected" class="sidebar-round-play" :disabled="player.loading" :aria-label="player.playing ? '暂停当前声音' : '继续播放当前声音'" @click="player.toggle"><AppIcon :name="player.loading ? 'LoaderCircle' : player.playing ? 'Pause' : 'Play'" :size="18" :class="{ spin: player.loading }" /></button></div><div v-if="connected" class="sidebar-track-actions"><button type="button" :disabled="!player.album" @click="shelves.choose(player.album)"><AppIcon name="Heart" :size="14" />{{ savedAlbum ? '管理收录书架' : '收藏专辑' }}</button><button type="button" @click="share"><AppIcon name="ArrowUpRight" :size="14" />复制链接</button></div></section>
+            <section class="now-playing-card">
+              <div class="sidebar-cover" :class="{ 'has-canvas': hasCanvas }">
+                <img v-if="cover && !coverFailed" :src="cover" :alt="title" decoding="async" width="420" height="420" @error="coverFailed = true" />
+                <div v-else class="sidebar-cover-empty"><AppIcon name="AudioLines" :size="60" /><span>把声音留在这里</span></div>
+                <MediaHeroBackdrop class="sidebar-canvas" :class="{ 'canvas-empty': !metadataLoading && !hasCanvas }" :url="hasCanvas ? canvasVisual?.canvasUrl : null" :type="canvasVisual?.canvasType" :poster="canvasVisual?.canvasPosterUrl" :loop-mode="canvasVisual?.canvasLoopMode" :pending="metadataLoading" :identity="trackId" :album-id="albumId" :cover="cover" :theme-color="canvasVisual?.themeColor" :sticky-color="canvasVisual?.stickyColor" :active="open && !assistantOwnsSidebar && !player.queueOpen && connected && player.playing && !player.loading && tab === 'listening'" />
+                <span v-if="connected && (player.playing || player.restoredPending)" class="sidebar-playing"><AppIcon :name="player.restoredPending ? 'History' : 'AudioLines'" :size="13" />{{ player.restoredPending ? '接着上次的位置' : '正在播放' }}</span>
+              </div>
+              <div class="sidebar-track-heading"><div><RouterLink v-if="trackId" :to="`/track/${trackId}`" @click="close"><h2>{{ title }}</h2></RouterLink><h2 v-else>{{ title }}</h2><p>{{ creator || albumTitle || '选一段喜欢的声音，慢慢听。' }}</p></div><button v-if="connected" class="sidebar-round-play" :disabled="player.loading" :aria-label="player.playing ? '暂停当前声音' : '继续播放当前声音'" @click="player.toggle"><AppIcon :name="player.loading ? 'LoaderCircle' : player.playing ? 'Pause' : 'Play'" :size="18" :class="{ spin: player.loading }" /></button></div>
+              <div v-if="connected" class="sidebar-track-actions"><button type="button" :disabled="!player.album" @click="shelves.choose(player.album)"><AppIcon name="Heart" :size="14" />{{ savedAlbum ? '管理收录书架' : '收藏专辑' }}</button><button type="button" @click="share"><AppIcon name="ArrowUpRight" :size="14" />复制链接</button></div>
+            </section>
             <section v-if="connected" class="sidebar-progress" aria-label="当前声音时间轴"><div><span>{{ player.restoredPending ? '已载入上次进度 · 尚未播放' : player.playing ? '正在聆听' : '已暂停' }}</span><strong>{{ formatTime(player.position) }} / {{ formatTime(player.duration) }}</strong></div><PlayerSlider label="详情侧栏播放进度" :value="player.position" :max="player.duration" :disabled="!player.duration || player.loading" :reset-key="trackId" :format-value="formatTime" :read-live-value="player.readPosition" :live="player.playing" @commit="player.seek" /><p v-if="player.restoredPending">点击播放时会重新核对收听权限。</p></section>
             <section class="sidebar-lyrics-card" :class="{ 'with-lyrics': cues.length, 'preview-card': previewing, 'lyrics-expanded': lyricsExpanded, 'lyrics-collapsed': lyricsCollapsed }"><header><h3><AppIcon name="Mic" :size="16" />{{ previewing ? '版本预览' : '歌词与字幕' }}</h3><div class="sidebar-lyrics-actions"><button class="sidebar-icon" :aria-expanded="!lyricsCollapsed" :aria-controls="`${panelId}-lyrics`" :aria-label="lyricsCollapsed ? '展开歌词卡片' : '收起歌词卡片'" :title="lyricsCollapsed ? '展开歌词卡片' : '收起歌词卡片'" @click="lyricsCollapsed = !lyricsCollapsed"><AppIcon name="ChevronDown" :size="17" :class="{ 'collapse-chevron': !lyricsCollapsed }" /></button><RouterLink v-if="trackId" class="sidebar-icon" :to="{ path: `/track/${trackId}`, query: { view: 'lyrics' } }" aria-label="在主区域打开已发布歌词" title="在主区域打开已发布歌词" @click="close"><AppIcon name="Maximize2" :size="15" /></RouterLink></div></header>
               <ListeningBackdrop :scene="scene" :cover="coverFailed ? '' : cover" :motion="appearance.motion" :active="open && connected && player.playing && !player.loading && !lyricsCollapsed && tab === 'listening'" lyrics />
@@ -338,6 +352,7 @@ async function review(id: number, decision: string) {
 </template>
 
 <style scoped>
+.sidebar-cover.has-canvas{aspect-ratio:9/16}.sidebar-canvas{transition:opacity 550ms ease}.sidebar-canvas.canvas-empty{opacity:0}.sidebar-playing{z-index:1}@media(prefers-reduced-motion:reduce){.sidebar-canvas{transition:none}}
 .sidebar-edge-open{position:fixed;inset-block:var(--listening-panel-top) var(--listening-panel-bottom);right:8px;margin-block:auto;width:30px;height:112px;z-index:58;display:grid;place-items:center;isolation:isolate;border:0;border-radius:50% 0 0 50%;background:linear-gradient(270deg,rgba(255,255,255,.12),rgba(255,255,255,.035) 55%,transparent);color:rgba(255,255,255,.65);cursor:pointer;transition:color 180ms ease,transform 220ms var(--ease-spotify)}
 .sidebar-edge-open::before{content:'';position:absolute;inset:-18px -2px -18px -24px;z-index:-1;pointer-events:none;border-radius:50% 0 0 50%;background:radial-gradient(ellipse at 100% 50%,rgba(255,255,255,.3),rgba(255,255,255,.07) 35%,transparent 70%);transform-origin:right center;animation:sidebar-edge-wave 3.6s ease-in-out infinite}
 .sidebar-edge-open:hover,.sidebar-edge-open:focus-visible{color:#fff;transform:translateX(-3px)}

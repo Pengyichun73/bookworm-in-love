@@ -8,6 +8,7 @@ import { installErrorHandling } from './utils/errors';
 import { installMotionVisibility } from './utils/motion';
 import './spotify.css';
 import './typography.css';
+import './visual-preferences.css';
 
 const app = createApp(App);
 const removeMotionVisibility = installMotionVisibility();

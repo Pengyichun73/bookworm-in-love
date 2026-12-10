@@ -1,30 +1,22 @@
-import { nextTick, onScopeDispose, ref, watch } from 'vue';
+import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
+import { useVisualPreferencesStore } from '../stores/visualPreferences';
+import { defaultCoverTheme, extractCoverTheme, isThemeColor, themeFromHex, type CoverTheme } from '../utils/coverTheme';
 
 export interface AlbumPalette {
   base: string;
   accent: string;
   edge: string;
+  themeColor: string;
+  stickyColor: string;
   isFallback: boolean;
 }
 
-const defaultPalette: AlbumPalette = { base: 'hsl(216, 14%, 11%)', accent: 'hsl(214, 18%, 24%)', edge: 'hsl(218, 16%, 16%)', isFallback: true };
+function paletteFromTheme(theme: CoverTheme, isFallback = false): AlbumPalette {
+  return { base: theme.stickyColor, accent: theme.themeColor, edge: theme.stickyColor, ...theme, isFallback };
+}
+const defaultPalette = paletteFromTheme(defaultCoverTheme, true);
 const paletteCache = new Map<string, AlbumPalette>();
 const pendingPalettes = new Map<string, Promise<AlbumPalette>>();
-
-function rgbToHsl(red: number, green: number, blue: number): [number, number] {
-  const channels = [red / 255, green / 255, blue / 255];
-  const maximum = Math.max(...channels);
-  const minimum = Math.min(...channels);
-  const difference = maximum - minimum;
-  if (!difference) return [0, 0];
-  const lightness = (maximum + minimum) / 2;
-  const saturation = difference / (lightness > .5 ? 2 - maximum - minimum : maximum + minimum);
-  let hue = maximum === channels[0] ? (channels[1]! - channels[2]!) / difference + (channels[1]! < channels[2]! ? 6 : 0)
-    : maximum === channels[1] ? (channels[2]! - channels[0]!) / difference + 2
-      : (channels[0]! - channels[1]!) / difference + 4;
-  hue *= 60;
-  return [Math.round(hue), Math.round(saturation * 100)];
-}
 
 async function storedPalette(cover: string): Promise<AlbumPalette | undefined> {
   try {
@@ -34,15 +26,19 @@ async function storedPalette(cover: string): Promise<AlbumPalette | undefined> {
     const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
     if (!response.ok) return;
     const value: unknown = await response.json();
-    const hex = (value as { color?: unknown })?.color;
-    if (typeof hex !== 'string' || !/^#[a-f0-9]{6}$/i.test(hex)) return;
-    const [hue, saturation] = rgbToHsl(parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16));
-    const muted = Math.min(saturation * .65, 40);
-    return { base: `hsl(${hue}, ${Math.round(muted * .78)}%, 11%)`, accent: `hsl(${hue}, ${Math.round(muted * 1.15)}%, 25%)`, edge: `hsl(${(hue + 12) % 360}, ${Math.round(muted * .85)}%, 16%)`, isFallback: false };
+    if (!value || typeof value !== 'object') return;
+    const metadata = value as Record<string, unknown>;
+    if (metadata.version === 2 && isThemeColor(metadata.themeColor) && isThemeColor(metadata.stickyColor)) {
+      return paletteFromTheme({ themeColor: metadata.themeColor, stickyColor: metadata.stickyColor });
+    }
+    if (isThemeColor(metadata.color)) return paletteFromTheme(themeFromHex(metadata.color));
   } catch { return; }
 }
 
 function extractPalette(url: string): Promise<AlbumPalette> {
+  let expected: string;
+  try { expected = new URL(url, location.href).href; }
+  catch { return Promise.resolve(defaultPalette); }
   return new Promise(resolve => {
     let settled = false;
     const finish = (result: AlbumPalette) => {
@@ -56,37 +52,19 @@ function extractPalette(url: string): Promise<AlbumPalette> {
     const sample = (image: HTMLImageElement) => {
       try {
         const canvas = document.createElement('canvas');
-        canvas.width = 16;
-        canvas.height = 16;
+        canvas.width = 36;
+        canvas.height = 36;
         const context = canvas.getContext('2d', { willReadFrequently: true });
         if (!context) { finish(defaultPalette); return; }
-        context.drawImage(image, 0, 0, 16, 16);
-        const pixels = context.getImageData(0, 0, 16, 16).data;
-        let redSum = 0;
-        let greenSum = 0;
-        let blueSum = 0;
-        let weightSum = 0;
-        for (let offset = 0; offset < pixels.length; offset += 4) {
-          if (pixels[offset + 3]! < 128) continue;
-          const red = pixels[offset]!;
-          const green = pixels[offset + 1]!;
-          const blue = pixels[offset + 2]!;
-          const weight = 1 + (Math.max(red, green, blue) - Math.min(red, green, blue)) / 102;
-          redSum += red * weight;
-          greenSum += green * weight;
-          blueSum += blue * weight;
-          weightSum += weight;
-        }
-        if (!weightSum) { finish(defaultPalette); return; }
-        const [hue, saturation] = rgbToHsl(redSum / weightSum, greenSum / weightSum, blueSum / weightSum);
-        const muted = Math.min(saturation * .65, 40);
-        finish({ base: `hsl(${hue}, ${Math.round(muted * .78)}%, 11%)`, accent: `hsl(${hue}, ${Math.round(muted * 1.15)}%, 25%)`, edge: `hsl(${(hue + 12) % 360}, ${Math.round(muted * .85)}%, 16%)`, isFallback: false });
+        context.imageSmoothingEnabled = false;
+        context.drawImage(image, 0, 0, 36, 36);
+        const theme = extractCoverTheme(context.getImageData(0, 0, 36, 36).data);
+        finish(theme ? paletteFromTheme(theme) : defaultPalette);
       } catch { finish(defaultPalette); }
     };
-    const expected = new URL(url, location.href).href;
     const loaded = (event: Event) => {
       const image = event.target;
-      if (image instanceof HTMLImageElement && (image.currentSrc || image.src) === expected) sample(image);
+      if (!settled && image instanceof HTMLImageElement && (image.currentSrc || image.src) === expected) sample(image);
     };
     document.addEventListener('load', loaded, true);
     void nextTick(() => {
@@ -96,36 +74,43 @@ function extractPalette(url: string): Promise<AlbumPalette> {
   });
 }
 
-function requestPalette(key: string, cover: string): Promise<AlbumPalette> {
-  const cached = paletteCache.get(key);
+function requestPalette(cover: string): Promise<AlbumPalette> {
+  const cached = paletteCache.get(cover);
   if (cached) return Promise.resolve(cached);
-  const pending = pendingPalettes.get(key);
+  const pending = pendingPalettes.get(cover);
   if (pending) return pending;
-  const extraction = extractPalette(cover);
-  const request = Promise.any([
-    storedPalette(cover).then(stored => { if (!stored) throw new Error('No stored palette'); return stored; }),
-    extraction.then(sampled => { if (sampled.isFallback) throw new Error('No sampled palette'); return sampled; }),
-  ]).catch(() => defaultPalette).then(result => {
+  const request = storedPalette(cover).then(stored => stored ?? extractPalette(cover)).then(result => {
     if (!result.isFallback) {
       if (paletteCache.size >= 64) paletteCache.delete(paletteCache.keys().next().value!);
-      paletteCache.set(key, result);
+      paletteCache.set(cover, result);
     }
     return result;
-  }).finally(() => pendingPalettes.delete(key));
-  pendingPalettes.set(key, request);
+  }).finally(() => pendingPalettes.delete(cover));
+  pendingPalettes.set(cover, request);
   return request;
 }
 
-export function useAlbumPalette(getAlbumId: () => string | number | undefined, getCover: () => string | undefined) {
+export function useAlbumPalette(getAlbumId: () => string | number | undefined, getCover: () => string | undefined,
+  getTheme: () => { themeColor?: string | null; stickyColor?: string | null } | undefined = () => undefined) {
+  const visual = useVisualPreferencesStore();
   const palette = ref<AlbumPalette>(defaultPalette);
   let generation = 0;
-  watch([getAlbumId, getCover], async ([albumId, cover]) => {
+  watch([getAlbumId, getCover, () => getTheme()?.themeColor, () => getTheme()?.stickyColor], async ([, cover, themeColor, stickyColor]) => {
     const request = ++generation;
-    palette.value = defaultPalette;
-    if (!cover) return;
-    const result = await requestPalette(JSON.stringify([albumId ?? '', cover]), cover);
-    if (request === generation) palette.value = result;
+    if (isThemeColor(themeColor) && isThemeColor(stickyColor)) {
+      palette.value = paletteFromTheme({ themeColor, stickyColor });
+      return;
+    }
+    if (!cover) { palette.value = defaultPalette; return; }
+    try {
+      const result = await requestPalette(cover);
+      if (request === generation) palette.value = result;
+    } catch {
+      if (request === generation) palette.value = defaultPalette;
+    }
   }, { immediate: true });
   onScopeDispose(() => { generation++; });
-  return palette;
+  return computed(() => visual.values.ambientColorEnabled ? palette.value : {
+    base: '#121212', accent: '#121212', edge: '#121212', themeColor: '#121212', stickyColor: '#121212', isFallback: false,
+  });
 }

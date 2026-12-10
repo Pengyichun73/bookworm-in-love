@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { contentVisual } from '../utils/contentVisual';
 import ContentUnavailable from '../components/ContentUnavailable.vue';
 import AiPageHelpButton from '../components/ai/AiPageHelpButton.vue';
 import { useSupportPage } from '../composables/usePageSupport';
@@ -13,12 +14,14 @@ import { useAuthStore } from '../stores/auth';
 import { useLibraryStore } from '../stores/library';
 import { usePlaylistsStore } from '../stores/playlists';
 import { usePublishedTranscript } from '../composables/usePublishedTranscript';
+import { useAlbumPalette } from '../composables/useAlbumPalette';
 import { formatTime } from '../utils/storage';
 import AppIcon from '../components/AppIcon.vue';
 import AccessBadge from '../components/AccessBadge.vue';
 import SyncedLyrics from '../components/SyncedLyrics.vue';
 import TranscriptPanel from '../components/TranscriptPanel.vue';
 import ListeningBackdrop from '../components/ListeningBackdrop.vue';
+import MediaHeroBackdrop from '../components/MediaHeroBackdrop.vue';
 import ListeningArtwork from '../components/ListeningArtwork.vue';
 import ListeningSpectrum from '../components/ListeningSpectrum.vue';
 import AlbumHeroBackdrop from '../components/AlbumHeroBackdrop.vue';
@@ -74,13 +77,17 @@ const preference = ref<'cover' | 'lyrics' | null>(null);
 const immersiveNowPlaying = useImmersiveNowPlaying();
 const creatorAvatar = ref('');
 let version = 0;
+let loadedSession = -1;
 const current = computed(() => Boolean(chapter.value && String(player.chapter?.id) === String(chapter.value.id)));
+const stageVisual = computed(() => detail.value || (current.value ? player.chapter : null));
+const stagePlaybackActive = computed(() => current.value && player.playing && !player.loading && !immersiveNowPlaying.state.open);
 const relatedTracks = computed(() => albumTracks.value.filter(item => String(item.id) !== String(chapter.value?.id)));
 const subtitleTrackId = computed(() => detail.value?.playable ? detail.value.trackId : 0);
 const { transcript, loading: lyricsLoading, error: lyricsError, reload: reloadLyrics } = usePublishedTranscript(subtitleTrackId, () => auth.token);
 const hasLyrics = computed(() => Boolean(transcript.value?.available !== false && transcript.value?.cues.length));
 const view = computed(() => preference.value || (hasLyrics.value ? 'lyrics' : 'cover'));
-const cover = computed(() => detail.value?.coverUrl || album.value?.cover || '');
+const cover = computed(() => detail.value?.coverUrl || chapter.value?.coverUrl || album.value?.cover || '');
+const trackPalette = useAlbumPalette(() => chapter.value?.id, () => cover.value, () => stageVisual.value || undefined);
 const posterSource = computed<LyricsPosterSource | undefined>(() => detail.value?.playable && transcript.value?.available !== false && transcript.value?.revisionId
   ? { trackId: detail.value.trackId, revisionId: transcript.value.revisionId, title: detail.value.trackTitle, albumTitle: detail.value.albumTitle, sourceName: transcript.value.sourceName, cover: coverFailed.value ? '' : cover.value } : undefined);
 const status = computed(() => album.value?.demo ? '演示音频 · 无正式字幕' : !detail.value?.playable ? '解锁后可查看字幕' : lyricsLoading.value ? '正在读取字幕' : lyricsError.value ? '字幕暂时无法读取' : hasLyrics.value ? '已审核字幕' : '暂无已审核字幕');
@@ -97,8 +104,8 @@ async function load() {
   const request = ++version;
   const id = String(route.params.id);
   detail.value = null;
-  album.value = null;
-  chapter.value = null;
+  const retainStage = loadedSession === auth.sessionRevision && String(player.chapter?.id) === id && Boolean(chapter.value);
+  if (!retainStage) { album.value = null; chapter.value = null; }
   coverFailed.value = false;
   creatorAvatar.value = '';
   error.value = '';
@@ -118,7 +125,8 @@ async function load() {
     const value = response.data;
     detail.value = value;
     album.value = { id: value.albumId, title: value.albumTitle, cover: value.albumCoverUrl || '', description: value.albumIntro || '', creator: '', category: '', count: 0, demo: false, payType: value.payType, priceType: value.priceType || undefined };
-    chapter.value = { id: value.trackId, title: value.trackTitle, duration: value.mediaDuration || 0, locked: !value.playable, accessState: value.accessState, accessLabel: value.accessLabel };
+    chapter.value = { ...contentVisual(value), coverUrl: value.coverUrl || value.albumCoverUrl, id: value.trackId, title: value.trackTitle, duration: value.mediaDuration || 0, locked: !value.playable, accessState: value.accessState, accessLabel: value.accessLabel };
+    loadedSession = auth.sessionRevision;
     void loadAlbum(value.albumId, request);
     void loadAlbumTracks(value.albumId, request);
     if (auth.isAuthenticated) void subscriptions.load(value.albumId).catch(() => {});
@@ -201,9 +209,9 @@ watch(() => player.chapter?.id, (next, previous) => {
 </script>
 
 <template>
-  <ContentSkeleton v-if="loading" variant="track" label="正在打开声音详情" />
+  <ContentSkeleton v-if="loading && !chapter" variant="track" label="正在打开声音详情" />
   <ContentUnavailable v-else-if="error" title="这段声音暂不可用" :message="error" retryable @retry="load" />
-  <div v-else-if="album && chapter" class="track-page">
+  <div v-else-if="album && chapter" class="track-page" :aria-busy="loading" :inert="loading">
     <nav class="track-breadcrumb" aria-label="面包屑"><RouterLink :to="`/album/${album.id}`"><AppIcon name="ArrowLeft" :size="15" />{{ album.title }}</RouterLink><span>声音详情</span></nav>
     <header class="track-heading">
       <AlbumHeroBackdrop :album-id="album.id" :cover="album.cover" />
@@ -211,7 +219,7 @@ watch(() => player.chapter?.id, (next, previous) => {
     </header>
     <div class="track-primary-toolbar"><button class="track-main-play" :disabled="starting || chapter.locked" :aria-label="current && player.playing ? '暂停当前声音' : '播放当前声音'" @click="play"><AppIcon :name="starting || current && player.loading ? 'LoaderCircle' : current && player.playing ? 'Pause' : 'Play'" :size="25" :class="{ spin: starting || current && player.loading }" /></button><button class="icon-button track-save-album" :aria-label="playlists.contains(album, chapter) ? '管理当前声音的收录书架' : '收录当前声音到书架'" :title="playlists.contains(album, chapter) ? '已收录 · 点击管理' : '收录当前声音到书架'" @click="playlists.choose(album, chapter)"><AppIcon :name="playlists.contains(album, chapter) ? 'Check' : 'Plus'" :size="25" /></button><button class="icon-button" aria-label="复制声音链接" title="复制声音链接" @click="share"><AppIcon name="MoreHorizontal" :size="25" /></button><span class="track-toolbar-status"><AppIcon v-if="current && player.playing" name="AudioLines" :size="15" />{{ current && player.playing ? '正在播放' : current ? '已暂停' : '声音详情' }}</span></div>
     <div class="track-creator-access"><AccessBadge v-if="detail" :state="detail.accessState" :label="detail.accessLabel" :pay-type="detail.payType" :price-type="detail.priceType || undefined" /><RouterLink v-if="album.creatorId" class="text-link" :to="`/creator/${album.creatorId}`"><AppIcon name="User" :size="14" />{{ album.creator }} 的主页</RouterLink></div>
-    <DetailStickyBar :title="chapter.title" :playing="current && player.playing" :disabled="starting || chapter.locked" @play="play" />
+    <DetailStickyBar :title="chapter.title" :sticky-color="trackPalette.stickyColor" :playing="current && player.playing" :disabled="starting || chapter.locked" @play="play" />
     <div class="track-listening-tools">
       <SeekControls :enabled="current" />
       <PlaybackSpeedControl v-if="current" />
@@ -225,7 +233,8 @@ watch(() => player.chapter?.id, (next, previous) => {
     <ListeningBookmarks :album="album" :chapter="chapter" />
     <div class="track-layout">
       <section class="track-stage" :class="{ 'show-lyrics': view === 'lyrics' && hasLyrics }" aria-label="声音封面与字幕" tabindex="-1">
-        <ListeningBackdrop :scene="scene" :cover="coverFailed ? '' : cover" :motion="appearance.motion" :active="current && player.playing && !player.loading" :lyrics="view === 'lyrics' && hasLyrics" />
+        <ListeningBackdrop v-if="!stageVisual?.canvasUrl" :scene="scene" :cover="coverFailed ? '' : cover" :motion="appearance.motion" :active="stagePlaybackActive" :lyrics="view === 'lyrics' && hasLyrics" />
+        <MediaHeroBackdrop class="track-canvas-backdrop" :url="detail?.playable ? stageVisual?.canvasUrl : null" :type="stageVisual?.canvasType" :poster="stageVisual?.canvasPosterUrl" :loop-mode="stageVisual?.canvasLoopMode" :pending="loading" :identity="chapter.id" :album-id="album.id" :cover="cover" :theme-color="stageVisual?.themeColor" :sticky-color="stageVisual?.stickyColor" :active="stagePlaybackActive" :class="{ 'canvas-empty': !loading && !stageVisual?.canvasUrl }" />
         <header class="stage-toolbar"><span class="track-subtitle-state"><AppIcon :name="hasLyrics ? 'Mic' : 'AudioLines'" :size="14" />{{ status }}</span><div class="stage-view-actions"><div class="track-view-switch" role="group" aria-label="显示模式"><button :aria-pressed="view === 'cover'" @click="selectView('cover')">封面</button><button :aria-pressed="view === 'lyrics'" @click="selectView('lyrics')">歌词</button></div><button type="button" class="stage-immersive-toggle" :disabled="!current" aria-label="展开当前播放全屏视图" :title="current ? '展开当前播放视图' : '请先播放当前声音，再展开沉浸视图'" @click="enterImmersive"><AppIcon name="Maximize2" :size="18" /></button></div></header>
         <ContentSkeleton v-if="view === 'lyrics' && lyricsLoading" class="stage-lyrics-skeleton" variant="lyrics" label="正在读取已发布字幕" />
         <SyncedLyrics v-else-if="view === 'lyrics' && hasLyrics" :cues="transcript!.cues" :position="current ? player.position : 0" :connected="current" :seekable="seekable" :poster-source="posterSource" @seek="player.seek" />
@@ -253,6 +262,7 @@ watch(() => player.chapter?.id, (next, previous) => {
 </template>
 
 <style scoped>
+.track-canvas-backdrop{transition:opacity 550ms ease}.track-canvas-backdrop.canvas-empty{opacity:0}@media(prefers-reduced-motion:reduce){.track-canvas-backdrop{transition:none}}
 .track-listening-tools{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:18px}
 .stage-lyrics-skeleton{position:relative;z-index:1;flex:1;min-height:0}
 .track-creator-access{display:flex;align-items:center;gap:16px;margin-bottom:18px;flex-wrap:wrap;font-size:12px}
