@@ -27,6 +27,11 @@ import java.util.List;
  */
 @FeignClient(value = "service-album", fallback = AlbumInfoDegradeFeignClient.class, path = "/rpc/inner/albuminfo")
 public interface AlbumInfoFeignClient {
+    @GetMapping("/songs")
+    Result<List<com.peng.tingshu.vo.album.PublicSongMatch>> songs(
+            @org.springframework.web.bind.annotation.RequestParam("mode") String mode,
+            @org.springframework.web.bind.annotation.RequestParam("term") String term,
+            @org.springframework.web.bind.annotation.RequestParam("trackId") long trackId);
     default Result<BatchCoverResult> batchCovers(BatchCoverQuery query) {
         return batchCovers(query, new feign.Request.Options(300, java.util.concurrent.TimeUnit.MILLISECONDS,
                 1500, java.util.concurrent.TimeUnit.MILLISECONDS, false));

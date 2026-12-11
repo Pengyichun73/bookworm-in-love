@@ -23,6 +23,14 @@ import java.util.List;
 @RequestMapping("/rpc/inner/albuminfo")
 public class AlbumInfoRpcController {
     @Autowired
+    private com.peng.tingshu.album.service.PublicSongLookup songLookup;
+
+    @GetMapping("/songs")
+    public Result<List<com.peng.tingshu.vo.album.PublicSongMatch>> songs(
+            @RequestParam String mode, @RequestParam String term, @RequestParam long trackId) {
+        return Result.ok(songLookup.find(mode, term, trackId));
+    }
+    @Autowired
     private com.peng.tingshu.album.service.PublicCoverService publicCovers;
 
     @PostMapping("/covers/batch")

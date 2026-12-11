@@ -1,0 +1,113 @@
+package com.peng.tingshu.ai.service;
+
+import com.peng.tingshu.ai.vo.ChatResponse;
+import com.peng.tingshu.album.client.AlbumInfoFeignClient;
+import com.peng.tingshu.vo.album.CatalogEvidence;
+import com.peng.tingshu.vo.album.PublicSongMatch;
+import org.springframework.stereotype.Service;
+
+import java.text.Normalizer;
+import java.util.List;
+import java.util.regex.Pattern;
+
+@Service
+public class SongQuestionService {
+    private static final Pattern COUNT = Pattern.compile("^(?:歌手)?(.{1,80}?)(?:的(?:歌(?:曲)?|作品)(?:当前平台|平台|曲库)?(?:一共|总共)?有|(?:在)?(?:当前平台|平台|曲库)?(?:一共|总共)?有)(?:多少|几)首(?:歌(?:曲)?|作品)?$");
+    private static final Pattern TITLE = Pattern.compile("^(?:(?:当前)?(?:平台|曲库)(?:里|中)?)?(?:有没有|有)(.{1,180}?)(?:这首歌(?:曲)?)?(?:吗|么)?$");
+    private static final Pattern LYRIC = Pattern.compile("^(.{4,180}?)[，,。\\s]*(?:(?:这(?:句|段)?(?:歌词)?是|出自|来自)(?:哪(?:一)?首歌(?:曲)?|什么歌)(?:的歌词)?|这是哪(?:一)?首歌(?:的歌词)?)$");
+    private static final Pattern PERFORMER = Pattern.compile("^(?:(?:当前(?:播放|正在播放)?的?(?:歌(?:曲)?|声音|曲目)?|这(?:首)?(?:歌(?:曲)?|声音|曲目)?|该(?:歌(?:曲)?|声音|曲目)?)(?:的)?)?(?:歌手是谁|演唱者是谁|谁唱的|是谁唱的|谁演唱的)$");
+
+    private final AlbumInfoFeignClient albums;
+
+    public SongQuestionService(AlbumInfoFeignClient albums) { this.albums = albums; }
+
+    record Query(String mode, String term) {}
+
+    static Query parse(String text) {
+        String question = Normalizer.normalize(text.strip(), Normalizer.Form.NFKC)
+                .replaceFirst("^(?:请问|帮我查一下)[,，\\s]*","").replaceFirst("[?？。！!]+$","").strip();
+        if (PERFORMER.matcher(question).matches()) return new Query("performer","");
+        var lyrics = LYRIC.matcher(question);
+        if (lyrics.matches()) return new Query("lyric", unquote(lyrics.group(1).replaceFirst("[，,。\\s]+$", "")));
+        var count = COUNT.matcher(question);
+        if (count.matches()) return new Query("count", credit(unquote(count.group(1))));
+        var title = TITLE.matcher(question);
+        if (title.matches() && (question.contains("这首歌") || question.contains("《") || question.contains("—"))) {
+            String name = unquote(title.group(1));
+            int separator = name.indexOf('—');
+            if (separator >= 0) name = name.substring(0,separator) + "—" + credit(name.substring(separator + 1));
+            return new Query("title",name);
+        }
+        return null;
+    }
+
+    private static String unquote(String value) {
+        return value.strip().replaceFirst("^[《“「\"]","").replaceFirst("[》”」\"]$","").strip();
+    }
+
+    private static String credit(String value) {
+        return value.replace("异世界情绪","ヰ世界情緒").replace("异世界情緒","ヰ世界情緒");
+    }
+
+    public ChatResponse answer(String text, Long trackId) {
+        Query query = parse(text);
+        if (query == null) return null;
+        ChatResponse response = new ChatResponse();
+        response.setRetrievalMode("business");
+        response.setAnswerMode("business");
+        if (query.mode().equals("performer") && (trackId == null || trackId <= 0)) {
+            response.setQueryStatus("clarification");
+            response.setAnswer("请选择播放器中的声音，或从声音详情页提问，我可以帮你核对演唱署名。");
+            return response;
+        }
+        response.setToolsUsed(List.of("queryPublicSongs"));
+        List<PublicSongMatch> rows;
+        try {
+            var result = albums.songs(query.mode(),query.term(),trackId == null ? 0 : trackId);
+            if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null)
+                throw new IllegalStateException("Catalog unavailable");
+            rows = result.getData();
+        } catch (RuntimeException failure) {
+            AiExecution.current().check();
+            response.setQueryStatus("unavailable");
+            response.setAnswer("曲库查询暂时未能完成，请稍后重试。");
+            return response;
+        }
+        if (rows.isEmpty()) {
+            response.setQueryStatus("empty");
+            response.setAnswer(query.mode().equals("lyric") ? "在当前可公开查询的已审核字幕中没有找到这句原文。可以换一句连续歌词再试。"
+                    : "当前公开曲库中没有查到对应记录。可以补充完整曲名或原文署名。");
+            return response;
+        }
+        PublicSongMatch first = rows.get(0);
+        response.setQueryStatus("ok");
+        response.setBusinessEvidence(rows.stream().map(row -> new CatalogEvidence(row.albumId(),row.title(),
+                "/track/" + row.trackId(),"公开曲目署名：" + (row.performer()==null ? "未标注" : row.performer()),"catalog")).toList());
+        switch (query.mode()) {
+            case "performer" -> response.setAnswer(first.performer()==null || first.performer().isBlank()
+                    ? "当前声音没有独立演唱署名，可以从详情页核对来源。" : "《" + first.title().split(" — ",2)[0] + "》的演唱署名是 " + first.performer() + "。");
+            case "count" -> response.setAnswer("按公开曲目署名（含合作演唱）查询，" + query.term() + " 共 " + first.total()
+                    + " 首。同名同署名合并，演示片段除外。" + (first.total()>rows.size() ? "下方列出部分曲目。" : ""));
+            default -> {
+                if (first.total() > 1) response.setQueryStatus("clarification");
+                response.setAnswer(first.total()>1 ? "找到多首匹配曲目，请从下方选择。" :
+                        (query.mode().equals("lyric") ? "这句歌词出自 " : "曲库收录了 ") + first.title() + "。");
+            }
+        }
+        if (query.mode().equals("lyric")) {
+            for (var row : rows) {
+                var citation = new ChatResponse.Citation();
+                citation.setTitle(row.title());
+                citation.setSourceKind("transcript");
+                citation.setTrackId(row.trackId());
+                citation.setSourceId(row.trackId());
+                citation.setRevisionId(row.revisionId());
+                citation.setStartMs(row.startMs());
+                citation.setEndMs(row.endMs());
+                citation.setSnippet(query.term());
+                response.getCitations().add(citation);
+            }
+        }
+        return response;
+    }
+}

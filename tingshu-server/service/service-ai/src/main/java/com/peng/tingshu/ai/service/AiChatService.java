@@ -45,6 +45,8 @@ public class AiChatService {
     private final FaqAnswerService faqAnswers;
     @org.springframework.beans.factory.annotation.Autowired
     private AiMediaCoverService mediaCovers;
+    @org.springframework.beans.factory.annotation.Autowired
+    private SongQuestionService songQuestions;
 
     public AiChatService(AiProperties properties,
                          RetrievalService retrievalService,
@@ -118,6 +120,15 @@ public class AiChatService {
             response.setQueryStatus("clarification");
             response.setLatencyMs(System.currentTimeMillis() - start);
             return response;
+        }
+        if (songQuestions != null && request.getSpoilerUntilMs() == null
+                && (request.getAnalysisMode() == null || "question".equals(request.getAnalysisMode()))) {
+            ChatResponse song = songQuestions.answer(question, request.getTrackId());
+            if (song != null) {
+                song.setTraceId(response.getTraceId());
+                song.setLatencyMs(System.currentTimeMillis() - start);
+                return song;
+            }
         }
         if (request.getAnalysisMode() != null || request.getSpoilerUntilMs() != null) {
             ChatResponse analysis = audioContent.query(question, request.getTrackId(), request.getAnalysisMode(), request.getSpoilerUntilMs());

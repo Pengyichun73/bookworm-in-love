@@ -18,6 +18,10 @@ import java.util.List;
 @Component
 public class AlbumInfoDegradeFeignClient implements AlbumInfoFeignClient {
     @Override
+    public Result<List<com.peng.tingshu.vo.album.PublicSongMatch>> songs(String mode, String term, long trackId) {
+        return Result.fail();
+    }
+    @Override
     public Result<BatchCoverResult> batchCovers(BatchCoverQuery query, feign.Request.Options timeout) {
         return Result.fail();
     }

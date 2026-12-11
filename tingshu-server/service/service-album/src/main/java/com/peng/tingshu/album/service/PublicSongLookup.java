@@ -1,0 +1,65 @@
+package com.peng.tingshu.album.service;
+
+import com.peng.tingshu.vo.album.PublicSongMatch;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class PublicSongLookup {
+    private static final String PUBLIC = """
+            FROM track_info t JOIN album_info a ON a.id=t.album_id
+            """;
+    private static final String VISIBLE = """
+            WHERE t.is_deleted=0 AND a.is_deleted=0 AND t.is_open='1' AND a.is_open='1'
+              AND t.status='0501' AND a.status='0301'
+            """;
+    private static final String CREDIT = "CASE WHEN LOCATE(' — ',t.track_title)>0 THEN TRIM(SUBSTRING_INDEX(t.track_title,' — ',-1)) END";
+    private static final String LYRIC_JOIN = """
+            JOIN track_transcript_publication p ON p.track_id=t.id
+            JOIN track_transcript_revision r ON r.id=p.revision_id AND r.track_id=t.id
+              AND r.status='approved' AND r.media_file_id=t.media_file_id
+            JOIN JSON_TABLE(r.cues_json,'$[*]' COLUMNS(
+              line_text VARCHAR(1000) PATH '$.text', start_ms BIGINT PATH '$.startMs', end_ms BIGINT PATH '$.endMs'
+            )) cue ON TRUE
+            """;
+
+    private final JdbcTemplate jdbc;
+
+    public PublicSongLookup(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+    public List<PublicSongMatch> find(String mode, String term, long trackId) {
+        if (term == null || term.length() > 200 || (term.isBlank() && !"performer".equals(mode))) return List.of();
+        String filter;
+        Object value = term;
+        boolean lyric = "lyric".equals(mode);
+        switch (mode) {
+            case "performer" -> {
+                if (trackId <= 0) return List.of();
+                filter = " AND t.id=?";
+                value = trackId;
+            }
+            case "count" -> filter = " AND t.track_title NOT LIKE '演示片段 %' AND LOCATE(CONCAT('/',REPLACE(?, ' ', ''),'/'),"
+                    + " CONCAT('/',REPLACE(" + CREDIT + ",' ',''),'/'))>0";
+            case "title" -> filter = " AND (REPLACE(SUBSTRING_INDEX(t.track_title,' — ',1),' ','')=REPLACE(?,' ','')"
+                    + " OR REPLACE(t.track_title,' ','')=REPLACE(?,' ',''))";
+            case "lyric" -> {
+                if (term.length() < 4) return List.of();
+                filter = " AND a.pay_type='0101' AND t.track_title NOT LIKE '演示片段 %'"
+                        + " AND NOT (COALESCE(r.source_name,'') LIKE '%演示%' AND cue.line_text='嘟嘟嘟嘟')"
+                        + " AND LOCATE(?,cue.line_text)>0";
+            }
+            default -> { return List.of(); }
+        }
+        String timing = lyric ? "r.id revision_id,cue.start_ms,cue.end_ms" : "NULL revision_id,NULL start_ms,NULL end_ms";
+        String matches = "SELECT t.id,t.album_id,t.track_title," + CREDIT + " performer," + timing
+                + ",ROW_NUMBER() OVER(PARTITION BY t.track_title ORDER BY t.id" + (lyric ? ",cue.start_ms" : "") + ") occurrence "
+                + PUBLIC + (lyric ? LYRIC_JOIN : "") + VISIBLE + filter;
+        String sql = "SELECT m.*,COUNT(*) OVER() total FROM (" + matches + ") m WHERE occurrence=1 ORDER BY id LIMIT 8";
+        return jdbc.query(sql, (row, index) -> new PublicSongMatch(row.getLong("id"),row.getLong("album_id"),
+                row.getString("track_title"),row.getString("performer"),row.getLong("total"),
+                row.getObject("revision_id",Long.class),row.getObject("start_ms",Long.class),row.getObject("end_ms",Long.class)),
+                "title".equals(mode) ? new Object[]{value,value} : new Object[]{value});
+    }
+}
