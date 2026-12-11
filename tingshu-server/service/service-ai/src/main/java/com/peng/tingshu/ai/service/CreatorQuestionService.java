@@ -27,6 +27,8 @@ public class CreatorQuestionService {
     public CreatorAnswer query(String question, Long creatorId) {
         try {
             String keyword = keyword(question);
+            if (creatorId != null && QuestionScope.followUp(question) && !QUOTED.matcher(question).find()
+                    && question.replaceAll("(请问|请|介绍一下|介绍|一下|这位|这个用户|当前|他的|她的|创作者|主播|歌手|作者|用户|公开|资料|作品|专辑|简介|有多少|多少|几个|几张|的|呢|吗|[，。？！,?!\\s])", "").isBlank()) keyword = "";
             List<PublicCreatorVo> records;
             if (creatorId != null && keyword.isBlank() && !question.matches(".*(热门|排行|排名|推荐|播放最多|最火).*")) {
                 if (creatorId <= 0) return new CreatorAnswer("创作者编号无效，请重新打开主页。", "clarification", List.of());

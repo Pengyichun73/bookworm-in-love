@@ -2,7 +2,6 @@ package com.peng.tingshu.search.receiver;
 
 import com.alibaba.fastjson.JSONObject;
 
-import com.peng.tingshu.common.execption.GuiguException;
 import com.peng.tingshu.common.rabbit.constant.MqConst;
 import com.peng.tingshu.common.util.MD5;
 import com.peng.tingshu.search.service.MqOpsService;
@@ -16,8 +15,13 @@ import org.springframework.amqp.rabbit.annotation.QueueBinding;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
+
+import java.io.IOException;
+import java.time.Instant;
+import java.util.List;
 
 /**
  * Author:huzhongkui
@@ -29,6 +33,13 @@ import org.springframework.util.StringUtils;
 @Slf4j
 public class SearchInfoListener {
 
+    private static final String FAILURE_KEY = "search:mq:failures";
+    private static final DefaultRedisScript<Long> RETRY_SCRIPT = new DefaultRedisScript<>(
+            "local count = redis.call('INCR', KEYS[1]); redis.call('EXPIRE', KEYS[1], 86400); return count", Long.class);
+    private static final DefaultRedisScript<Long> FAILURE_SCRIPT = new DefaultRedisScript<>(
+            "redis.call('LPUSH', KEYS[1], ARGV[1]); redis.call('LTRIM', KEYS[1], 0, 199); "
+                    + "redis.call('EXPIRE', KEYS[1], 604800); return 1", Long.class);
+
     @Autowired
     private MqOpsService mqOpsService;
 
@@ -39,95 +50,116 @@ public class SearchInfoListener {
     @RabbitListener(bindings = @QueueBinding(value = @Queue(value = MqConst.QUEUE_ALBUM_UPPER, durable = "true"),
             exchange = @Exchange(value = MqConst.EXCHANGE_ALBUM, durable = "true"),
             key = MqConst.ROUTING_ALBUM_UPPER))
-    @SneakyThrows   // SneakyThrows可以绕开编译时候的异常 但是真正在运行期间出现异常依然会抛出来
+    @SneakyThrows
     public void listenAlbumInfoUpper(String albumId, Message message, Channel channel) {
-        // 1.判断消息是否存在
-        if (StringUtils.isEmpty(albumId)) {
-            return;  // 不用消费
-        }
-        // 2.处理消息 MD5加密
-        String msgMd5 = MD5.encrypt(albumId);
-        // 3.消费消息
-        long deliveryTag = message.getMessageProperties().getDeliveryTag();
-        try {
-            mqOpsService.albumUpper(albumId);
-            // 4.手动应答消息（将消息从队列中删除掉）
-            channel.basicAck(deliveryTag, false);
-        } catch (GuiguException e) {
-            String msgRetryKey = "msg:retry:" + msgMd5;
-            Long count = redisTemplate.opsForValue().increment(msgRetryKey);
-            // 三次重试
-            if (count >= 3) {
-                log.error("消息已经到达了重试{}次，请人工排查错误原因：{}", count, e.getMessage());
-                // 不能重试
-                channel.basicNack(deliveryTag, false, false);
-                redisTemplate.delete(msgRetryKey);
-            } else {
-                log.info("消息重试{}次", count);
-                channel.basicNack(deliveryTag, false, true);
-            }
-        } catch (Exception e) {
-            log.error("签收消息时网络出现了故障，异常原因：{}", e.getMessage());
-            channel.basicNack(deliveryTag, false, false);
-        }
+        consumeAlbum("upper", albumId, message, channel, () -> mqOpsService.albumUpper(albumId));
     }
 
 
     @RabbitListener(bindings = @QueueBinding(value = @Queue(value = MqConst.QUEUE_ALBUM_LOWER, durable = "true"),
             exchange = @Exchange(value = MqConst.EXCHANGE_ALBUM, durable = "true"),
             key = MqConst.ROUTING_ALBUM_LOWER))
-    @SneakyThrows   // SneakyThrows可以绕开编译时候的异常 但是真正在运行期间出现异常依然会抛出来
+    @SneakyThrows
     public void listenAlbumInfoLower(String albumId, Message message, Channel channel) {
-        // 1.判断消息是否存在
-        if (StringUtils.isEmpty(albumId)) {
-            return;  // 不用消费
-        }
-        // 2.处理消息 MD5加密
-        String msgMd5 = MD5.encrypt(albumId);
-        // 3.消费消息
-        long deliveryTag = message.getMessageProperties().getDeliveryTag();
-        try {
-            mqOpsService.albumLower(albumId);
-            // 4.手动应答消息（将消息从队列中删除掉）
-            channel.basicAck(deliveryTag, false);
-        } catch (GuiguException e) {
-            String msgRetryKey = "msg:retry:" + msgMd5;
-            Long count = redisTemplate.opsForValue().increment(msgRetryKey);
-            // 三次重试
-            if (count >= 3) {
-                log.error("消息已经到达了重试{}次，请人工排查错误原因：{}", count, e.getMessage());
-                // 不能重试
-                channel.basicNack(deliveryTag, false, false);
-                redisTemplate.delete(msgRetryKey);
-            } else {
-                log.info("消息重试{}次", count);
-                channel.basicNack(deliveryTag, false, true);
-            }
-        } catch (Exception e) {
-            log.error("签收消息时网络出现了故障，异常原因：{}", e.getMessage());
-            channel.basicNack(deliveryTag, false, false);
-        }
+        consumeAlbum("lower", albumId, message, channel, () -> mqOpsService.albumLower(albumId));
     }
 
     @RabbitListener(bindings = @QueueBinding(value = @Queue(value = MqConst.QUEUE_ES_ALBUM_STAT, durable = "true"),
             exchange = @Exchange(value = MqConst.EXCHANGE_ES_ALBUM_STAT, durable = "true"),
             key = MqConst.ROUTING_ES_ALBUM_STAT))
-    @SneakyThrows   // SneakyThrows可以绕开编译时候的异常 但是真正在运行期间出现异常依然会抛出来
+    @SneakyThrows
     public void listenAlbumStatUpdate(String content, Message message, Channel channel) {
-        // 1.判断消息是否存在
-        if (StringUtils.isEmpty(content)) {
-            return;  // 不用消费
+        JSONObject payload;
+        try {
+            payload = JSONObject.parseObject(content, JSONObject.class);
+            if (payload == null || !StringUtils.hasText(payload.getString("orderNo"))
+                    || payload.getLong("userId") == null || payload.getLong("userId") <= 0) {
+                throw new IllegalArgumentException("Invalid statistics payload");
+            }
+        } catch (RuntimeException failure) {
+            retainFailure("stat", content, message, channel, failure);
+            return;
         }
+        try {
+            mqOpsService.updateAlbumStatNum(payload);
+        } catch (Exception failure) {
+            retainFailure("stat", content, message, channel, failure);
+            return;
+        }
+        channel.basicAck(message.getMessageProperties().getDeliveryTag(), false);
+    }
 
-        JSONObject jsonObject = JSONObject.parseObject(content, JSONObject.class);
-
+    private void consumeAlbum(String operation, String albumId, Message message, Channel channel, Runnable action)
+            throws IOException {
         long deliveryTag = message.getMessageProperties().getDeliveryTag();
-
-        // 2.消费消息
-        mqOpsService.updateAlbumStatNum(jsonObject);
-
-        // 3.手动应答消息（将消息从队列中删除掉）
+        try {
+            if (!StringUtils.hasText(albumId) || Long.parseLong(albumId) <= 0) {
+                throw new IllegalArgumentException("Invalid album id");
+            }
+        } catch (IllegalArgumentException failure) {
+            retainFailure(operation, albumId, message, channel, failure);
+            return;
+        }
+        String messageId = message.getMessageProperties().getMessageId();
+        String retryKey = "search:mq:retry:" + operation + ":"
+                + MD5.encrypt(StringUtils.hasText(messageId) ? messageId : albumId);
+        try {
+            action.run();
+        } catch (Exception failure) {
+            Long count;
+            try {
+                count = redisTemplate.execute(RETRY_SCRIPT, List.of(retryKey));
+                if (count == null) throw new IllegalStateException("Retry counter unavailable");
+            } catch (RuntimeException storageFailure) {
+                log.error("ES 消息重试计数不可用，operation={}，消息重新入队", operation);
+                channel.basicNack(deliveryTag, false, true);
+                return;
+            }
+            if (count >= 3) {
+                if (retainFailure(operation, albumId, message, channel, failure)) {
+                    clearRetry(retryKey, operation);
+                }
+            } else {
+                log.warn("ES 消息等待重试，operation={}，attempt={}，failureType={}",
+                        operation, count, failure.getClass().getSimpleName());
+                channel.basicNack(deliveryTag, false, true);
+            }
+            return;
+        }
+        clearRetry(retryKey, operation);
         channel.basicAck(deliveryTag, false);
     }
 
+    private void clearRetry(String retryKey, String operation) {
+        try {
+            redisTemplate.delete(retryKey);
+        } catch (RuntimeException failure) {
+            log.warn("ES 消息重试计数清理失败，将按 TTL 过期，operation={}", operation);
+        }
+    }
+
+    private boolean retainFailure(String operation, String content, Message message, Channel channel, Exception failure)
+            throws IOException {
+        JSONObject record = new JSONObject();
+        record.put("operation", operation);
+        record.put("messageId", message.getMessageProperties().getMessageId());
+        record.put("recordedAt", Instant.now().toString());
+        record.put("failureType", failure.getClass().getSimpleName());
+        record.put("payload", content == null ? null : content.substring(0, Math.min(content.length(), 4096)));
+        record.put("truncated", content != null && content.length() > 4096);
+        try {
+            Long saved = redisTemplate.execute(FAILURE_SCRIPT, List.of(FAILURE_KEY), record.toJSONString());
+            if (!Long.valueOf(1).equals(saved)) {
+                throw new IllegalStateException("ES failure record unavailable");
+            }
+        } catch (RuntimeException storageFailure) {
+            log.error("ES 消息失败记录不可用，operation={}，消息重新入队", operation);
+            channel.basicNack(message.getMessageProperties().getDeliveryTag(), false, true);
+            return false;
+        }
+        log.error("ES 消息处理失败，已保存有限恢复记录，operation={}，failureType={}，failureKey={}",
+                operation, failure.getClass().getSimpleName(), FAILURE_KEY);
+        channel.basicNack(message.getMessageProperties().getDeliveryTag(), false, false);
+        return true;
+    }
 }

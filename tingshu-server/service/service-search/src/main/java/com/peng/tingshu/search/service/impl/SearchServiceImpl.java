@@ -349,7 +349,7 @@ public class SearchServiceImpl implements SearchService {
         SearchResponse<SuggestIndex> response = elasticsearchClient.search(searchRequest, SuggestIndex.class);
 
         // 3.解析数据
-        LinkedHashMap<Long, SearchSuggestionVo> result = parseCompletionData(response);
+        LinkedHashMap<SuggestionKey, SearchSuggestionVo> result = parseCompletionData(response);
         if (result.size() < 10) {
             SearchResponse<SuggestIndex> searchResponse = elasticsearchClient.search(
                     sb -> sb.index("suggestinfo").size(30)
@@ -360,7 +360,7 @@ public class SearchServiceImpl implements SearchService {
                     SuggestIndex.class);
             for (Hit<SuggestIndex> hit : searchResponse.hits().hits()) {
                 SearchSuggestionVo suggestion = toSuggestion(hit.source());
-                if (suggestion != null) result.put(suggestion.getId(), suggestion);
+                if (suggestion != null) result.put(new SuggestionKey(suggestion.getType(), suggestion.getId()), suggestion);
             }
         }
         return groupSuggestions(result.values());
@@ -397,14 +397,16 @@ public class SearchServiceImpl implements SearchService {
         return searchRequest;
 
     }
-    private LinkedHashMap<Long, SearchSuggestionVo> parseCompletionData(SearchResponse<SuggestIndex> response) {
-        LinkedHashMap<Long, SearchSuggestionVo> result = new LinkedHashMap<>();
+    private record SuggestionKey(String type, Long id) {}
+
+    private LinkedHashMap<SuggestionKey, SearchSuggestionVo> parseCompletionData(SearchResponse<SuggestIndex> response) {
+        LinkedHashMap<SuggestionKey, SearchSuggestionVo> result = new LinkedHashMap<>();
         Map<String, List<Suggestion<SuggestIndex>>> map = response.suggest();
         for (List<Suggestion<SuggestIndex>> suggestions : map.values()) {
             for (Suggestion<SuggestIndex> suggestion : suggestions) {
                 for (CompletionSuggestOption<SuggestIndex> option : suggestion.completion().options()) {
                     SearchSuggestionVo item = toSuggestion(option.source());
-                    if (item != null) result.put(item.getId(), item);
+                    if (item != null) result.put(new SuggestionKey(item.getType(), item.getId()), item);
                 }
             }
         }

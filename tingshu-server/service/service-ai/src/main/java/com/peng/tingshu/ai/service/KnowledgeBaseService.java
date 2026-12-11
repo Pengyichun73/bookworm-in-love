@@ -258,11 +258,15 @@ public class KnowledgeBaseService {
         List<Long> linkedTracks = rows.stream().filter(row -> row.get("source_track_id") != null)
                 .map(row -> ((Number) row.get("source_track_id")).longValue()).distinct().toList();
         Set<Long> publicTracks = new HashSet<>();
+        boolean linkedTracksUnavailable = false;
         if (!linkedTracks.isEmpty()) {
             try {
                 var response = assistant.publicTracks(linkedTracks);
-                if (response != null && Integer.valueOf(200).equals(response.getCode()) && response.getData() != null) publicTracks.addAll(response.getData());
+                if (response == null || !Integer.valueOf(200).equals(response.getCode()) || response.getData() == null) throw new IllegalStateException("Track eligibility unavailable");
+                publicTracks.addAll(response.getData());
             } catch (RuntimeException failure) {
+                QueryOutcome.checkCancellation();
+                linkedTracksUnavailable = true;
                 metrics.add("retrieval.source_unavailable", linkedTracks.size());
             }
         }
@@ -277,6 +281,7 @@ public class KnowledgeBaseService {
                 for (var source : result.getData()) sources.put("album:" + source.id(), source);
                 for (Long id : albumIds) sources.putIfAbsent("album:" + id, null);
             } catch (RuntimeException failure) {
+                QueryOutcome.checkCancellation();
                 albumIds.forEach(id -> failed.add("album:" + id));
                 metrics.add("retrieval.source_unavailable", albumIds.size());
             }
@@ -291,6 +296,7 @@ public class KnowledgeBaseService {
                 for (var source : response.getData()) sources.put("transcript:" + source.id(), source);
                 for (Long id : transcriptIds) sources.putIfAbsent("transcript:" + id, null);
             } catch (RuntimeException failure) {
+                QueryOutcome.checkCancellation();
                 transcriptIds.forEach(id -> failed.add("transcript:" + id));
             }
         }
@@ -303,6 +309,7 @@ public class KnowledgeBaseService {
                 for (var source : response.getData()) sources.put("track:" + source.id(), source);
                 for (Long id : trackIds) sources.putIfAbsent("track:" + id, null);
             } catch (RuntimeException failure) {
+                QueryOutcome.checkCancellation();
                 trackIds.forEach(id -> failed.add("track:" + id));
             }
         }
@@ -333,12 +340,15 @@ public class KnowledgeBaseService {
                 candidate.setSourceId(sourceId);
                 result.add(candidate);
             } catch (RuntimeException failure) {
+                QueryOutcome.checkCancellation();
                 failed.add(key);
                 metrics.add("retrieval.source_unavailable", 1);
             }
         }
         if (hits != null) metrics.add("retrieval.inactive_rejected", Math.max(0, hits.size() - rows.size()));
         metrics.add(hits == null ? "retrieval.keyword_candidates" : "retrieval.vector_candidates", hits == null ? rows.size() : hits.size());
+        if (linkedTracksUnavailable || !failed.isEmpty()) throw new KnowledgeSourceException(QueryOutcome.SOURCE_UNAVAILABLE);
+        if (result.isEmpty() && (!rows.isEmpty() || hits != null && !hits.isEmpty())) throw new KnowledgeSourceException(QueryOutcome.SOURCE_INVALID);
         return result;
     }
 

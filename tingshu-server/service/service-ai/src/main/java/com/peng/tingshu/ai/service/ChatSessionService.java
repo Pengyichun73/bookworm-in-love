@@ -34,6 +34,8 @@ public class ChatSessionService {
     private final TransactionTemplate transactions;
     private final ObjectMapper json;
     private final int retentionDays;
+    @Value("${ai.chat-limit.namespace:}")
+    private String rateNamespace = "";
     @org.springframework.beans.factory.annotation.Autowired
     private AiMediaCoverService mediaCovers;
 
@@ -53,7 +55,7 @@ public class ChatSessionService {
     }
 
     private LocalDateTime cutoff() { return LocalDateTime.now().minusDays(retentionDays); }
-    private String key(Long userId, String sessionId) { return "ai:session:v2:" + userId + ":" + sessionId; }
+    private String key(Long userId, String sessionId) { return "ai:session:v3:" + userId + ":" + sessionId; }
 
     public SessionState load(Long userId, String sessionId) {
         if (userId == null || sessionId == null) return new SessionState();
@@ -71,11 +73,12 @@ public class ChatSessionService {
                 SessionState state = JSON.parseObject(cached, SessionState.class);
                 if (state != null && version.equals(state.getVersion()) && state.getTurns() != null) {
                     state.setTurns(state.getTurns().stream().filter(turn -> "completed".equals(turn.getStatus()) && turn.getCreatedAt() > System.currentTimeMillis() - Duration.ofDays(retentionDays).toMillis()).toList());
+                    if (state.getTurns().isEmpty()) state.setSlots(new JSONObject());
                     return state;
                 }
             }
         } catch (RuntimeException failure) { log.debug("AI会话热缓存不可用，回源数据库"); }
-        var rows = jdbc.queryForList("SELECT u.content AS question,a.content AS answer,a.create_time FROM ai_chat_message a JOIN ai_chat_message u ON u.user_id=a.user_id AND u.session_id=a.session_id AND u.trace_id=a.trace_id AND u.role='user' AND u.status='completed' WHERE a.user_id=? AND a.session_id=? AND a.role='assistant' AND a.status='completed' AND a.create_time>=? ORDER BY a.id DESC LIMIT 6", userId, sessionId, cutoff());
+        var rows = jdbc.queryForList("SELECT u.content AS question,a.content AS answer,a.payload_json,a.create_time FROM ai_chat_message a JOIN ai_chat_message u ON u.user_id=a.user_id AND u.session_id=a.session_id AND u.trace_id=a.trace_id AND u.role='user' AND u.status='completed' WHERE a.user_id=? AND a.session_id=? AND a.role='assistant' AND a.status='completed' AND a.create_time>=? ORDER BY a.id DESC LIMIT 6", userId, sessionId, cutoff());
         Collections.reverse(rows);
         SessionState state = new SessionState();
         state.setVersion(version);
@@ -83,6 +86,15 @@ public class ChatSessionService {
             Turn turn = new Turn((String) row.get("question"), (String) row.get("answer"));
             turn.setCreatedAt(((Timestamp) row.get("create_time")).getTime());
             state.getTurns().add(turn);
+        }
+        if (!rows.isEmpty()) {
+            try {
+                Object payload = rows.getLast().get("payload_json");
+                if (payload != null) {
+                    ChatResponse snapshot = json.convertValue(JSON.parseObject(payload.toString()), ChatResponse.class);
+                    state.setSlots(QuestionScope.slots(snapshot, state.getTurns().getLast().getQuestion()));
+                }
+            } catch (RuntimeException invalidSnapshot) { log.debug("历史消息实体上下文不可用"); }
         }
         try { redis.opsForValue().set(key(userId, sessionId), JSON.toJSONString(state), Duration.ofMinutes(30)); }
         catch (RuntimeException failure) { log.debug("AI会话热缓存写入暂不可用"); }
@@ -221,7 +233,7 @@ public class ChatSessionService {
                 .replaceAll("(?<!\\d)1[3-9]\\d{9}(?!\\d)", "[REDACTED_PHONE]");
     }
     private void invalidate(Long userId, String sessionId) {
-        try { redis.delete(List.of(key(userId, sessionId), "ai:session:" + userId + ":" + sessionId)); }
+        try { redis.delete(List.of(key(userId, sessionId), "ai:session:v2:" + userId + ":" + sessionId, "ai:session:" + userId + ":" + sessionId)); }
         catch (RuntimeException failure) { log.debug("AI会话缓存清理暂不可用"); }
     }
 
@@ -234,8 +246,9 @@ public class ChatSessionService {
     }
 
     public boolean allow(Long userId, String ip, int userPerHour, int ipPerHour) {
-        String userKey = "ai:rate:user:" + (userId == null ? ip : userId);
-        String ipKey = "ai:rate:ip:" + ip;
+        String prefix = rateNamespace.isBlank() ? "ai:rate:" : "ai:rate:" + rateNamespace + ":";
+        String userKey = prefix + "user:" + (userId == null ? ip : userId);
+        String ipKey = prefix + "ip:" + ip;
         Long userCount = redis.opsForValue().increment(userKey);
         if (userCount != null && userCount == 1L) redis.expire(userKey, Duration.ofHours(1));
         Long ipCount = redis.opsForValue().increment(ipKey);

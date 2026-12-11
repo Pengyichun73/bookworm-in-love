@@ -6,5 +6,5 @@ import org.springframework.stereotype.Repository;
 
 
 @Repository
-public interface SuggestIndexRepository extends CrudRepository<SuggestIndex, Long> {
+public interface SuggestIndexRepository extends CrudRepository<SuggestIndex, String> {
 }

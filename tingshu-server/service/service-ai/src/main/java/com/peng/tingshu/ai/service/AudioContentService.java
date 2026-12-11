@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
 @Service
 public class AudioContentService {
     private static final String ALGORITHM = "extractive-v1";
-    private static final Pattern BOUNDARY = Pattern.compile("^仅使用结束时间不晚于 ([0-9]{1,9}(?:\\.[0-9]{1,3})?) 秒的已审核字幕；(.+)$", Pattern.DOTALL);
+    static final Pattern BOUNDARY = Pattern.compile("^仅使用结束时间不晚于 ([0-9]{1,9}(?:\\.[0-9]{1,3})?) 秒的已审核字幕；(.+)$", Pattern.DOTALL);
     private static final Pattern TITLE = Pattern.compile("《([^》]+)》");
     private final AssistantFeignClient assistant;
     private final PublishedTranscriptFeignClient transcripts;
@@ -161,6 +161,7 @@ public class AudioContentService {
             }
             return message(response, "ok", answer.append("未调用生成、向量或重排模型；仅供核对当前有效字幕片段。").toString());
         } catch (RuntimeException failure) {
+            QueryOutcome.checkCancellation();
             if (AiExecution.current() != null && AiExecution.current().emitted()) throw failure;
             metrics.add("audio.extractive.source_unavailable", 1);
             response.getCitations().clear();

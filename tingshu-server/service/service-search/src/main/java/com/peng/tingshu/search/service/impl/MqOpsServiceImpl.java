@@ -3,6 +3,7 @@ package com.peng.tingshu.search.service.impl;
 import com.alibaba.fastjson.JSONObject;
 import com.peng.tingshu.album.client.AlbumInfoFeignClient;
 import com.peng.tingshu.common.result.Result;
+import com.peng.tingshu.common.execption.GuiguException;
 import com.peng.tingshu.model.album.TrackInfo;
 import com.peng.tingshu.model.order.OrderInfo;
 import com.peng.tingshu.model.search.AlbumInfoIndex;
@@ -14,7 +15,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.Assert;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
+import com.peng.tingshu.vo.album.KnowledgeSourceSnapshot;
 
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -38,25 +43,58 @@ public class MqOpsServiceImpl implements MqOpsService {
     @Autowired
     private AlbumInfoIndexRepository albumInfoIndexRepository;
 
+    @Autowired
+    private RedissonClient redissonClient;
+
     @Override
     public void albumUpper(String albumId) {
-        itemService.albumOnSale(Long.parseLong(albumId));
-        log.info("专辑上传至es成功");
+        synchronizeAlbum(Long.parseLong(albumId));
     }
 
     @Override
     public void albumLower(String albumId) {
-        itemService.albumOffSale(Long.parseLong(albumId));
-        log.info("专辑从es下架成功");
+        synchronizeAlbum(Long.parseLong(albumId));
+    }
+
+    private void synchronizeAlbum(Long albumId) {
+        RLock lock = redissonClient.getLock("search:album:sync:" + albumId);
+        if (!lock.tryLock()) {
+            throw new GuiguException(503, "专辑索引同步正在执行");
+        }
+        try {
+            KnowledgeSourceSnapshot before = currentSnapshot(albumId);
+            if (before.eligible()) {
+                itemService.albumOnSale(albumId);
+            } else {
+                itemService.albumOffSale(albumId);
+            }
+            KnowledgeSourceSnapshot after = currentSnapshot(albumId);
+            if (before.eligible() != after.eligible()
+                    || (before.eligible() && !Objects.equals(before.updatedAt(), after.updatedAt()))) {
+                throw new GuiguException(503, "专辑状态在同步期间变化，请重新同步");
+            }
+            log.info("专辑 ES 消息同步完成，albumId={}，eligible={}", albumId, after.eligible());
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private KnowledgeSourceSnapshot currentSnapshot(Long albumId) {
+        Result<KnowledgeSourceSnapshot> result = albumInfoFeignClient.knowledgeSnapshot(albumId);
+        if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null
+                || !Objects.equals(albumId, result.getData().id())) {
+            throw new GuiguException(503, "专辑当前状态暂不可用");
+        }
+        return result.getData();
     }
 
     @Override
     public void updateAlbumStatNum(JSONObject jsonObject) {
         String orderNo = jsonObject.getString("orderNo");
-        Integer userId = jsonObject.getInteger("userId");
+        Long userId = jsonObject.getLong("userId");
 
         // 1.根据订单编号查询订单信息
-        Result<OrderInfo> orderInfoByOrderNo = orderInfoFeignClient.getOrderInfoByOrderNo(orderNo, Long.valueOf(userId));
+        Result<OrderInfo> orderInfoByOrderNo = orderInfoFeignClient.getOrderInfoByOrderNo(orderNo, userId);
         OrderInfo orderInfo = orderInfoByOrderNo.getData();
         Assert.notNull(orderInfo, "远程查询订单微服务获取订单信息失败");
 

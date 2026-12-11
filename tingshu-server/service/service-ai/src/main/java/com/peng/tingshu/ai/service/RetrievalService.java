@@ -10,7 +10,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.HashSet;
@@ -45,8 +44,13 @@ public class RetrievalService {
     public RetrievalResult retrieve(String question, Long trackId) {
         AiProperties.Retrieval config = properties.getRetrieval();
         int limit = Math.min(100, Math.max(1, config.getCandidateK()));
-        List<SiliconFlowClient.ChunkCandidate> vectors = vectorRecall(question, limit, trackId);
-        List<SiliconFlowClient.ChunkCandidate> keywords = keywordRecall(question, limit, trackId);
+        Map<String, QueryOutcome> stages = new LinkedHashMap<>();
+        var vectorResult = vectorRecall(question, limit, trackId);
+        var keywordResult = keywordRecall(question, limit, trackId);
+        stages.put("vector", vectorResult.outcome());
+        stages.put("keyword", keywordResult.outcome());
+        List<SiliconFlowClient.ChunkCandidate> vectors = vectorResult.value();
+        List<SiliconFlowClient.ChunkCandidate> keywords = keywordResult.value();
         String mode = vectors.isEmpty() ? "keyword" : keywords.isEmpty() ? "vector" : "hybrid";
         List<List<SiliconFlowClient.ChunkCandidate>> branches = new ArrayList<>();
         branches.add(vectors);
@@ -55,26 +59,40 @@ public class RetrievalService {
         if (fused.isEmpty() && trackId != null && trackId > 0) {
             try {
                 var excerpt = knowledgeBaseService.transcriptContext(trackId);
+                stages.put("transcript", excerpt.isEmpty() ? QueryOutcome.EMPTY : QueryOutcome.MATCH);
                 if (!excerpt.isEmpty()) {
                     fused = fuse(List.of(excerpt), limit);
                     mode = "transcript-excerpt";
                 }
             } catch (RuntimeException failure) {
+                QueryOutcome.checkCancellation();
+                stages.put("transcript", sourceFailure(failure));
                 log.warn("当前声音的审核字幕暂不可用");
             }
         }
         Ranking ranking = rank(question, fused);
+        stages.put("rerank", ranking.outcome());
         boolean needHyde = !vectors.isEmpty() && ranking.reranked() && shouldUseHyde(ranking.chunks(), config);
         boolean hydeUsed = false;
         if (needHyde && chatClient.isConfigured() && config.getHydeMaxCalls() != null && config.getHydeMaxCalls() > 0) {
-            String hypothetical = generateHypotheticalAnswer(question);
+            String hypothetical = null;
+            try {
+                hypothetical = generateHypotheticalAnswer(question);
+                stages.put("hyde", StringUtils.hasText(hypothetical) ? QueryOutcome.MATCH : QueryOutcome.DEPENDENCY_UNAVAILABLE);
+            } catch (RuntimeException failure) {
+                QueryOutcome.checkCancellation();
+                stages.put("hyde", QueryOutcome.DEPENDENCY_UNAVAILABLE);
+            }
             if (StringUtils.hasText(hypothetical)) {
                 hydeUsed = true;
-                List<SiliconFlowClient.ChunkCandidate> hydeCandidates =
+                var hydeResult =
                         vectorRecall(question + " " + hypothetical, limit, trackId);
+                stages.put("hyde-vector", hydeResult.outcome());
+                List<SiliconFlowClient.ChunkCandidate> hydeCandidates = hydeResult.value();
                 if (!hydeCandidates.isEmpty()) {
                     branches.add(hydeCandidates);
                     Ranking expanded = rank(question, fuse(branches, limit));
+                    stages.put("hyde-rerank", expanded.outcome());
                     if (expanded.reranked()) ranking = expanded;
                 }
             }
@@ -85,8 +103,12 @@ public class RetrievalService {
                 || trackId.equals(item.getCandidate().getSourceId())).toList();
         try {
             var current = knowledgeBaseService.currentIds(available.stream().map(SiliconFlowClient.ScoredChunk::getCandidate).toList());
+            stages.put("source", available.isEmpty() ? QueryOutcome.NOT_APPLICABLE
+                    : current.size() < available.size() ? QueryOutcome.SOURCE_INVALID : QueryOutcome.MATCH);
             available = available.stream().filter(item -> current.contains(item.getCandidate().getChunkId())).toList();
         } catch (RuntimeException failure) {
+            QueryOutcome.checkCancellation();
+            stages.put("source", sourceFailure(failure));
             log.warn("知识引用校验不可用，本次不返回知识片段");
             available = List.of();
         }
@@ -97,57 +119,75 @@ public class RetrievalService {
         } else {
             top = available.stream().limit(Math.max(1, config.getFinalTopK())).toList();
         }
-        return new RetrievalResult(top, mode, hydeUsed, ranking.reranked() && !top.isEmpty());
+        QueryOutcome outcome = outcome(top, ranking, stages);
+        log.info("知识检索完成 outcome={}, stages={}", outcome, stages);
+        return new RetrievalResult(top, mode, hydeUsed, ranking.reranked() && !top.isEmpty(), outcome, stages);
     }
 
-    private List<SiliconFlowClient.ChunkCandidate> vectorRecall(String question, int limit, Long trackId) {
+    private QueryResult<List<SiliconFlowClient.ChunkCandidate>> vectorRecall(String question, int limit, Long trackId) {
         if (!siliconFlowClient.isEmbeddingConfigured() || !qdrantClient.isAvailable()) {
-            return new ArrayList<>();
-        }
-        float[] vector = siliconFlowClient.embedOne(question);
-        if (vector == null) {
-            return new ArrayList<>();
+            return new QueryResult<>(List.of(), QueryOutcome.CONFIGURATION_MISSING);
         }
         try {
+            float[] vector = siliconFlowClient.embedOne(question);
+            if (vector == null) return new QueryResult<>(List.of(), QueryOutcome.DEPENDENCY_UNAVAILABLE);
             List<SiliconFlowClient.ChunkCandidate> candidates = new ArrayList<>();
             for (int page = 0; page < 2 && candidates.size() < limit; page++) {
                 var hits = qdrantClient.search(vector, limit, trackId, page * limit);
-                candidates.addAll(knowledgeBaseService.vectorCandidates(hits));
+                try {
+                    candidates.addAll(knowledgeBaseService.vectorCandidates(hits));
+                } catch (RuntimeException failure) {
+                    QueryOutcome.checkCancellation();
+                    return new QueryResult<>(List.of(), sourceFailure(failure));
+                }
                 if (hits.size() < limit) break;
             }
-            return candidates.stream().collect(java.util.stream.Collectors.toMap(SiliconFlowClient.ChunkCandidate::getChunkId,
+            var distinct = candidates.stream().collect(java.util.stream.Collectors.toMap(SiliconFlowClient.ChunkCandidate::getChunkId,
                     candidate -> candidate, (first, second) -> first, LinkedHashMap::new)).values().stream().limit(limit).toList();
+            return new QueryResult<>(distinct, distinct.isEmpty() ? QueryOutcome.EMPTY : QueryOutcome.MATCH);
         } catch (RuntimeException failure) {
+            QueryOutcome.checkCancellation();
             log.warn("知识有效版本读取不可用，降级检索");
-            return List.of();
+            return new QueryResult<>(List.of(), QueryOutcome.DEPENDENCY_UNAVAILABLE);
         }
     }
 
-    private List<SiliconFlowClient.ChunkCandidate> keywordRecall(String question, int limit, Long trackId) {
+    private QueryResult<List<SiliconFlowClient.ChunkCandidate>> keywordRecall(String question, int limit, Long trackId) {
         try {
-            return knowledgeBaseService.keywordCandidates(question, limit, trackId);
+            var candidates = knowledgeBaseService.keywordCandidates(question, limit, trackId);
+            return new QueryResult<>(candidates, candidates.isEmpty() ? QueryOutcome.EMPTY : QueryOutcome.MATCH);
         } catch (RuntimeException failure) {
+            QueryOutcome.checkCancellation();
             log.warn("关键词知识库不可用，本次仅使用实时业务工具");
-            return List.of();
-        }
-    }
-
-    private List<SiliconFlowClient.ScoredChunk> rerank(String question,
-                                                       List<SiliconFlowClient.ChunkCandidate> candidates) {
-        if (!siliconFlowClient.isRerankConfigured() || candidates.isEmpty()) {
-            return new ArrayList<>();
-        }
-        try {
-            return siliconFlowClient.rerank(question, candidates);
-        } catch (RuntimeException failure) {
-            log.warn("重排结果暂不可用，保留召回顺序");
-            return List.of();
+            return new QueryResult<>(List.of(), sourceFailure(failure));
         }
     }
 
     private Ranking rank(String question, List<SiliconFlowClient.ScoredChunk> fused) {
-        var scored = rerank(question, fused.stream().map(SiliconFlowClient.ScoredChunk::getCandidate).toList());
-        return scored.isEmpty() ? new Ranking(fused, false) : new Ranking(scored, true);
+        if (fused.isEmpty()) return new Ranking(fused, false, QueryOutcome.NOT_APPLICABLE);
+        if (!siliconFlowClient.isRerankConfigured()) return new Ranking(fused, false, QueryOutcome.CONFIGURATION_MISSING);
+        try {
+            var scored = siliconFlowClient.rerank(question, fused.stream().map(SiliconFlowClient.ScoredChunk::getCandidate).toList());
+            return scored.isEmpty() ? new Ranking(fused, false, QueryOutcome.DEPENDENCY_UNAVAILABLE)
+                    : new Ranking(scored, true, QueryOutcome.MATCH);
+        } catch (RuntimeException failure) {
+            QueryOutcome.checkCancellation();
+            log.warn("重排结果暂不可用，保留召回顺序");
+            return new Ranking(fused, false, QueryOutcome.DEPENDENCY_UNAVAILABLE);
+        }
+    }
+
+    private QueryOutcome sourceFailure(RuntimeException failure) {
+        return failure instanceof KnowledgeSourceException source ? source.outcome() : QueryOutcome.SOURCE_UNAVAILABLE;
+    }
+
+    private QueryOutcome outcome(List<SiliconFlowClient.ScoredChunk> top, Ranking ranking, Map<String, QueryOutcome> stages) {
+        if (!top.isEmpty()) return ranking.reranked() ? QueryOutcome.MATCH : ranking.outcome();
+        for (QueryOutcome failure : List.of(QueryOutcome.SOURCE_UNAVAILABLE, QueryOutcome.SOURCE_INVALID, QueryOutcome.DEPENDENCY_UNAVAILABLE)) {
+            if (stages.values().contains(failure)) return failure;
+        }
+        if (ranking.outcome() == QueryOutcome.CONFIGURATION_MISSING) return QueryOutcome.CONFIGURATION_MISSING;
+        return QueryOutcome.EMPTY;
     }
 
     private boolean shouldUseHyde(List<SiliconFlowClient.ScoredChunk> scored, AiProperties.Retrieval config) {
@@ -219,14 +259,19 @@ public class RetrievalService {
         private final String mode;
         private final boolean hydeUsed;
         private final boolean generationAllowed;
+        private final QueryOutcome outcome;
+        private final Map<String, QueryOutcome> stages;
 
-        public RetrievalResult(List<SiliconFlowClient.ScoredChunk> chunks, String mode, boolean hydeUsed, boolean generationAllowed) {
+        public RetrievalResult(List<SiliconFlowClient.ScoredChunk> chunks, String mode, boolean hydeUsed, boolean generationAllowed,
+                               QueryOutcome outcome, Map<String, QueryOutcome> stages) {
             this.chunks = chunks;
             this.mode = mode;
             this.hydeUsed = hydeUsed;
             this.generationAllowed = generationAllowed;
+            this.outcome = outcome;
+            this.stages = Map.copyOf(stages);
         }
     }
 
-    private record Ranking(List<SiliconFlowClient.ScoredChunk> chunks, boolean reranked) {}
+    private record Ranking(List<SiliconFlowClient.ScoredChunk> chunks, boolean reranked, QueryOutcome outcome) {}
 }

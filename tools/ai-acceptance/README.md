@@ -1,5 +1,7 @@
 # A1～A6 验收工具
 
+2026-12-12 属性能力观察：`observe-capabilities.py prepare --batch <批次>` 从当前公开来源冻结题集；发布后显式执行 `observe-capabilities.py run --batch <批次> --provider-call-budget 24`。需要现有 Docker、可信 SSH 路由和 PyMySQL；不安装依赖、不修改鉴权或业务数据。每次聊天最多六次上游调用，总预算最多24次；按追溯号读取真实用量，缺失即停止。结果仅进入 Git 忽略目录，不生成自动准确率，不在构建/CI 中自动执行。
+
 2026-12-07 最终回归见 [100题报告](../../backend/AI客服100题最终回归验收-2026-12-07.md)。`ReleaseBoundaryChecks.java` 使用隔离依赖检查向量不可用、重排失败、生成降级及榜单失败/空结果，不停止生产服务、不调用付费模型。`TranscriptIsolationChecks.java` 通过连接级临时表检查换版、撤回和源故障，不修改真实媒体或发布状态。
 
 这些工具由“完整实现并验收”授权新增，不在日常构建、服务启动或 CI 自动运行，不调用其他项目账号，不修改生产业务容器。

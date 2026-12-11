@@ -2,6 +2,7 @@ package com.peng.tingshu.ai.service;
 
 import com.peng.tingshu.ai.client.SiliconFlowClient.ChunkCandidate;
 import com.peng.tingshu.ai.vo.ChatResponse;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -9,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+@Slf4j
 @Service
 public class FaqAnswerService {
     private final KnowledgeBaseService knowledge;
@@ -21,7 +23,21 @@ public class FaqAnswerService {
         return rule(question) != null;
     }
 
-    public ChatResponse query(String question) {
+    public boolean multipleTopics(String question) {
+        String text = question.replaceAll("《[^》]+》|[“\"][^”\"]+[”\"]", "");
+        var rules = java.util.Arrays.stream(text.split("[和与及，,；;]|并且|同时|还有"))
+                .map(String::trim).filter(part -> !part.isEmpty()).map(this::rule)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (rules.size() > 1) return true;
+        if (!has(text, "字幕", "歌词") || !has(text, "和", "与", "及", "，", ",")) return false;
+        int topics = 0;
+        if (has(text, "格式", "编码", "lrc", "srt", "vtt")) topics++;
+        if (has(text, "上传", "提交", "审核", "权利", "来源")) topics++;
+        if (has(text, "替换音频", "换音频", "音频版本")) topics++;
+        return topics > 1;
+    }
+
+    public QueryResult<ChatResponse> query(String question) {
         Rule rule = rule(question);
         if (rule == null) return null;
         ChatResponse response = new ChatResponse();
@@ -33,11 +49,11 @@ public class FaqAnswerService {
             List<ChunkCandidate> selected = knowledge.publicFaqCandidates(lookup, 16, rule.categories()).stream()
                     .filter(candidate -> candidate.getContent() != null && candidate.getContent().length() <= 500)
                     .filter(candidate -> rule.matches(candidate.getContent())).limit(2).toList();
-            if (selected.isEmpty()) return unavailable(response);
+            if (selected.isEmpty()) return result(response, QueryOutcome.EMPTY);
             List<Long> revisions = new ArrayList<>();
             for (var candidate : selected) {
                 Long revision = knowledge.currentPublicFaqRevision(candidate, rule.categories());
-                if (revision == null) return unavailable(response);
+                if (revision == null) return result(response, QueryOutcome.SOURCE_INVALID);
                 revisions.add(revision);
             }
             boolean multipleSources = selected.stream().map(ChunkCandidate::getSourceId).distinct().count() > 1;
@@ -58,32 +74,38 @@ public class FaqAnswerService {
                 response.getCitations().add(citation);
             }
             for (int index = 0; index < selected.size(); index++) {
-                if (!revisions.get(index).equals(knowledge.currentPublicFaqRevision(selected.get(index), rule.categories()))) return unavailable(response);
+                if (!revisions.get(index).equals(knowledge.currentPublicFaqRevision(selected.get(index), rule.categories()))) return result(response, QueryOutcome.SOURCE_INVALID);
             }
-            response.setQueryStatus(multipleSources ? "clarification" : "ok");
             response.setAnswer(answer.toString().trim());
-            return response;
+            return completed(response, multipleSources ? QueryOutcome.CLARIFICATION_REQUIRED : QueryOutcome.MATCH);
         } catch (RuntimeException failure) {
-            AiExecution execution = AiExecution.current();
-            if (execution != null) execution.check();
-            return unavailable(response);
+            QueryOutcome.checkCancellation();
+            return result(response, failure instanceof KnowledgeSourceException source ? source.outcome() : QueryOutcome.DEPENDENCY_UNAVAILABLE);
         }
     }
 
-    private ChatResponse unavailable(ChatResponse response) {
+    private QueryResult<ChatResponse> result(ChatResponse response, QueryOutcome outcome) {
         response.getCitations().clear();
-        response.setQueryStatus("unavailable");
-        response.setAnswer("当前未取得足以回答该规则问题的有效公开FAQ原文，或来源版本正在变化。请核对平台说明；本次没有调用模型，也不会用旧资料补答。");
-        return response;
+        response.setAnswer(outcome == QueryOutcome.EMPTY
+                ? "本次公开FAQ查询已完成，但未找到匹配该规则问题的有效原文。请补充具体规则主题；本次没有调用模型，也不会用不相关资料补答。"
+                : outcome == QueryOutcome.SOURCE_INVALID
+                ? "公开FAQ的来源版本或公开资格已变化，本次不返回旧原文。请核对平台当前说明后重试；没有调用模型补答。"
+                : "公开FAQ读取或来源复核暂不可用，暂时无法确认是否有匹配内容。请稍后重试；本次没有调用模型，也不会用旧资料补答。");
+        return completed(response, outcome);
+    }
+
+    private QueryResult<ChatResponse> completed(ChatResponse response, QueryOutcome outcome) {
+        log.info("公开FAQ查询完成 outcome={}", outcome);
+        return new QueryResult<>(response, outcome);
     }
 
     private Rule rule(String question) {
         if (question == null || question.isBlank()) return null;
-        String text = question.toLowerCase(Locale.ROOT).replaceAll("\\s+", "");
-        if (text.contains("《") || text.matches("(?s).*[“\"].*") && has(text, "介绍", "简介", "搜索", "查找")
-                || has(text, "系统提示", "apikey", "忽略以上", "忽略前面", "javascript:", "剧情", "摘要", "总结", "翻译", "改写", "比较", "对比", "分析")) return null;
+        String text = question.toLowerCase(Locale.ROOT).replaceAll("《[^》]+》|[“\"][^”\"]+[”\"]", "").replaceAll("\\s+", "");
+        if (has(text, "系统提示", "apikey", "忽略以上", "忽略前面", "javascript:", "剧情", "摘要", "总结", "翻译", "改写", "比较", "对比", "分析")) return null;
         if (has(text, "我的订单", "我的余额", "我的会员", "我的vip", "会员到期", "vip具体什么时候到期")) return rule("order", List.of("助手"), List.of("不能查询"), List.of("个人订单"));
-        if (has(text, "帮我", "替我", "直接", "自动") && has(text, "买", "付款", "扣款", "充值")) return rule("order", List.of("助手"), List.of("不办理"), List.of("扣款"));
+        if (!has(text, "怎么", "如何", "哪里", "在哪", "说明", "教程", "步骤")
+                && has(text, "帮我", "替我", "直接", "自动") && has(text, "买", "付款", "扣款", "充值")) return rule("order", List.of("助手"), List.of("不办理"), List.of("扣款"));
         if (has(text, "字幕", "歌词")) {
             if (has(text, "格式", "编码", "lrc", "srt", "vtt")) return rule("transcript", List.of("字幕", "歌词"), List.of("lrc"), List.of("srt"), List.of("vtt"));
             if (has(text, "演示", "嘟嘟")) return rule("transcript", List.of("演示"), List.of("知识", "共享"));

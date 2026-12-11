@@ -86,28 +86,30 @@ public class QdrantClient {
     }
 
     public List<Hit> search(float[] vector, int limit, Long trackId, int offset) {
-        if (!isAvailable() || vector == null) return List.of();
-        try {
-            verifyCollection(false);
-            Map<String, Object> filter = new java.util.LinkedHashMap<>();
-            filter.put("must", List.of(match("pipeline", PIPELINE)));
-            if (trackId != null) filter.put("should", List.of(match("sourceKind", "faq"), match("sourceKind", "album"), match("sourceKind", "track"),
-                    Map.of("must", List.of(match("sourceKind", "transcript"), match("sourceId", trackId)))));
-            JSONObject body = checked(send("POST", "/points/search", JSON.toJSONString(Map.of("vector", vector, "limit", limit,
-                    "offset", offset, "with_payload", true, "filter", filter))));
-            JSONArray rows = body.getJSONArray("result");
-            List<Hit> hits = new ArrayList<>();
-            for (int index = 0; rows != null && index < rows.size(); index++) {
-                JSONObject row = rows.getJSONObject(index);
-                JSONObject payload = row.getJSONObject("payload");
-                Double score = row.getDouble("score");
-                if (payload != null && score != null && Double.isFinite(score)) hits.add(new Hit(row.getString("id"), score, payload.getLong("chunkId"), payload.getString("title"), payload.getString("content")));
+        if (!isAvailable()) throw new IllegalStateException("Qdrant is not configured");
+        if (vector == null) throw new IllegalArgumentException("Embedding is required");
+        verifyCollection(false);
+        Map<String, Object> filter = new java.util.LinkedHashMap<>();
+        filter.put("must", List.of(match("pipeline", PIPELINE)));
+        if (trackId != null) filter.put("should", List.of(match("sourceKind", "faq"), match("sourceKind", "album"), match("sourceKind", "track"),
+                Map.of("must", List.of(match("sourceKind", "transcript"), match("sourceId", trackId)))));
+        JSONObject body = checked(send("POST", "/points/search", JSON.toJSONString(Map.of("vector", vector, "limit", limit,
+                "offset", offset, "with_payload", true, "filter", filter))));
+        JSONArray rows = body.getJSONArray("result");
+        if (rows == null) throw new IllegalStateException("Qdrant search response invalid");
+        List<Hit> hits = new ArrayList<>();
+        for (int index = 0; index < rows.size(); index++) {
+            JSONObject row = rows.getJSONObject(index);
+            if (row == null) throw new IllegalStateException("Qdrant search hit invalid");
+            JSONObject payload = row.getJSONObject("payload");
+            Double score = row.getDouble("score");
+            if (payload == null || score == null || !Double.isFinite(score)
+                    || row.getString("id") == null || payload.getLong("chunkId") == null) {
+                throw new IllegalStateException("Qdrant search hit invalid");
             }
-            return hits;
-        } catch (RuntimeException failure) {
-            log.warn("Qdrant检索不可用，降级为关键词检索，原因={}", failure.getClass().getSimpleName());
-            return List.of();
+            hits.add(new Hit(row.getString("id"), score, payload.getLong("chunkId"), payload.getString("title"), payload.getString("content")));
         }
+        return hits;
     }
 
     private Map<String, Object> match(String key, Object value) {

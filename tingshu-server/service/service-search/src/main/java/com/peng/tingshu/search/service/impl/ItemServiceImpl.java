@@ -214,6 +214,11 @@ public class ItemServiceImpl implements ItemService {
         Result<List<TrackListVo>> trackResult = albumInfoFeignClient.getTrackListByIds(List.of(albumInfoIndex.getId()));
         if (trackResult == null || !Integer.valueOf(200).equals(trackResult.getCode()) || CollectionUtils.isEmpty(trackResult.getData())) return;
         for (TrackListVo track : trackResult.getData()) {
+            if (!Objects.equals(track.getAlbumId(), albumInfoIndex.getId())) {
+                log.warn("跳过专辑归属不符的声音建议，albumId={}，trackId={}，actualAlbumId={}",
+                        albumInfoIndex.getId(), track.getTrackId(), track.getAlbumId());
+                continue;
+            }
             if (!"1".equals(track.getIsOpen()) || !"0501".equals(track.getStatus())) continue;
             SuggestIndex trackSuggest = new SuggestIndex();
             trackSuggest.setId("track-" + track.getTrackId());
@@ -255,7 +260,7 @@ public class ItemServiceImpl implements ItemService {
     public void albumOffSale(Long albumId) {
         try {
             albumInfoIndexRepository.deleteById(albumId);
-            suggestIndexRepository.deleteById(albumId);
+            suggestIndexRepository.deleteById(albumId.toString());
             redisTemplate.delete(RedisConstant.ALBUM_INFO_PREFIX + albumId);
             log.info("专辑下架成功");
         } catch (Exception e) {
