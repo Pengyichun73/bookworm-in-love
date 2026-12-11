@@ -114,6 +114,10 @@ public class KnowledgeBaseService {
         metrics.add("sync." + store.stage("transcript", source), 1);
     }
 
+    public void stageTrackSnapshot(KnowledgeSourceSnapshot source) {
+        metrics.add("sync." + store.stage("track", source), 1);
+    }
+
     public void stageTranscript(long trackId) {
         var response = assistant.snapshots(List.of(trackId));
         if (response == null || !Integer.valueOf(200).equals(response.getCode()) || response.getData() == null
@@ -123,10 +127,10 @@ public class KnowledgeBaseService {
 
     public void rebuildAll() {
         transactions.executeWithoutResult(status -> {
-            for (String kind : List.of("faq", "album", "transcript")) jdbc.update("INSERT IGNORE INTO ai_kb_scan_cursor(source_kind) VALUES (?)", kind);
-            var cursors = jdbc.queryForList("SELECT lease_until>CURRENT_TIMESTAMP(6) AS running FROM ai_kb_scan_cursor WHERE source_kind IN ('faq','album','transcript') FOR UPDATE");
+            for (String kind : List.of("faq", "album", "track", "transcript")) jdbc.update("INSERT IGNORE INTO ai_kb_scan_cursor(source_kind) VALUES (?)", kind);
+            var cursors = jdbc.queryForList("SELECT lease_until>CURRENT_TIMESTAMP(6) AS running FROM ai_kb_scan_cursor WHERE source_kind IN ('faq','album','track','transcript') FOR UPDATE");
             if (cursors.stream().anyMatch(row -> row.get("running") != null && ((Number) row.get("running")).intValue() == 1)) throw new GuiguException(409, "扫描正在执行，请稍后再请求重建");
-            jdbc.update("UPDATE ai_kb_scan_cursor SET cursor_time='1970-01-01',cursor_id=0,upper_time=NULL WHERE source_kind IN ('faq','album','transcript')");
+            jdbc.update("UPDATE ai_kb_scan_cursor SET cursor_time='1970-01-01',cursor_id=0,upper_time=NULL WHERE source_kind IN ('faq','album','track','transcript')");
         });
     }
 
@@ -190,7 +194,7 @@ public class KnowledgeBaseService {
             args.addAll(categories);
         }
         if (trackId != null) {
-            scope += " AND (r.source_kind<>'transcript' OR r.source_id=?)";
+            scope += " AND ((r.source_kind<>'transcript' AND r.source_kind<>'track') OR r.source_id=?)";
             args.add(trackId);
         }
         args.add("%" + preferred.replace("=", "==").replace("%", "=%").replace("_", "=_") + "%");
@@ -288,6 +292,18 @@ public class KnowledgeBaseService {
                 for (Long id : transcriptIds) sources.putIfAbsent("transcript:" + id, null);
             } catch (RuntimeException failure) {
                 transcriptIds.forEach(id -> failed.add("transcript:" + id));
+            }
+        }
+        List<Long> trackIds = rows.stream().filter(row -> "track".equals(row.get("source_kind")))
+                .map(row -> ((Number) row.get("source_id")).longValue()).distinct().toList();
+        if (!trackIds.isEmpty()) {
+            try {
+                var response = assistant.trackSnapshots(trackIds);
+                if (response == null || !Integer.valueOf(200).equals(response.getCode()) || response.getData() == null) throw new IllegalStateException();
+                for (var source : response.getData()) sources.put("track:" + source.id(), source);
+                for (Long id : trackIds) sources.putIfAbsent("track:" + id, null);
+            } catch (RuntimeException failure) {
+                trackIds.forEach(id -> failed.add("track:" + id));
             }
         }
         for (Map<String, Object> row : rows) {

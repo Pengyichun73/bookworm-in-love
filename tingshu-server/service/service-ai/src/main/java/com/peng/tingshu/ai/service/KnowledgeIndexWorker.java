@@ -42,7 +42,7 @@ public class KnowledgeIndexWorker {
     }
 
     public boolean processSource(String kind, long id) {
-        if (!List.of("faq", "album", "transcript").contains(kind) || id <= 0) throw new IllegalArgumentException("Invalid source");
+        if (!List.of("faq", "album", "track", "transcript").contains(kind) || id <= 0) throw new IllegalArgumentException("Invalid source");
         Map<String, Object> job = store.claim(silicon.isEmbeddingConfigured() && qdrant.isAvailable(), kind, id);
         if (job == null) return false;
         process(job);

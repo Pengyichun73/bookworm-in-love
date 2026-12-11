@@ -24,6 +24,7 @@ import com.peng.tingshu.search.runnable.RebuildBloomFilterRunnable;
 import com.peng.tingshu.search.service.ItemService;
 import com.peng.tingshu.user.client.UserInfoFeignClient;
 import com.peng.tingshu.vo.album.AlbumStatVo;
+import com.peng.tingshu.vo.album.TrackListVo;
 import com.peng.tingshu.vo.search.AlbumInfoIndexVo;
 import com.peng.tingshu.vo.user.UserInfoVo;
 import jakarta.annotation.PostConstruct;
@@ -196,11 +197,57 @@ public class ItemServiceImpl implements ItemService {
         // 像suggestInfo索引库中保存数据
         SuggestIndex suggestIndex = new SuggestIndex();
         suggestIndex.setId(albumInfoIndex.getId().toString());
+        suggestIndex.setType("album");
+        suggestIndex.setRefId(albumInfoIndex.getId());
         suggestIndex.setTitle(albumInfoIndex.getAlbumTitle());
+        suggestIndex.setSubtitle(albumInfoIndex.getAnnouncerName());
+        suggestIndex.setCoverUrl(albumInfoIndex.getCoverUrl());
         // 专辑标题：我喜欢纯音乐
         suggestIndex.setKeyword(new Completion(new String[]{albumInfoIndex.getAlbumTitle()}));  // 我喜欢纯音乐
         suggestIndex.setKeywordPinyin(new Completion(new String[]{PinYinUtils.toHanyuPinyin(albumInfoIndex.getAlbumTitle())}));  //  woxihuhancunyinyue
         suggestIndex.setKeywordSequence(new Completion(new String[]{PinYinUtils.getFirstLetter(albumInfoIndex.getAlbumTitle())})); // wxhcyy
+        suggestIndexRepository.save(suggestIndex);
+        indexTracks(albumInfoIndex);
+    }
+
+    private void indexTracks(AlbumInfoIndex albumInfoIndex) {
+        Result<List<TrackListVo>> trackResult = albumInfoFeignClient.getTrackListByIds(List.of(albumInfoIndex.getId()));
+        if (trackResult == null || !Integer.valueOf(200).equals(trackResult.getCode()) || CollectionUtils.isEmpty(trackResult.getData())) return;
+        for (TrackListVo track : trackResult.getData()) {
+            if (!"1".equals(track.getIsOpen()) || !"0501".equals(track.getStatus())) continue;
+            SuggestIndex trackSuggest = new SuggestIndex();
+            trackSuggest.setId("track-" + track.getTrackId());
+            trackSuggest.setType("track");
+            trackSuggest.setRefId(track.getTrackId());
+            trackSuggest.setAlbumId(albumInfoIndex.getId());
+            trackSuggest.setTitle(track.getTrackTitle());
+            trackSuggest.setSubtitle(albumInfoIndex.getAlbumTitle() + " · " + albumInfoIndex.getAnnouncerName());
+            trackSuggest.setCoverUrl(StringUtils.hasText(track.getCoverUrl()) ? track.getCoverUrl() : albumInfoIndex.getCoverUrl());
+            trackSuggest.setKeyword(new Completion(new String[]{track.getTrackTitle()}));
+            trackSuggest.setKeywordPinyin(new Completion(new String[]{PinYinUtils.toHanyuPinyin(track.getTrackTitle())}));
+            trackSuggest.setKeywordSequence(new Completion(new String[]{PinYinUtils.getFirstLetter(track.getTrackTitle())}));
+            suggestIndexRepository.save(trackSuggest);
+        }
+        com.peng.tingshu.vo.user.CreatorPageVo creatorPage = userInfoFeignClient.creators(albumInfoIndex.getAnnouncerName()).getData();
+        if (creatorPage != null && !CollectionUtils.isEmpty(creatorPage.records())) {
+            creatorPage.records().stream()
+                    .filter(item -> java.util.Objects.equals(item.nickname(), albumInfoIndex.getAnnouncerName()))
+                    .findFirst()
+                    .ifPresent(this::saveCreatorSuggestion);
+        }
+    }
+
+    private void saveCreatorSuggestion(com.peng.tingshu.vo.user.PublicCreatorVo creator) {
+        if (creator.id() == null || !StringUtils.hasText(creator.nickname())) return;
+        SuggestIndex suggestIndex = new SuggestIndex();
+        suggestIndex.setId("creator-" + creator.id());
+        suggestIndex.setType("creator");
+        suggestIndex.setRefId(creator.id());
+        suggestIndex.setTitle(creator.nickname());
+        suggestIndex.setCoverUrl(creator.avatarUrl());
+        suggestIndex.setKeyword(new Completion(new String[]{creator.nickname()}));
+        suggestIndex.setKeywordPinyin(new Completion(new String[]{PinYinUtils.toHanyuPinyin(creator.nickname())}));
+        suggestIndex.setKeywordSequence(new Completion(new String[]{PinYinUtils.getFirstLetter(creator.nickname())}));
         suggestIndexRepository.save(suggestIndex);
     }
 

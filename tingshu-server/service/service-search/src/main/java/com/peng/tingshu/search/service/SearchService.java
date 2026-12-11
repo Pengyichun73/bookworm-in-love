@@ -2,10 +2,11 @@ package com.peng.tingshu.search.service;
 
 import com.peng.tingshu.query.search.AlbumIndexQuery;
 import com.peng.tingshu.vo.search.AlbumSearchResponseVo;
+import com.peng.tingshu.vo.search.SearchSuggestionVo;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.List;
 
 public interface SearchService {
 
@@ -14,5 +15,5 @@ public interface SearchService {
 
     AlbumSearchResponseVo search(AlbumIndexQuery albumIndexQuery);
 
-    Set<String> completeSuggest(String input);
+    List<SearchSuggestionVo> completeSuggest(String input);
 }

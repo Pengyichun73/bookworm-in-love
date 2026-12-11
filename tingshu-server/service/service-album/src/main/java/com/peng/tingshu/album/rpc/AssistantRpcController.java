@@ -2,6 +2,7 @@ package com.peng.tingshu.album.rpc;
 
 import com.peng.tingshu.album.service.CatalogAssistantService;
 import com.peng.tingshu.album.service.TranscriptService;
+import com.peng.tingshu.album.service.TrackKnowledgeSourceService;
 import com.peng.tingshu.common.result.Result;
 import com.peng.tingshu.vo.album.*;
 import jakarta.validation.Valid;
@@ -14,10 +15,12 @@ import java.util.List;
 public class AssistantRpcController {
     private final CatalogAssistantService catalog;
     private final TranscriptService transcripts;
+    private final TrackKnowledgeSourceService tracks;
 
-    public AssistantRpcController(CatalogAssistantService catalog, TranscriptService transcripts) {
+    public AssistantRpcController(CatalogAssistantService catalog, TranscriptService transcripts, TrackKnowledgeSourceService tracks) {
         this.catalog = catalog;
         this.transcripts = transcripts;
+        this.tracks = tracks;
     }
 
     @PostMapping("/catalog")
@@ -35,6 +38,16 @@ public class AssistantRpcController {
         return Result.ok(transcripts.changes(afterTime, afterId, upperTime, limit));
     }
 
+    @GetMapping("/tracks/changes")
+    public Result<KnowledgeSourcePage> trackChanges(@RequestParam String afterTime, @RequestParam long afterId,
+                                                    @RequestParam(required = false) String upperTime,
+                                                    @RequestParam(defaultValue = "100") int limit) {
+        return Result.ok(tracks.changes(afterTime, afterId, upperTime, limit));
+    }
+
     @PostMapping("/transcripts/snapshots")
     public Result<List<KnowledgeSourceSnapshot>> snapshots(@RequestBody List<Long> ids) { return Result.ok(transcripts.snapshots(ids)); }
+
+    @PostMapping("/tracks/snapshots")
+    public Result<List<KnowledgeSourceSnapshot>> trackSnapshots(@RequestBody List<Long> ids) { return Result.ok(tracks.snapshots(ids)); }
 }

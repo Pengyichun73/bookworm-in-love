@@ -1,6 +1,16 @@
 import Service from '../../utils/request'
 import { SearchItemInterface, SearchPageResponseInterface, SearchParamsInterface } from "./interfaces"
 
+export interface SearchSuggestionInterface {
+  type: 'album' | 'track' | 'creator';
+  title: string;
+  id: number | null;
+  albumId?: number | null;
+  subtitle?: string | null;
+  coverUrl?: string | null;
+  highlight?: string | null;
+}
+
 
 class CateGory extends Service {
 
@@ -22,7 +32,7 @@ class CateGory extends Service {
    * @return {*}
    */
   getSearchSuggestions(keyword: string, signal?: AbortSignal) {
-    return this.get<string[]>({
+    return this.get<SearchSuggestionInterface[]>({
       url: `/api/search/albumInfo/completeSuggest/${encodeURIComponent(keyword)}`,
       loading:false,
       signal,

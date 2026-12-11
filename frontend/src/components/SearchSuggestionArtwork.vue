@@ -4,14 +4,14 @@ import AppIcon from './AppIcon.vue';
 import { resolveMediaUrl } from '../utils/media';
 import { useImageReveal } from '../composables/useImageReveal';
 
-const props = defineProps<{ cover?: string | null; creator?: boolean }>();
+const props = defineProps<{ cover?: string | null; creator?: boolean; kind?: 'album' | 'track' | 'creator' }>();
 const source = computed(() => props.cover ? resolveMediaUrl(props.cover) : '');
 const { image, ready, failed, reveal, fail } = useImageReveal(() => source.value);
 </script>
 
 <template>
   <span class="suggestion-artwork" :class="{ 'is-creator': creator }" aria-hidden="true">
-    <AppIcon :name="creator ? 'User' : 'BookOpen'" :size="17" />
+    <AppIcon :name="kind === 'creator' ? 'User' : kind === 'track' ? 'AudioLines' : 'BookOpen'" :size="17" />
     <img v-if="source && !failed" :key="source" ref="image" :src="source" alt="" width="38" height="38" decoding="async" :class="{ ready }" @load="reveal" @error="fail" />
   </span>
 </template>

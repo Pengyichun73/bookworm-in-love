@@ -91,7 +91,7 @@ public class QdrantClient {
             verifyCollection(false);
             Map<String, Object> filter = new java.util.LinkedHashMap<>();
             filter.put("must", List.of(match("pipeline", PIPELINE)));
-            if (trackId != null) filter.put("should", List.of(match("sourceKind", "faq"), match("sourceKind", "album"),
+            if (trackId != null) filter.put("should", List.of(match("sourceKind", "faq"), match("sourceKind", "album"), match("sourceKind", "track"),
                     Map.of("must", List.of(match("sourceKind", "transcript"), match("sourceId", trackId)))));
             JSONObject body = checked(send("POST", "/points/search", JSON.toJSONString(Map.of("vector", vector, "limit", limit,
                     "offset", offset, "with_payload", true, "filter", filter))));

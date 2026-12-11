@@ -81,7 +81,7 @@ public class RetrievalService {
         }
 
         List<SiliconFlowClient.ScoredChunk> available = ranking.chunks();
-        if (trackId != null) available = available.stream().filter(item -> !"transcript".equals(item.getCandidate().getSourceKind())
+        if (trackId != null) available = available.stream().filter(item -> (!"transcript".equals(item.getCandidate().getSourceKind()) && !"track".equals(item.getCandidate().getSourceKind()))
                 || trackId.equals(item.getCandidate().getSourceId())).toList();
         try {
             var current = knowledgeBaseService.currentIds(available.stream().map(SiliconFlowClient.ScoredChunk::getCandidate).toList());

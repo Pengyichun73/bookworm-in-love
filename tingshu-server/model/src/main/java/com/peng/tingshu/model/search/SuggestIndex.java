@@ -17,6 +17,12 @@ public class SuggestIndex {
     @Id
     private String id;
 
+    private String type;
+    private Long refId;
+    private Long albumId;
+    private String subtitle;
+    private String coverUrl;
+
     @Field(type = FieldType.Text, analyzer = "standard")
     private String title;
 

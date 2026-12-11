@@ -22,6 +22,14 @@ public interface AssistantFeignClient {
     Result<KnowledgeSourcePage> changes(@RequestParam("afterTime") String afterTime, @RequestParam("afterId") long afterId,
                                        @RequestParam(value = "upperTime", required = false) String upperTime, @RequestParam("limit") int limit);
 
+    @GetMapping("/tracks/changes")
+    Result<KnowledgeSourcePage> trackChanges(@RequestParam("afterTime") String afterTime, @RequestParam("afterId") long afterId,
+                                             @RequestParam(value = "upperTime", required = false) String upperTime,
+                                             @RequestParam("limit") int limit);
+
     @PostMapping("/transcripts/snapshots")
     Result<List<KnowledgeSourceSnapshot>> snapshots(@RequestBody List<Long> ids);
+
+    @PostMapping("/tracks/snapshots")
+    Result<List<KnowledgeSourceSnapshot>> trackSnapshots(@RequestBody List<Long> ids);
 }

@@ -24,6 +24,7 @@ import com.peng.tingshu.model.search.SuggestIndex;
 import com.peng.tingshu.query.search.AlbumIndexQuery;
 import com.peng.tingshu.search.service.SearchService;
 import com.peng.tingshu.vo.search.AlbumInfoIndexVo;
+import com.peng.tingshu.vo.search.SearchSuggestionVo;
 import com.peng.tingshu.vo.search.AlbumSearchResponseVo;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
@@ -205,7 +206,8 @@ public class SearchServiceImpl implements SearchService {
         // 3.1 判断关键字是否携带
         String keyword = albumIndexQuery.getKeyword();
         if (!StringUtils.isEmpty(keyword)) {
-            boolQueryBuilder.should(qb -> qb.match(mqb -> mqb.field("albumTitle").query(keyword)));
+            boolQueryBuilder.should(qb -> qb.matchPhrase(mqb -> mqb.field("albumTitle").query(keyword).boost(6.0F)));
+            boolQueryBuilder.should(qb -> qb.match(mqb -> mqb.field("albumTitle").query(keyword).boost(2.0F)));
             boolQueryBuilder.should(qb -> qb.match(mqb -> mqb.field("albumIntro").query(keyword)));
             boolQueryBuilder.should(qb -> qb.match(mqb -> mqb.field("announcerName").query(keyword)));
             boolQueryBuilder.minimumShouldMatch("1");
@@ -338,7 +340,7 @@ public class SearchServiceImpl implements SearchService {
 
     @SneakyThrows
     @Override
-    public Set<String> completeSuggest(String input) {
+    public List<SearchSuggestionVo> completeSuggest(String input) {
 
         // 1.构建dsl语句
         SearchRequest searchRequest = buildCompletionDsl(input);
@@ -347,20 +349,21 @@ public class SearchServiceImpl implements SearchService {
         SearchResponse<SuggestIndex> response = elasticsearchClient.search(searchRequest, SuggestIndex.class);
 
         // 3.解析数据
-        Set<String> set = parseCompletionData(response);
-        if (set.size() < 10) {
-            // 补动作  开头的找不到10个 从包含中找几个  补够10个
-            SearchResponse<SuggestIndex> searchResponse = elasticsearchClient.search(sb -> sb.index("suggestinfo").query(qb -> qb.match(mqb -> mqb.field("title").query(input))), SuggestIndex.class);
+        LinkedHashMap<Long, SearchSuggestionVo> result = parseCompletionData(response);
+        if (result.size() < 10) {
+            SearchResponse<SuggestIndex> searchResponse = elasticsearchClient.search(
+                    sb -> sb.index("suggestinfo").size(30)
+                            .query(qb -> qb.bool(bqb -> bqb
+                                    .should(sqb -> sqb.matchPhrase(mqb -> mqb.field("title").query(input).slop(1)))
+                                    .should(sqb -> sqb.match(mqb -> mqb.field("title").query(input)))
+                                    .minimumShouldMatch("1"))),
+                    SuggestIndex.class);
             for (Hit<SuggestIndex> hit : searchResponse.hits().hits()) {
-                SuggestIndex suggestIndex = hit.source();
-                String title = suggestIndex.getTitle();
-                set.add(title);
-                if (set.size() >= 10)  // 够10个就 直接回去
-                    break;
+                SearchSuggestionVo suggestion = toSuggestion(hit.source());
+                if (suggestion != null) result.put(suggestion.getId(), suggestion);
             }
         }
-        // 4.返回
-        return set;
+        return groupSuggestions(result.values());
     }
     private SearchRequest buildCompletionDsl(String input) {
 
@@ -394,27 +397,37 @@ public class SearchServiceImpl implements SearchService {
         return searchRequest;
 
     }
-    private Set<String> parseCompletionData(SearchResponse<SuggestIndex> response) {
-        HashSet<String> result = new HashSet<>();
-
-        // Map中有三对key,value
-        // 第一对：key: suggestionKeyword  value:List<满足条件的内容>
-        // 第二对：key: suggestionKeywordPinyin  value:List<满足条件的内容>
-        // 第三对：key: suggestionKeywordSequence  value:List<满足条件的内容>
+    private LinkedHashMap<Long, SearchSuggestionVo> parseCompletionData(SearchResponse<SuggestIndex> response) {
+        LinkedHashMap<Long, SearchSuggestionVo> result = new LinkedHashMap<>();
         Map<String, List<Suggestion<SuggestIndex>>> map = response.suggest();
-
-        for (Map.Entry<String, List<Suggestion<SuggestIndex>>> stringListEntry : map.entrySet()) {   // 遍历三次
-
-            List<Suggestion<SuggestIndex>> value = stringListEntry.getValue();
-            for (Suggestion<SuggestIndex> suggestIndexSuggestion : value) {   // 遍历一次
-                List<CompletionSuggestOption<SuggestIndex>> options = suggestIndexSuggestion.completion().options();
-                for (CompletionSuggestOption<SuggestIndex> option : options) {
-                    SuggestIndex suggestIndex = option.source();
-                    String title = suggestIndex.getTitle();// 只显示Title
-                    result.add(title);
+        for (List<Suggestion<SuggestIndex>> suggestions : map.values()) {
+            for (Suggestion<SuggestIndex> suggestion : suggestions) {
+                for (CompletionSuggestOption<SuggestIndex> option : suggestion.completion().options()) {
+                    SearchSuggestionVo item = toSuggestion(option.source());
+                    if (item != null) result.put(item.getId(), item);
                 }
             }
         }
+        return result;
+    }
+    private SearchSuggestionVo toSuggestion(SuggestIndex suggestIndex) {
+        if (suggestIndex == null || suggestIndex.getTitle() == null || suggestIndex.getRefId() == null
+                || suggestIndex.getType() == null) return null;
+        SearchSuggestionVo vo = new SearchSuggestionVo();
+        vo.setType(suggestIndex.getType());
+        vo.setTitle(suggestIndex.getTitle());
+        vo.setId(suggestIndex.getRefId());
+        vo.setAlbumId(suggestIndex.getAlbumId());
+        vo.setSubtitle(suggestIndex.getSubtitle());
+        vo.setCoverUrl(suggestIndex.getCoverUrl());
+        vo.setHighlight(suggestIndex.getTitle());
+        return vo;
+    }
+    private List<SearchSuggestionVo> groupSuggestions(Collection<SearchSuggestionVo> suggestions) {
+        List<SearchSuggestionVo> result = new ArrayList<>();
+        result.addAll(suggestions.stream().filter(v -> "album".equals(v.getType())).limit(4).toList());
+        result.addAll(suggestions.stream().filter(v -> "track".equals(v.getType())).limit(4).toList());
+        result.addAll(suggestions.stream().filter(v -> "creator".equals(v.getType())).limit(3).toList());
         return result;
     }
 }

@@ -21,7 +21,7 @@ public class KbIndexScheduler {
     @Scheduled(fixedDelayString = "${ai.ingestion.scan-ms:60000}")
     public void scan() {
         if (!config.isEnabled()) return;
-        for (String kind : java.util.List.of("faq", "album", "transcript")) {
+        for (String kind : java.util.List.of("faq", "album", "track", "transcript")) {
             try {
                 scanner.scan(kind);
             } catch (Exception failure) {
@@ -44,7 +44,7 @@ public class KbIndexScheduler {
     @Scheduled(fixedDelayString = "${ai.ingestion.reconcile-ms:600000}")
     public void reconcile() {
         if (!config.isEnabled()) return;
-        for (String kind : java.util.List.of("faq", "album", "transcript")) {
+        for (String kind : java.util.List.of("faq", "album", "track", "transcript")) {
             try {
                 scanner.reconcile(kind);
             } catch (Exception failure) {

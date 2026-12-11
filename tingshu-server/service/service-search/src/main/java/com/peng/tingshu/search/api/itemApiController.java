@@ -108,8 +108,7 @@ public class itemApiController {
 	@GetMapping("/completeSuggest/{input}")
 	@Operation(summary = "智能提示词")
 	public Result completeSuggest(@PathVariable(value = "input") String input) {
-		Set<String> set = searchService.completeSuggest(input);
-		return Result.ok(set);
+		return Result.ok(searchService.completeSuggest(input));
 	}
 
 	// Request URL: http://192.168.200.1:8500/api/search/albumInfo/936

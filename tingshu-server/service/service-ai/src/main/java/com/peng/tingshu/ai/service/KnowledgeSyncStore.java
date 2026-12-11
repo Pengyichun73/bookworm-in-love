@@ -36,7 +36,7 @@ public class KnowledgeSyncStore {
     }
 
     public String stage(String kind, KnowledgeSourceSnapshot source) {
-        if (!List.of("faq", "album", "transcript").contains(kind) || source.id() == null || source.title() == null || source.title().length() > 200) {
+        if (!List.of("faq", "album", "track", "transcript").contains(kind) || source.id() == null || source.title() == null || source.title().length() > 200) {
             throw new IllegalArgumentException("Invalid knowledge source");
         }
         String body = source.content() == null ? "" : source.content();
