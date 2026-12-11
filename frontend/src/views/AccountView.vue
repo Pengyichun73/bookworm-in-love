@@ -154,9 +154,7 @@ function changePage(next: number) {
         <p v-else>{{ isDemoMode ? '当前为离线演示，本地书架保存在当前浏览器。' : '登录后可同步书架、购买内容与客服查询。' }}</p>
       </div>
       <div class="profile-actions">
-        <template v-if="auth.isAuthenticated">
-          <button class="secondary-button" @click="handleLogout"><AppIcon name="LogOut" :size="16" />退出登录</button>
-        </template>
+        <template v-if="auth.isAuthenticated"></template>
         <template v-else>
           <RouterLink class="primary-button" to="/login">账号登录<AppIcon name="ArrowRight" :size="16" /></RouterLink>
           <RouterLink class="secondary-button" to="/register">注册账号</RouterLink>
@@ -182,6 +180,7 @@ function changePage(next: number) {
         <button class="secondary-button" type="submit" :disabled="auth.loading"><AppIcon name="Lock" :size="15" />更新密码</button>
       </form>
     </div>
+    <section v-if="auth.isAuthenticated" class="danger-zone-card"><strong>账户操作</strong><p>退出当前账号后，本机仍保留的游客偏好不会被删除。</p><button class="btn-danger-ghost" type="button" @click="handleLogout"><AppIcon name="LogOut" :size="15" />退出登录</button></section>
     <div class="account-link-grid"><RouterLink v-for="item in accountLinks" :key="item.to" :to="item.to"><AppIcon :name="item.icon" :size="25" /><div><h3>{{ item.title }}</h3><p>{{ item.subtitle }}</p></div><AppIcon name="ChevronRight" :size="17" /></RouterLink></div>
   </template>
   <template v-else-if="route.path === '/membership'">
