@@ -47,6 +47,8 @@ public class SearchServiceImpl implements SearchService {
     private AlbumInfoFeignClient albumInfoFeignClient;
     @Autowired
     private ElasticsearchClient elasticsearchClient;
+    @org.springframework.beans.factory.annotation.Value("${app.search.suggest-read-index:suggestinfo_read}")
+    private String suggestReadIndex;
 
     @SneakyThrows
     @Override
@@ -341,29 +343,57 @@ public class SearchServiceImpl implements SearchService {
     @SneakyThrows
     @Override
     public List<SearchSuggestionVo> completeSuggest(String input) {
+        String keyword = normalizeSuggestInput(input);
+        if (keyword.isBlank()) return List.of();
 
-        // 1.构建dsl语句
-        SearchRequest searchRequest = buildCompletionDsl(input);
+        SearchResponse<SuggestIndex> response = elasticsearchClient.search(sb -> sb
+                .index(suggestReadIndex).size(50)
+                .trackScores(true)
+                .query(qb -> qb.bool(b -> b
+                        .should(s -> s.prefix(p -> p.field("titleNormalized").value(keyword.toLowerCase(Locale.ROOT)).boost(16.0f)))
+                        .should(s -> s.prefix(p -> p.field("title").value(keyword).boost(12.0f)))
+                        .should(s -> s.matchPhrase(m -> m.field("title").query(keyword).boost(10.0f)))
+                        .should(s -> s.match(m -> m.field("title").query(keyword).operator(co.elastic.clients.elasticsearch._types.query_dsl.Operator.Or).boost(4.0f)))
+                        .should(s -> s.match(m -> m.field("subtitle").query(keyword).boost(2.0f)))
+                        .minimumShouldMatch("1")))
+                .sort(s -> s.score(sc -> sc.order(SortOrder.Desc)))
+                .sort(s -> s.field(f -> f.field("refId").order(SortOrder.Asc))), SuggestIndex.class);
 
-        // 2.开始查询
-        SearchResponse<SuggestIndex> response = elasticsearchClient.search(searchRequest, SuggestIndex.class);
-
-        // 3.解析数据
-        LinkedHashMap<SuggestionKey, SearchSuggestionVo> result = parseCompletionData(response);
-        if (result.size() < 10) {
-            SearchResponse<SuggestIndex> searchResponse = elasticsearchClient.search(
-                    sb -> sb.index("suggestinfo").size(30)
-                            .query(qb -> qb.bool(bqb -> bqb
-                                    .should(sqb -> sqb.matchPhrase(mqb -> mqb.field("title").query(input).slop(1)))
-                                    .should(sqb -> sqb.match(mqb -> mqb.field("title").query(input)))
-                                    .minimumShouldMatch("1"))),
-                    SuggestIndex.class);
-            for (Hit<SuggestIndex> hit : searchResponse.hits().hits()) {
-                SearchSuggestionVo suggestion = toSuggestion(hit.source());
-                if (suggestion != null) result.put(new SuggestionKey(suggestion.getType(), suggestion.getId()), suggestion);
-            }
+        LinkedHashMap<SuggestionKey, RankedSuggestion> ranked = new LinkedHashMap<>();
+        for (Hit<SuggestIndex> hit : response.hits().hits()) {
+            SearchSuggestionVo suggestion = toSuggestion(hit.source());
+            if (suggestion == null) continue;
+            double score = hit.score() == null ? 0D : hit.score();
+            ranked.merge(new SuggestionKey(suggestion.getType(), suggestion.getId()),
+                    new RankedSuggestion(suggestion, score, matchCoverage(keyword, suggestion)),
+                    (left, right) -> left.betterThan(right) ? left : right);
         }
-        return groupSuggestions(result.values());
+        return groupSuggestions(ranked.values().stream()
+                .sorted(Comparator.comparing(RankedSuggestion::score).reversed()
+                        .thenComparing(Comparator.comparing(RankedSuggestion::coverage).reversed())
+                        .thenComparing(v -> v.value().getTitle(), String.CASE_INSENSITIVE_ORDER))
+                .map(RankedSuggestion::value).toList());
+    }
+
+    private String normalizeSuggestInput(String input) {
+        if (input == null) return "";
+        return java.text.Normalizer.normalize(input, java.text.Normalizer.Form.NFKC)
+                .replaceAll("[\\p{Punct}\\p{IsPunctuation}\\s]+", "")
+                .trim();
+    }
+
+    private int matchCoverage(String keyword, SearchSuggestionVo suggestion) {
+        String title = normalizeSuggestInput(suggestion.getTitle());
+        if (title.equalsIgnoreCase(keyword)) return 3;
+        if (title.startsWith(keyword)) return 2;
+        if (title.contains(keyword)) return 1;
+        return 0;
+    }
+
+    private record RankedSuggestion(SearchSuggestionVo value, double score, int coverage) {
+        private boolean betterThan(RankedSuggestion other) {
+            return score > other.score || (score == other.score && coverage >= other.coverage);
+        }
     }
     private SearchRequest buildCompletionDsl(String input) {
 
@@ -390,7 +420,7 @@ public class SearchServiceImpl implements SearchService {
         // 4.得到suggester
         Suggester suggester = suggesterBuilder.build();
 
-        SearchRequest searchRequest = searchRequestBuilder.index("suggestinfo").suggest(suggester).build();
+        SearchRequest searchRequest = searchRequestBuilder.index(suggestReadIndex).suggest(suggester).build();
 
         log.debug("搜索建议查询已构建");
 

@@ -15,6 +15,7 @@ public class PublicSongLookup {
             WHERE t.is_deleted=0 AND a.is_deleted=0 AND t.is_open='1' AND a.is_open='1'
               AND t.status='0501' AND a.status='0301'
             """;
+    private static final String TRACK_NAME = "COALESCE(NULLIF(t.track_name,''),TRIM(SUBSTRING_INDEX(t.track_title,' — ',1)))";
     private static final String CREDIT = "CASE WHEN LOCATE(' — ',t.track_title)>0 THEN TRIM(SUBSTRING_INDEX(t.track_title,' — ',-1)) END";
     private static final String LYRIC_JOIN = """
             JOIN track_transcript_publication p ON p.track_id=t.id
@@ -42,10 +43,10 @@ public class PublicSongLookup {
             }
             case "count" -> filter = " AND t.track_title NOT LIKE '演示片段 %' AND LOCATE(CONCAT('/',REPLACE(?, ' ', ''),'/'),"
                     + " CONCAT('/',REPLACE(" + CREDIT + ",' ',''),'/'))>0";
-            case "title" -> filter = " AND (REPLACE(SUBSTRING_INDEX(t.track_title,' — ',1),' ','')=REPLACE(?,' ','')"
+            case "title" -> filter = " AND (REPLACE(" + TRACK_NAME + ",' ','')=REPLACE(?,' ','')"
                     + " OR REPLACE(t.track_title,' ','')=REPLACE(?,' ',''))";
             case "lyric" -> {
-                if (term.length() < 4) return List.of();
+                if (term.length() < 2) return List.of();
                 filter = " AND a.pay_type='0101' AND t.track_title NOT LIKE '演示片段 %'"
                         + " AND NOT (COALESCE(r.source_name,'') LIKE '%演示%' AND cue.line_text='嘟嘟嘟嘟')"
                         + " AND LOCATE(?,cue.line_text)>0";

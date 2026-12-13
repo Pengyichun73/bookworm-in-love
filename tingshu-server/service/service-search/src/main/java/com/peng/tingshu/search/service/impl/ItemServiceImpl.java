@@ -200,6 +200,7 @@ public class ItemServiceImpl implements ItemService {
         suggestIndex.setType("album");
         suggestIndex.setRefId(albumInfoIndex.getId());
         suggestIndex.setTitle(albumInfoIndex.getAlbumTitle());
+        suggestIndex.setTitleNormalized(normalizeSuggestText(albumInfoIndex.getAlbumTitle()));
         suggestIndex.setSubtitle(albumInfoIndex.getAnnouncerName());
         suggestIndex.setCoverUrl(albumInfoIndex.getCoverUrl());
         // 专辑标题：我喜欢纯音乐
@@ -226,6 +227,7 @@ public class ItemServiceImpl implements ItemService {
             trackSuggest.setRefId(track.getTrackId());
             trackSuggest.setAlbumId(albumInfoIndex.getId());
             trackSuggest.setTitle(track.getTrackTitle());
+            trackSuggest.setTitleNormalized(normalizeSuggestText(track.getTrackTitle()));
             trackSuggest.setSubtitle(albumInfoIndex.getAlbumTitle() + " · " + albumInfoIndex.getAnnouncerName());
             trackSuggest.setCoverUrl(StringUtils.hasText(track.getCoverUrl()) ? track.getCoverUrl() : albumInfoIndex.getCoverUrl());
             trackSuggest.setKeyword(new Completion(new String[]{track.getTrackTitle()}));
@@ -242,6 +244,13 @@ public class ItemServiceImpl implements ItemService {
         }
     }
 
+    private String normalizeSuggestText(String value) {
+        if (value == null) return null;
+        return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC)
+                .replaceAll("[\\p{Punct}\\p{IsPunctuation}\\s]+", "")
+                .toLowerCase(Locale.ROOT);
+    }
+
     private void saveCreatorSuggestion(com.peng.tingshu.vo.user.PublicCreatorVo creator) {
         if (creator.id() == null || !StringUtils.hasText(creator.nickname())) return;
         SuggestIndex suggestIndex = new SuggestIndex();
@@ -249,6 +258,7 @@ public class ItemServiceImpl implements ItemService {
         suggestIndex.setType("creator");
         suggestIndex.setRefId(creator.id());
         suggestIndex.setTitle(creator.nickname());
+        suggestIndex.setTitleNormalized(normalizeSuggestText(creator.nickname()));
         suggestIndex.setCoverUrl(creator.avatarUrl());
         suggestIndex.setKeyword(new Completion(new String[]{creator.nickname()}));
         suggestIndex.setKeywordPinyin(new Completion(new String[]{PinYinUtils.toHanyuPinyin(creator.nickname())}));
@@ -261,6 +271,11 @@ public class ItemServiceImpl implements ItemService {
         try {
             albumInfoIndexRepository.deleteById(albumId);
             suggestIndexRepository.deleteById(albumId.toString());
+            Result<List<TrackListVo>> tracks = albumInfoFeignClient.getTrackListByIds(List.of(albumId));
+            if (tracks != null && !CollectionUtils.isEmpty(tracks.getData())) {
+                tracks.getData().stream().map(TrackListVo::getTrackId).filter(Objects::nonNull)
+                        .map(id -> "track-" + id).forEach(suggestIndexRepository::deleteById);
+            }
             redisTemplate.delete(RedisConstant.ALBUM_INFO_PREFIX + albumId);
             log.info("专辑下架成功");
         } catch (Exception e) {

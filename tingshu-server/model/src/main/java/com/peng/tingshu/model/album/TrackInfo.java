@@ -34,6 +34,10 @@ public class TrackInfo extends BaseEntity {
 	@TableField("track_title")
 	private String trackTitle;
 
+	@Schema(description = "规范化歌曲名，兼容旧数据时为空则回退 track_title")
+	@TableField("track_name")
+	private String trackName;
+
 	@Schema(description = "声音在专辑中的排序值，从0开始依次递增，值越小排序越前")
 	@TableField("order_num")
 	private Integer orderNum;

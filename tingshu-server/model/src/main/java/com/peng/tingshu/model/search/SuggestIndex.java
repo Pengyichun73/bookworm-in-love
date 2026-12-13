@@ -10,7 +10,7 @@ import org.springframework.data.elasticsearch.annotations.FieldType;
 import org.springframework.data.elasticsearch.core.suggest.Completion;
 
 @Data
-@Document(indexName = "suggestinfo")
+@Document(indexName = "suggestinfo_read")
 @JsonIgnoreProperties(ignoreUnknown = true)//目的：防止json字符串转成实体对象时因未识别字段报错
 public class SuggestIndex {
 
@@ -25,6 +25,10 @@ public class SuggestIndex {
 
     @Field(type = FieldType.Text, analyzer = "standard")
     private String title;
+
+    /** 用于不受分词影响的大小写、标点归一化前缀查询。已有文档缺失时仍可回退到 title。 */
+    @Field(type = FieldType.Keyword)
+    private String titleNormalized;
 
     @CompletionField(analyzer = "standard", searchAnalyzer = "standard", maxInputLength = 20)
     private Completion keyword;

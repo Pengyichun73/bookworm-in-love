@@ -31,6 +31,8 @@ spring:
 
 
 app:
+  search:
+    suggest-read-index: ${SEARCH_SUGGEST_READ_INDEX:suggestinfo_read}
   threadpool:
     corePoolSize: 100
     maxPoolSize: 150
