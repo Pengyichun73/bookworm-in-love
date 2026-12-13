@@ -52,7 +52,7 @@ ai:
     max-input-chars: ${AI_CONTENT_ANALYSIS_MAX_INPUT_CHARS:100000}
     cache-seconds: ${AI_CONTENT_ANALYSIS_CACHE_SECONDS:3600}
   ingestion:
-    enabled: ${AI_KNOWLEDGE_INGEST_ENABLED:false}
+    enabled: ${AI_KNOWLEDGE_INGEST_ENABLED:true}
     events-enabled: ${AI_KNOWLEDGE_EVENTS_ENABLED:false}
     batch-size: 100
     pages-per-run: 10
