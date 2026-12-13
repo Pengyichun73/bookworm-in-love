@@ -44,6 +44,7 @@ public class PublicSongLookup {
             case "count" -> filter = " AND t.track_title NOT LIKE '演示片段 %' AND LOCATE(CONCAT('/',REPLACE(?, ' ', ''),'/'),"
                     + " CONCAT('/',REPLACE(" + CREDIT + ",' ',''),'/'))>0";
             case "title" -> filter = " AND (REPLACE(" + TRACK_NAME + ",' ','')=REPLACE(?,' ','')"
+                    + " OR REPLACE(SUBSTRING_INDEX(t.track_title,' — ',1),' ','')=REPLACE(?,' ','')"
                     + " OR REPLACE(t.track_title,' ','')=REPLACE(?,' ',''))";
             case "lyric" -> {
                 if (term.length() < 2) return List.of();
@@ -61,6 +62,6 @@ public class PublicSongLookup {
         return jdbc.query(sql, (row, index) -> new PublicSongMatch(row.getLong("id"),row.getLong("album_id"),
                 row.getString("track_title"),row.getString("performer"),row.getLong("total"),
                 row.getObject("revision_id",Long.class),row.getObject("start_ms",Long.class),row.getObject("end_ms",Long.class)),
-                "title".equals(mode) ? new Object[]{value,value} : new Object[]{value});
+                "title".equals(mode) ? new Object[]{value,value,value} : new Object[]{value});
     }
 }
