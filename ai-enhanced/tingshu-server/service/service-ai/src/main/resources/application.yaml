@@ -1,0 +1,36 @@
+server:
+  port: 8591
+
+spring:
+  datasource:
+    url: ${AI_DB_URL:jdbc:mysql://127.0.0.1:3306/tingshu_ai?serverTimezone=UTC&characterEncoding=utf8&useUnicode=true&useSSL=false}
+    username: ${AI_DB_USERNAME:}
+    password: ${AI_DB_PASSWORD:}
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+  rabbitmq:
+    host: ${RABBITMQ_HOST:127.0.0.1}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:}
+    password: ${RABBITMQ_PASSWORD:}
+
+ai:
+  chat:
+    base-url: ${AI_CHAT_BASE_URL:http://127.0.0.1:3425/v1}
+    model: ${AI_CHAT_MODEL:group/project-ai}
+    api-key: ${AI_CHAT_API_KEY:magpie}
+    timeout-seconds: 30
+    max-tokens: 800
+  embedding:
+    base-url: ${SILICONFLOW_BASE_URL:https://api.siliconflow.cn/v1}
+    model: ${SILICONFLOW_EMBEDDING_MODEL:Qwen/Qwen3-Embedding-0.6B}
+    api-key: ${SILICONFLOW_API_KEY:}
+    dimensions: 1024
+  rerank:
+    base-url: ${SILICONFLOW_BASE_URL:https://api.siliconflow.cn/v1}
+    model: ${SILICONFLOW_RERANK_MODEL:Qwen/Qwen3-Reranker-0.6B}
+    api-key: ${SILICONFLOW_API_KEY:}
+    top-n: 8

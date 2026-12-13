@@ -1,0 +1,29 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0,
+    "analysis": {
+      "normalizer": {
+        "catalog_normalizer": {
+          "type": "custom",
+          "filter": ["lowercase", "asciifolding"]
+        }
+      }
+    }
+  },
+  "mappings": {
+    "properties": {
+      "id": {"type": "keyword"},
+      "type": {"type": "keyword"},
+      "refId": {"type": "long"},
+      "albumId": {"type": "long"},
+      "subtitle": {"type": "text", "analyzer": "standard"},
+      "coverUrl": {"type": "keyword", "index": false},
+      "title": {"type": "text", "analyzer": "standard", "search_analyzer": "standard"},
+      "titleNormalized": {"type": "keyword", "normalizer": "catalog_normalizer"},
+      "keyword": {"type": "completion", "analyzer": "standard", "search_analyzer": "standard", "max_input_length": 40},
+      "keywordPinyin": {"type": "completion", "analyzer": "standard", "search_analyzer": "standard", "max_input_length": 80},
+      "keywordSequence": {"type": "completion", "analyzer": "standard", "search_analyzer": "standard", "max_input_length": 40}
+    }
+  }
+}
