@@ -47,6 +47,8 @@ public class AiChatService {
     private AiMediaCoverService mediaCovers;
     @org.springframework.beans.factory.annotation.Autowired
     private SongQuestionService songQuestions;
+    @org.springframework.beans.factory.annotation.Autowired
+    private IntentRouter intentRouter;
 
     public AiChatService(AiProperties properties,
                          RetrievalService retrievalService,
@@ -189,50 +191,53 @@ public class AiChatService {
             response.setQueryStatus("clarification");
             return response;
         }
-        if (songQuestions != null && request.getSpoilerUntilMs() == null
-                && (request.getAnalysisMode() == null || "question".equals(request.getAnalysisMode()))) {
-            ChatResponse song = songQuestions.answer(question, request.getTrackId());
-            if (song != null) {
-                song.setTraceId(response.getTraceId());
-                song.setLatencyMs(System.currentTimeMillis() - start);
-                return song;
+        switch (intentRouter.route(request)) {
+            case SONG -> {
+                ChatResponse song = songQuestions.answer(question, request.getTrackId());
+                if (song != null) {
+                    song.setTraceId(response.getTraceId());
+                    song.setLatencyMs(System.currentTimeMillis() - start);
+                    return song;
+                }
             }
-        }
-        if (request.getAnalysisMode() != null || request.getSpoilerUntilMs() != null) {
-            ChatResponse analysis = audioContent.query(question, request.getTrackId(), request.getAnalysisMode(), request.getSpoilerUntilMs());
-            analysis.setTraceId(response.getTraceId());
-            analysis.setLatencyMs(System.currentTimeMillis() - start);
-            return analysis;
-        }
-        if (creatorQuestions.supports(question, request.getCreatorId())) {
-            var creator = creatorQuestions.query(question, request.getCreatorId());
-            response.setAnswer(creator.answer());
-            response.setAnswerMode("business");
-            response.setQueryStatus(creator.status());
-            response.setBusinessEvidence(creator.evidence());
-            response.setToolsUsed(List.of("queryPublicCreators"));
-            response.setRetrievalMode("business");
-            response.setLatencyMs(System.currentTimeMillis() - start);
-            return response;
-        }
-        if (rankingQueries.supports(question, request.getRankingCategoryId())) {
-            var ranking = rankingQueries.query(question, request.getRankingCategoryId(), request.getRankingDimension());
-            response.setAnswer(ranking.answer());
-            response.setAnswerMode("business");
-            response.setQueryStatus(ranking.status());
-            response.setRanking(ranking.snapshot());
-            response.setBusinessEvidence(ranking.evidence());
-            response.setToolsUsed(ranking.tools());
-            response.setRetrievalMode("business");
-            response.setLatencyMs(System.currentTimeMillis() - start);
-            return response;
-        }
-
-        if (!faqQuestion && audioContent.supports(question)) {
-            ChatResponse analysis = audioContent.query(question, request.getTrackId(), null, null);
-            analysis.setTraceId(response.getTraceId());
-            analysis.setLatencyMs(System.currentTimeMillis() - start);
-            return analysis;
+            case AUDIO_ANALYSIS -> {
+                ChatResponse analysis = audioContent.query(question, request.getTrackId(), request.getAnalysisMode(), request.getSpoilerUntilMs());
+                analysis.setTraceId(response.getTraceId());
+                analysis.setLatencyMs(System.currentTimeMillis() - start);
+                return analysis;
+            }
+            case CREATOR -> {
+                var creator = creatorQuestions.query(question, request.getCreatorId());
+                response.setAnswer(creator.answer());
+                response.setAnswerMode("business");
+                response.setQueryStatus(creator.status());
+                response.setBusinessEvidence(creator.evidence());
+                response.setToolsUsed(List.of("queryPublicCreators"));
+                response.setRetrievalMode("business");
+                response.setLatencyMs(System.currentTimeMillis() - start);
+                return response;
+            }
+            case RANKING -> {
+                var ranking = rankingQueries.query(question, request.getRankingCategoryId(), request.getRankingDimension());
+                response.setAnswer(ranking.answer());
+                response.setAnswerMode("business");
+                response.setQueryStatus(ranking.status());
+                response.setRanking(ranking.snapshot());
+                response.setBusinessEvidence(ranking.evidence());
+                response.setToolsUsed(ranking.tools());
+                response.setRetrievalMode("business");
+                response.setLatencyMs(System.currentTimeMillis() - start);
+                return response;
+            }
+            case AUDIO_CONTENT -> {
+                ChatResponse analysis = audioContent.query(question, request.getTrackId(), null, null);
+                analysis.setTraceId(response.getTraceId());
+                analysis.setLatencyMs(System.currentTimeMillis() - start);
+                return analysis;
+            }
+            case FAQ, CATALOG_OR_KNOWLEDGE -> {
+                // 目录、FAQ 直答与知识检索共用下方尾部流程
+            }
         }
         List<String> toolsUsed = new ArrayList<>();
         String toolContext = containsAny(question, "我的订单", "购买记录", "我的会员", "我的VIP", "我的vip", "会员到期")

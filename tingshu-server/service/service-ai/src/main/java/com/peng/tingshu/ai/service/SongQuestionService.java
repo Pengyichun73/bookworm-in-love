@@ -15,6 +15,7 @@ public class SongQuestionService {
     private static final Pattern COUNT = Pattern.compile("^(?:歌手)?(.{1,80}?)(?:的(?:歌(?:曲)?|作品)(?:当前平台|平台|曲库)?(?:一共|总共)?有|(?:在)?(?:当前平台|平台|曲库)?(?:一共|总共)?有)(?:多少|几)首(?:歌(?:曲)?|作品)?$");
     private static final Pattern TITLE = Pattern.compile("^(?:(?:当前)?(?:平台|曲库)(?:里|中)?)?(?:有没有|有)(.{1,180}?)(?:这首歌(?:曲)?)?(?:吗|么)?$");
     private static final Pattern LYRIC = Pattern.compile("^(.{2,180}?)[，,。\\s]*(?:(?:这(?:句|段)?(?:歌词)?是|出自|来自)(?:哪(?:一)?首歌(?:曲)?|什么歌)(?:的歌词)?|这是哪(?:一)?首歌(?:的歌词)?)$");
+    private static final Pattern TITLE_PERFORMER = Pattern.compile("^[《“「\"](.{1,180}?)[》”」\"](?:这首歌(?:曲)?)?(?:的)?(?:(?:歌手|演唱者|原唱)(?:是谁|是哪位)|是?谁(?:演)?唱的)$");
     private static final Pattern PERFORMER = Pattern.compile("^(?:(?:当前(?:播放|正在播放)?的?(?:歌(?:曲)?|声音|曲目)?|这(?:首)?(?:歌(?:曲)?|声音|曲目)?|该(?:歌(?:曲)?|声音|曲目)?)(?:的)?)?(?:歌手是谁|演唱者是谁|谁唱的|是谁唱的|谁演唱的)$");
 
     private final AlbumInfoFeignClient albums;
@@ -26,6 +27,8 @@ public class SongQuestionService {
     static Query parse(String text) {
         String question = Normalizer.normalize(text.strip(), Normalizer.Form.NFKC)
                 .replaceFirst("^(?:请问|帮我查一下)[,，\\s]*","").replaceFirst("[?？。！!]+$","").strip();
+        var titledPerformer = TITLE_PERFORMER.matcher(question);
+        if (titledPerformer.matches() && !titledPerformer.group(1).isBlank()) return new Query("titlePerformer", titledPerformer.group(1).strip());
         if (PERFORMER.matcher(question).matches()) return new Query("performer","");
         var lyrics = LYRIC.matcher(question);
         if (lyrics.matches()) return new Query("lyric", unquote(lyrics.group(1).replaceFirst("[，,。\\s]+$", "")));
@@ -50,6 +53,10 @@ public class SongQuestionService {
         return value.replace("异世界情绪","ヰ世界情緒").replace("异世界情緒","ヰ世界情緒");
     }
 
+    public boolean supports(String text) {
+        return text != null && parse(text) != null;
+    }
+
     public ChatResponse answer(String text, Long trackId) {
         Query query = parse(text);
         if (query == null) return null;
@@ -64,7 +71,8 @@ public class SongQuestionService {
         response.setToolsUsed(List.of("queryPublicSongs"));
         List<PublicSongMatch> rows;
         try {
-            var result = albums.songs(query.mode(),query.term(),trackId == null ? 0 : trackId);
+            String rpcMode = query.mode().equals("titlePerformer") ? "title" : query.mode();
+            var result = albums.songs(rpcMode,query.term(),trackId == null ? 0 : trackId);
             if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null)
                 throw new IllegalStateException("Catalog unavailable");
             rows = result.getData();
@@ -87,6 +95,19 @@ public class SongQuestionService {
         switch (query.mode()) {
             case "performer" -> response.setAnswer(first.performer()==null || first.performer().isBlank()
                     ? "当前声音没有独立演唱署名，可以从详情页核对来源。" : "《" + first.title().split(" — ",2)[0] + "》的演唱署名是 " + first.performer() + "。");
+            case "titlePerformer" -> {
+                if (first.total() > 1) {
+                    response.setQueryStatus("clarification");
+                    response.setAnswer("找到多首同名公开曲目，演唱署名分别为：" + rows.stream()
+                            .map(row -> "《" + row.title().split(" — ",2)[0] + "》：" + (row.performer()==null || row.performer().isBlank() ? "未标注" : row.performer()))
+                            .distinct().collect(java.util.stream.Collectors.joining("；")) + "。请从下方选择具体曲目。");
+                } else {
+                    String name = first.title().split(" — ",2)[0];
+                    response.setAnswer(first.performer()==null || first.performer().isBlank()
+                            ? "《" + name + "》在公开曲库中没有独立演唱署名，可以从声音详情页核对来源。"
+                            : "《" + name + "》的演唱署名是 " + first.performer() + "。");
+                }
+            }
             case "count" -> response.setAnswer("按公开曲目署名（含合作演唱）查询，" + query.term() + " 共 " + first.total()
                     + " 首。同名同署名合并，演示片段除外。" + (first.total()>rows.size() ? "下方列出部分曲目。" : ""));
             default -> {
