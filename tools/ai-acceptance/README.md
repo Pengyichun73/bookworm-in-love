@@ -2,6 +2,26 @@
 
 2026-12-12 属性能力观察：`observe-capabilities.py prepare --batch <批次>` 从当前公开来源冻结题集；发布后显式执行 `observe-capabilities.py run --batch <批次> --provider-call-budget 24`。需要现有 Docker、可信 SSH 路由和 PyMySQL；不安装依赖、不修改鉴权或业务数据。每次聊天最多六次上游调用，总预算最多24次；按追溯号读取真实用量，缺失即停止。结果仅进入 Git 忽略目录，不生成自动准确率，不在构建/CI 中自动执行。
 
+## 单次公网流式补证
+
+`capture-public-stream.py` 仅供明确授权后的单次公网观察，使用已有批次中的 C01“最近新增的公开专辑有哪些？”，不接收任意问题，不自动执行或重试：
+
+```powershell
+python tools/ai-acceptance/capture-public-stream.py --batch capability-20261212-v2
+```
+
+依赖已安装的 requests、观察工具所用的 Docker / PyMySQL / 可信 SSH 路由，以及私有目录中既有 Cloudflare service-token。复用既有认证，不输出凭据，不修改鉴权配置。上述批次已经完成补证，再次执行会因已有文件而拒绝请求；不要通过删除证据来重发。
+
+- 原始 SSE 按字节保存，严格 UTF-8 解码后按事件边界解析，避免 HTTP 默认编码导致中文损坏。
+- 检查 meta / result / done 唯一且 trace 一致，delta 拼接与最终 answer 相同，无替换字符；限制响应大小与读取时间。
+- 通过只读数据库连接查询逐 trace 用量，要求零提供商调用且用量完整。检查失败立即退出，不自动重发聊天。
+- 结果为批次私有目录内的 `public-stream-utf8.sse` 和 `public-stream-utf8.json`；任一文件存在即拒绝覆盖。失败阶段未完成采集时可能只有诊断 JSON，不能据文件存在宣称流式成功。
+- 仅观察目录问答，不执行审核、退款、购买、字幕上传或索引操作。聊天自身的正常日志和指标写入不等于业务状态零副作用，也不证明浏览器交互验收完成。
+
+能力边界、逐题来源对照及未知用量见 [2026-12-12 能力观察报告](../../backend/AI客服平台数据可感知与能力观察-2026-12-12.md)。
+
+## 既有验收工具
+
 2026-12-07 最终回归见 [100题报告](../../backend/AI客服100题最终回归验收-2026-12-07.md)。`ReleaseBoundaryChecks.java` 使用隔离依赖检查向量不可用、重排失败、生成降级及榜单失败/空结果，不停止生产服务、不调用付费模型。`TranscriptIsolationChecks.java` 通过连接级临时表检查换版、撤回和源故障，不修改真实媒体或发布状态。
 
 这些工具由“完整实现并验收”授权新增，不在日常构建、服务启动或 CI 自动运行，不调用其他项目账号，不修改生产业务容器。
