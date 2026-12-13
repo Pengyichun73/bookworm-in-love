@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 public class SongQuestionService {
     private static final Pattern COUNT = Pattern.compile("^(?:歌手)?(.{1,80}?)(?:的(?:歌(?:曲)?|作品)(?:当前平台|平台|曲库)?(?:一共|总共)?有|(?:在)?(?:当前平台|平台|曲库)?(?:一共|总共)?有)(?:多少|几)首(?:歌(?:曲)?|作品)?$");
     private static final Pattern TITLE = Pattern.compile("^(?:(?:当前)?(?:平台|曲库)(?:里|中)?)?(?:有没有|有)(.{1,180}?)(?:这首歌(?:曲)?)?(?:吗|么)?$");
-    private static final Pattern LYRIC = Pattern.compile("^(.{4,180}?)[，,。\\s]*(?:(?:这(?:句|段)?(?:歌词)?是|出自|来自)(?:哪(?:一)?首歌(?:曲)?|什么歌)(?:的歌词)?|这是哪(?:一)?首歌(?:的歌词)?)$");
+    private static final Pattern LYRIC = Pattern.compile("^(.{2,180}?)[，,。\\s]*(?:(?:这(?:句|段)?(?:歌词)?是|出自|来自)(?:哪(?:一)?首歌(?:曲)?|什么歌)(?:的歌词)?|这是哪(?:一)?首歌(?:的歌词)?)$");
     private static final Pattern PERFORMER = Pattern.compile("^(?:(?:当前(?:播放|正在播放)?的?(?:歌(?:曲)?|声音|曲目)?|这(?:首)?(?:歌(?:曲)?|声音|曲目)?|该(?:歌(?:曲)?|声音|曲目)?)(?:的)?)?(?:歌手是谁|演唱者是谁|谁唱的|是谁唱的|谁演唱的)$");
 
     private final AlbumInfoFeignClient albums;
@@ -32,7 +32,8 @@ public class SongQuestionService {
         var count = COUNT.matcher(question);
         if (count.matches()) return new Query("count", credit(unquote(count.group(1))));
         var title = TITLE.matcher(question);
-        if (title.matches() && (question.contains("这首歌") || question.contains("《") || question.contains("—"))) {
+        if (title.matches() && (question.contains("有没有") || question.contains("有")
+                || question.contains("这首歌") || question.contains("《") || question.contains("—"))) {
             String name = unquote(title.group(1));
             int separator = name.indexOf('—');
             if (separator >= 0) name = name.substring(0,separator) + "—" + credit(name.substring(separator + 1));

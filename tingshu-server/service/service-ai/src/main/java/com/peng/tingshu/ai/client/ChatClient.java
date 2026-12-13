@@ -123,6 +123,9 @@ public class ChatClient {
         metrics.attempted("chat");
         Long inputTokens = null;
         Long outputTokens = null;
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        var timedOut = new java.util.concurrent.atomic.AtomicBoolean();
+        String stage = "headers";
         var responseFuture = httpClient.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
         Runnable cancelFuture = () -> responseFuture.cancel(true);
         if (execution != null) execution.onCancel(cancelFuture);
@@ -131,12 +134,15 @@ public class ChatClient {
         });
         try {
             var response = responseFuture.get(seconds, TimeUnit.SECONDS);
+            stage = "stream";
             try (var stream = response.body()) {
                 Runnable close = () -> { try { stream.close(); } catch (java.io.IOException ignored) { } };
                 if (execution != null) execution.onCancel(close);
-                var deadline = timer.schedule(close, seconds, TimeUnit.SECONDS);
+                var deadline = timer.schedule(() -> { timedOut.set(true); close.run(); },
+                        Math.max(0, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
                 try {
-                    if (response.statusCode() / 100 != 2 || !response.headers().firstValue("content-type").orElse("").contains("text/event-stream")) throw new IllegalStateException("Streaming provider unavailable");
+                    if (response.statusCode() / 100 != 2) throw new ChatGenerationException(ChatGenerationException.Reason.PROVIDER_REJECTED, null);
+                    if (!response.headers().firstValue("content-type").orElse("").contains("text/event-stream")) throw new ChatGenerationException(ChatGenerationException.Reason.INVALID_STREAM, null);
                     BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
                     StringBuilder data = new StringBuilder();
                     StringBuilder answer = new StringBuilder();
@@ -151,7 +157,7 @@ public class ChatClient {
                             String payload = data.toString(); data.setLength(0);
                             if ("[DONE]".equals(payload)) { finished = true; break; }
                             JSONObject event = JSON.parseObject(payload);
-                            if (event.getJSONObject("error") != null) throw new IllegalStateException("Provider stream error");
+                            if (event.getJSONObject("error") != null) throw new ChatGenerationException(ChatGenerationException.Reason.PROVIDER_REJECTED, null);
                             JSONObject usage = event.getJSONObject("usage");
                             if (usage != null) { inputTokens = usage.getLong("prompt_tokens"); outputTokens = usage.getLong("completion_tokens"); }
                             JSONArray choices = event.getJSONArray("choices");
@@ -163,7 +169,10 @@ public class ChatClient {
                             String text = content == null ? null : content.getString("content");
                             if (text != null && !text.isEmpty()) {
                                 if (stopped || answer.length() + text.length() > 12000) throw new IllegalStateException("Invalid provider content");
-                                delta.accept(text); answer.append(text);
+                                stage = "validation";
+                                delta.accept(text);
+                                stage = "stream";
+                                answer.append(text);
                             }
                             if (finish != null) stopped = true;
                         }
@@ -177,7 +186,16 @@ public class ChatClient {
             if (failure instanceof java.util.concurrent.CancellationException || failure instanceof InterruptedException || execution != null && execution.isCancelled()) {
                 throw new java.util.concurrent.CancellationException("AI request cancelled");
             }
-            throw new IllegalStateException("Streaming generation incomplete", failure);
+            Throwable cause = failure;
+            while (cause instanceof java.util.concurrent.ExecutionException && cause.getCause() != null) cause = cause.getCause();
+            if ("validation".equals(stage)) log.warn("模型流输出校验失败 stage={} failureType={}", stage, cause.getClass().getSimpleName());
+            ChatGenerationException.Reason reason = timedOut.get() || cause instanceof java.util.concurrent.TimeoutException
+                    || cause instanceof java.net.http.HttpTimeoutException ? ChatGenerationException.Reason.TIMEOUT
+                    : cause instanceof java.io.IOException ? ChatGenerationException.Reason.TRANSPORT
+                    : cause instanceof ChatGenerationException classified ? classified.reason() : ChatGenerationException.Reason.INVALID_STREAM;
+            metrics.add("chat.stream.failure." + reason.name().toLowerCase(java.util.Locale.ROOT), 1);
+            log.warn("模型流调用失败 stage={} reason={} failureType={}", stage, reason, cause.getClass().getSimpleName());
+            throw new ChatGenerationException(reason, failure);
         } finally {
             responseFuture.cancel(true);
             timer.shutdownNow();

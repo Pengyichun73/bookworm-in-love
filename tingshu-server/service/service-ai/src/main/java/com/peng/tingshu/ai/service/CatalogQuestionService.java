@@ -65,6 +65,7 @@ public class CatalogQuestionService {
     public boolean isDirectQuestion(String question, Long albumId, Long trackId) {
         String intent = QUOTED.matcher(question).replaceAll("");
         if (contains(intent, "为什么", "比较", "对比", "推荐理由", "剧情", "歌词", "字幕", "总结", "摘要", "好听", "怎么样", "评论", "评价", "口碑")) return false;
+        if (Pattern.compile("(?:创作者|主播|歌手|作者|用户)\\s*[《“\"]").matcher(question).find()) return false;
         if (contains(intent, "最近新增", "最近上架", "最新专辑", "新增的公开专辑")) return true;
         boolean identified = QuestionScope.title(question) != null || albumId != null || trackId != null;
         return identified && contains(intent, "介绍", "简介", "几个声音", "多少集", "分类", "标签", "完结", "属于", "上架", "作者");

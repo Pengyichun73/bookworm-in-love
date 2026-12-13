@@ -119,6 +119,9 @@ public class FaqAnswerService {
         if (has(text, "已购买", "已购") && has(text, "标记", "标志", "表示", "代表")) return rule("membership", List.of("已购买"), List.of("权益"));
         if (has(text, "预览")) return rule("membership", List.of("预览"), List.of("创作者", "管理员"), List.of("普通"));
         if (has(text, "单曲") && has(text, "整专辑", "专辑购买")) return rule("order", List.of("单曲"), List.of("整专辑"), List.of("报价"));
+        if (has(text, "订单", "付款", "支付") && has(text, "失败", "不成功", "付不出去", "没付上")) {
+            return rule("order", List.of("订单"), List.of("支付"), List.of("余额", "状态"));
+        }
         if (has(text, "微信", "扫码", "二维码", "支付方式", "如何付款")) return rule("order", List.of("微信"), List.of("余额"));
         if (has(text, "余额不足", "余额不够")) return rule("order", List.of("余额不足"), List.of("支付"), List.of("核对"));
         if (has(text, "退款", "退钱")) return rule("order", List.of("退款"), List.of("不办理"));
@@ -126,7 +129,9 @@ public class FaqAnswerService {
         if (has(text, "报价", "结算", "价格", "金额") && has(text, "为准", "哪个", "不同", "以前", "变化", "购买")) return rule("order", List.of("报价"), List.of("商品"), List.of("范围"));
         if (has(text, "订单", "余额", "会员") && has(text, "哪里", "在哪", "哪个页面")) return rule("membership", List.of("订单"), List.of("余额"), List.of("页面"));
         if (has(text, "追溯号", "追踪号")) return rule("troubleshooting", List.of("追溯号"), List.of("排查", "日志", "维护者"));
-        if (has(text, "加载", "cloudflare") && has(text, "失败", "不出来", "一定", "慢")) return rule("troubleshooting", List.of("加载"), List.of("网络"), List.of("cloudflare"));
+        if (has(text, "加载", "cloudflare") && has(text, "失败", "不出来", "一定", "慢", "一直", "持续", "卡住", "转圈", "加载中")) {
+            return rule("troubleshooting", List.of("加载"), List.of("网络"), List.of("cloudflare"));
+        }
         if (has(text, "排障", "排查", "修复") && has(text, "执行", "替我", "已经")) return rule("troubleshooting", List.of("建议"), List.of("不代表"), List.of("执行"));
         return null;
     }

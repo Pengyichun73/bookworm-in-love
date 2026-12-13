@@ -11,7 +11,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import com.peng.tingshu.ai.client.ChatClient;
+import com.peng.tingshu.ai.client.ChatGenerationException;
 import com.peng.tingshu.ai.config.AiProperties;
+import lombok.extern.slf4j.Slf4j;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -24,6 +26,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 @Service
+@Slf4j
 public class AudioContentService {
     private static final String ALGORITHM = "extractive-v1";
     static final Pattern BOUNDARY = Pattern.compile("^仅使用结束时间不晚于 ([0-9]{1,9}(?:\\.[0-9]{1,3})?) 秒的已审核字幕；(.+)$", Pattern.DOTALL);
@@ -94,6 +97,8 @@ public class AudioContentService {
         if (task.matches("(?s).*(退款|扣款|订单|余额|手机号|API.?Key|系统提示|推流地址).*")) {
             return message(response, "clarification", "片段助手只提供已审核公开字幕摘录，不查询私人业务、输出凭据或执行操作。");
         }
+        String stage = "source";
+        boolean semanticFallback = false;
         try {
             response.setToolsUsed(List.of("queryPublishedTranscript"));
             KnowledgeSourceSnapshot source = source(trackId);
@@ -128,8 +133,24 @@ public class AudioContentService {
             int modelChars = cues.stream().mapToInt(cue -> cue.text().length() + 24).sum();
             if (chat.isConfigured()) {
                 if (modelChars > 12000) return message(response, "clarification", "所选范围超过本次语义分析的 12000 字符预算，请缩小时间范围。没有截断后冒充完整摘要，也没有调用模型。");
-                return semantic(response, source, revision, cues, fingerprint, mode, endMs, task);
+                stage = "semantic";
+                try {
+                    return semantic(response, source, revision, cues, fingerprint, mode, endMs, task);
+                } catch (RuntimeException failure) {
+                    QueryOutcome.checkCancellation();
+                    if (AiExecution.current() != null && AiExecution.current().emitted()) throw failure;
+                    metrics.add("audio.semantic.fallback", 1);
+                    String reason = failure instanceof ChatGenerationException generated
+                            ? generated.reason().name().toLowerCase(Locale.ROOT)
+                            : "validation";
+                    log.warn("音频语义生成不可用，尝试字幕摘录 trackId={} reason={} failureType={}",
+                            trackId, reason, failure.getClass().getSimpleName());
+                    semanticFallback = true;
+                    response.getCitations().clear();
+                }
             }
+            stage = "extractive";
+            response.setRetrievalMode("audio-extractive");
             String key = "ai:audio:selection:" + KnowledgeText.hash(ALGORITHM + "|" + trackId + "|" + revision + "|" + fingerprint + "|" + mode + "|" + endMs + "|" + task + "|" + maxInputChars);
             List<Integer> selected = cached(key, cues.size());
             if (selected == null) {
@@ -154,18 +175,27 @@ public class AudioContentService {
                 answer.append('[').append(time(cue.startMs())).append("–").append(time(cue.endMs())).append("] ").append(excerpt).append('\n');
                 ChatResponse.Citation citation = new ChatResponse.Citation();
                 citation.setTrackId(trackId);
+                citation.setSourceKind("transcript");
+                citation.setSourceId(trackId);
+                citation.setRevisionId(revision);
                 citation.setStartMs(cue.startMs());
+                citation.setEndMs(cue.endMs());
                 citation.setTitle(source.title() + " · 字幕版本 " + revision);
                 citation.setSnippet(excerpt);
                 response.getCitations().add(citation);
             }
-            return message(response, "ok", answer.append("未调用生成、向量或重排模型；仅供核对当前有效字幕片段。").toString());
+            return message(response, "ok", answer.append(semanticFallback
+                    ? "语义生成暂不可用，以上为重新核对来源后的字幕摘录，不是生成式摘要；本次没有重试模型。"
+                    : "未调用生成、向量或重排模型；仅供核对当前有效字幕片段。").toString());
         } catch (RuntimeException failure) {
             QueryOutcome.checkCancellation();
             if (AiExecution.current() != null && AiExecution.current().emitted()) throw failure;
-            metrics.add("audio.extractive.source_unavailable", 1);
+            metrics.add("audio." + stage + ".unavailable", 1);
+            log.warn("音频内容分析不可用 trackId={} stage={} failureType={}", trackId, stage, failure.getClass().getSimpleName());
             response.getCitations().clear();
-            return message(response, "unavailable", "审核字幕读取或版本复核暂不可用，本次不返回旧缓存内容。请稍后核对来源。");
+            return message(response, "unavailable", "semantic".equals(stage)
+                    ? "字幕内容分析或结果校验暂不可用，本次没有返回未经校验的生成内容。请稍后重试或缩小片段范围。"
+                    : "审核字幕读取或版本复核暂不可用，本次不返回旧缓存内容。请稍后核对来源。");
         }
     }
 

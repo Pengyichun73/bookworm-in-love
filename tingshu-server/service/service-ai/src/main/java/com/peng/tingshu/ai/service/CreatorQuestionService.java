@@ -25,6 +25,10 @@ public class CreatorQuestionService {
     }
 
     public CreatorAnswer query(String question, Long creatorId) {
+        if (QUOTED.matcher(question).replaceAll("").matches("(?s).*(粉丝|月听众).*")) {
+            return new CreatorAnswer("当前公开创作者接口不提供粉丝数或月听众，无法确认这些指标；公开专辑累计播放不能替代粉丝数或月听众。可以查询公开简介、作品及累计播放。",
+                    "clarification", List.of());
+        }
         try {
             String keyword = keyword(question);
             if (creatorId != null && QuestionScope.followUp(question) && !QUOTED.matcher(question).find()

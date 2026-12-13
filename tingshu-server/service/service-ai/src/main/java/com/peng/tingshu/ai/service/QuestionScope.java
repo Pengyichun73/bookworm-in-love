@@ -57,7 +57,10 @@ final class QuestionScope {
                 if ("；;？?\n".indexOf(character) >= 0) separator = 1;
                 else {
                     for (String connector : List.of("并且", "还有", "另外", "顺便")) {
-                        if (question.startsWith(connector, index)) { separator = connector.length(); break; }
+                        if (question.startsWith(connector, index)
+                                && QUESTION_START.matcher(question.substring(index + connector.length()).stripLeading()).find()) {
+                            separator = connector.length(); break;
+                        }
                     }
                     if (separator == 0) {
                         for (String connector : List.of("以及", "同时", "和", "与", "及")) {

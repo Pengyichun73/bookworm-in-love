@@ -21,7 +21,7 @@ public class RankingQueryService {
     private static final Pattern ORDINAL = Pattern.compile("第([0-9零〇一二三四五六七八九十百两]+)(?:名|个|位)?");
     private static final Pattern TOP = Pattern.compile("(?:前|top\\s*)([0-9零〇一二三四五六七八九十百两]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern QUOTED = Pattern.compile("[《“\"]([^》”\"]{1,200})[》”\"]");
-    private static final Pattern RANK_REQUEST = Pattern.compile("第[0-9零〇一二三四五六七八九十百两几]+名|榜首|冠军");
+    private static final Pattern RANK_REQUEST = Pattern.compile("第[0-9零〇一二三四五六七八九十百两几]+名|榜首|冠军|前[0-9零〇一二三四五六七八九十百两]+名?");
     private final AssistantFeignClient categories;
     private final RankingFeignClient rankings;
 
@@ -36,7 +36,7 @@ public class RankingQueryService {
 
     public boolean supports(String question, Long categoryId) {
         question = QUOTED.matcher(question).replaceAll("");
-        return contains(question, "排行", "榜单", "榜首", "热榜", "播放榜", "热度榜", "订阅榜", "购买榜", "评论榜",
+        return contains(question, "排行", "榜单", "榜首", "热榜", "播放榜", "播放量榜", "热度榜", "订阅榜", "购买榜", "评论榜",
                 "播放最多", "评论最多", "订阅最多", "购买最多", "销量最高", "排名", "热门", "热度")
                 || RANK_REQUEST.matcher(question).find()
                 || categoryId != null && contains(question, "没有人听", "没人听", "有人听")
@@ -69,6 +69,9 @@ public class RankingQueryService {
             else if (contains(categoryQuestion, "热度", "热门", "热榜", "综合")) dimension = "hotScore";
             else if (contains(categoryQuestion, "播放")) dimension = "playStatNum";
             if (!LABELS.containsKey(dimension)) return outcome("clarification", "请选择播放、热度、订阅、购买或评论榜。", null, tools);
+            if (contains(categoryQuestion, "今天", "昨日", "昨天", "日榜", "周榜", "本周")) {
+                return outcome("clarification", "当前排行榜接口只提供累计指标榜，不提供按日或按周统计的榜单，因此无法确认今天或本周的排名。", null, tools);
+            }
             var ordinal = ORDINAL.matcher(categoryQuestion);
             boolean hasOrdinal = ordinal.find();
             int requestedRank = hasOrdinal ? number(ordinal.group(1)) : contains(categoryQuestion, "榜首", "冠军", "第一") ? 1 : 0;
@@ -116,7 +119,6 @@ public class RankingQueryService {
                 shown = entries.stream().limit(requestedCount).toList();
                 answer = scope + "当前前" + shown.size() + "名：\n" + shown.stream().map(entry -> entry.rank() + ". 《" + entry.title() + "》").collect(java.util.stream.Collectors.joining("\n"));
             }
-            if (contains(categoryQuestion, "今天", "昨日", "昨天", "日榜", "周榜", "本周")) answer += "\n当前接口是累计指标榜，不提供按日或按周统计的榜单。";
             var snapshot = new RankingSnapshot(category.id(), category.name(), dimension, LABELS.get(dimension), Instant.now().toString(), defaultCategory, entries.size(), shown);
             return outcome(status, answer, snapshot, tools);
         } catch (RuntimeException failure) {
