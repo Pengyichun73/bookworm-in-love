@@ -1,5 +1,6 @@
 package com.peng.tingshu.ai.client;
 
+import com.peng.tingshu.ai.prompt.PromptTemplate;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
@@ -117,7 +118,7 @@ public class ChatClient {
     }
 
     public List<String> classify(String prompt) {
-        String result = chat("你是一个意图分类器，只输出一个英文标签，不要解释。", prompt);
+        String result = chat(PromptTemplate.CLASSIFIER_SYSTEM.text(), prompt);
         return result == null ? List.of() : List.of(result.trim());
     }
 

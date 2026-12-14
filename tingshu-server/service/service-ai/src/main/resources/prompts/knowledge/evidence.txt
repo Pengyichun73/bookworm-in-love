@@ -1,0 +1,5 @@
+【来源类型={{kind}}；来源ID={{sourceId}}；片段ID={{chunkId}}】
+适用范围：{{scope}}
+资料标题：{{title}}
+资料正文：
+{{content}}

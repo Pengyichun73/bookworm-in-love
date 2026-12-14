@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.peng.tingshu.ai.config.AiProperties;
+import com.peng.tingshu.ai.prompt.PromptTemplate;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -15,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Component
@@ -48,7 +50,7 @@ public class LocalEmbeddingClient {
     }
 
     public List<float[]> embedQuery(String question) {
-        return embed(List.of("为这个句子生成表示以用于检索相关文章：" + question));
+        return embed(List.of(PromptTemplate.EMBEDDING_QUERY.render(Map.of("question", String.valueOf(question)))));
     }
 
     private List<float[]> call(List<String> texts, AiProperties.Embedding config) {

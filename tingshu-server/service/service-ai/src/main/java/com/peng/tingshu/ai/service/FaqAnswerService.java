@@ -114,6 +114,9 @@ public class FaqAnswerService {
             if (has(text, "审核", "提交", "上传", "修改", "改一行", "覆盖", "立刻", "来源", "权利")) return rule("transcript", List.of("提交"), List.of("审核"), List.of("来源", "权利"));
         }
         if (has(text, "订阅") && has(text, "购买", "付费", "听", "书架", "区别")) return rule("membership", List.of("订阅"), List.of("购买"), List.of("书架"));
+        if (has(text, "书架", "收藏", "收录", "歌单") && has(text, "怎么", "如何", "哪里", "在哪", "创建", "新增", "多选", "同步", "导入", "移出")) {
+            return rule("membership", List.of("书架"), List.of("收录"), List.of("浏览器"), List.of("账号"));
+        }
         if (has(text, "试听")) return rule("membership", List.of("试听"), List.of("免费"));
         if (has(text, "vip", "会员") && has(text, "免费", "标价", "付费", "收听")) return rule("membership", List.of("vip"), List.of("免费"), List.of("付费"));
         if (has(text, "已购买", "已购") && has(text, "标记", "标志", "表示", "代表")) return rule("membership", List.of("已购买"), List.of("权益"));

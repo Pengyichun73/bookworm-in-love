@@ -1,5 +1,6 @@
 package com.peng.tingshu.ai.service;
 
+import com.peng.tingshu.ai.prompt.PromptTemplate;
 import com.peng.tingshu.ai.client.ChatClient;
 import com.peng.tingshu.ai.client.QdrantClient;
 import com.peng.tingshu.ai.client.SiliconFlowClient;
@@ -246,8 +247,8 @@ public class RetrievalService {
         if (!chatClient.isConfigured()) {
             return null;
         }
-        String prompt = "请以平台客服口径，针对下面的问题写一段 120 字以内的假设性回答，只输出回答正文：\n" + question;
-        return chatClient.chat("你是恋上听书平台的客服知识助手。", prompt);
+        String prompt = PromptTemplate.HYDE_USER.render(Map.of("question", question));
+        return chatClient.chat(PromptTemplate.HYDE_SYSTEM.text(), prompt);
     }
 
     private List<SiliconFlowClient.ScoredChunk> fuse(List<List<SiliconFlowClient.ChunkCandidate>> branches, int limit) {

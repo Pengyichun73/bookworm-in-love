@@ -17,12 +17,34 @@ public class SongQuestionService {
     private static final Pattern LYRIC = Pattern.compile("^(.{2,180}?)[，,。\\s]*(?:(?:这(?:句|段)?(?:歌词)?是|出自|来自)(?:哪(?:一)?首歌(?:曲)?|什么歌)(?:的歌词)?|这是哪(?:一)?首歌(?:的歌词)?)$");
     private static final Pattern TITLE_PERFORMER = Pattern.compile("^[《“「\"](.{1,180}?)[》”」\"](?:这首歌(?:曲)?)?(?:的)?(?:(?:歌手|演唱者|原唱)(?:是谁|是哪位)|是?谁(?:演)?唱的)$");
     private static final Pattern PERFORMER = Pattern.compile("^(?:(?:当前(?:播放|正在播放)?的?(?:歌(?:曲)?|声音|曲目)?|这(?:首)?(?:歌(?:曲)?|声音|曲目)?|该(?:歌(?:曲)?|声音|曲目)?)(?:的)?)?(?:歌手是谁|演唱者是谁|谁唱的|是谁唱的|谁演唱的)$");
+    private static final Pattern NAMED_CONTENT = Pattern.compile("^(?:请问|请|帮我看看|帮我了解一下)?\\s*(?:[《“「\"]([^》”」\"]{1,80})[》”」\"](?:这首歌(?:曲)?)?|(.{1,80}?)这首歌(?:曲)?)(.+)$", Pattern.DOTALL);
+    private static final Pattern APPRAISAL = Pattern.compile("(?s).*(?:这首歌(?:曲)?|歌曲|声音|音频)(?:你觉得|你认为)?(?:如何|怎么样|怎样|好听吗|值得听吗|适合我听吗)[？?。！!\\s]*$");
 
     private final AlbumInfoFeignClient albums;
 
     public SongQuestionService(AlbumInfoFeignClient albums) { this.albums = albums; }
 
     record Query(String mode, String term) {}
+
+    record ContentReference(String title, String question) {}
+
+    static boolean appraisal(String question) {
+        return APPRAISAL.matcher(question).matches();
+    }
+
+    static ContentReference contentReference(String question) {
+        if (question == null || parse(question) != null) return null;
+        var named = NAMED_CONTENT.matcher(question.strip());
+        if (!named.matches()) return null;
+        String title = unquote(named.group(1) == null ? named.group(2) : named.group(1));
+        String scoped = "这首歌" + named.group(3);
+        if (named.group(2) != null && !appraisal(scoped)) return null;
+        if (named.group(1) != null && !question.contains("这首歌")
+                && !AudioContentService.contentQuestion(named.group(3))) return null;
+        if (title.isBlank() || title.matches("(?s).*[《》“”「」\\r\\n].*")
+                || !appraisal(scoped) && !AudioContentService.contentQuestion(scoped)) return null;
+        return new ContentReference(title, scoped);
+    }
 
     static Query parse(String text) {
         String question = Normalizer.normalize(text.strip(), Normalizer.Form.NFKC)

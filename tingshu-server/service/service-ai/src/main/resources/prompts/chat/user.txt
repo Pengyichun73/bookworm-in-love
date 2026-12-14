@@ -1,0 +1,6 @@
+{{history}}
+知识片段：
+{{knowledge}}
+业务查询结果：
+{{business}}
+用户问题：{{question}}

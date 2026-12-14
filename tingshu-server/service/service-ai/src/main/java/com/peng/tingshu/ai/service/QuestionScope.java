@@ -92,6 +92,8 @@ final class QuestionScope {
         if (!value.isBlank()) {
             boolean constraint = value.matches("(?s)^(?:请)?(?:只|仅|不要|别|避免|务必|必须|用|以|按).*(?:回答|回复|说明|解释|引用|原文|字幕|推测|猜测|编造|简短|简洁|剧透).*")
                     && !value.matches("(?s).*(?:是谁|多少|哪首|能否|是否|有没有|怎么|如何|为什么|什么场景).*");
+            constraint |= value.matches("(?is)^(?:please\\s+)?(?:(?:answer|respond|reply|explain|use|cite)\\s+(?:only|solely|exclusively)\\b|(?:do not|don't|never)\\s+(?:guess|invent|speculate)\\b).*")
+                    || value.matches("(?s)^(?:字幕|歌詞|原文|公開資料)(?:だけ|のみ|に基づいて).*");
             if (constraint && !parts.isEmpty()) parts.set(parts.size() - 1, parts.getLast() + "；" + value);
             else parts.add(value);
         }
@@ -102,7 +104,7 @@ final class QuestionScope {
 
     static boolean conflictingReference(ChatRequest request) {
         String question = request.getQuestion();
-        if (title(question) != null) return false;
+        if (title(question) != null || SongQuestionService.contentReference(question) != null) return false;
         return question.matches("(?s).*(这位|这个用户|他的|她的).*") && request.getCreatorId() == null
                 && (request.getAlbumId() != null || request.getTrackId() != null)
                 || question.matches("(?s).*(这首|这句|这个声音|该声音|谁唱的).*") && request.getTrackId() == null
@@ -118,7 +120,7 @@ final class QuestionScope {
     static ChatRequest resolve(ChatRequest original, ChatSessionService.SessionState session) {
         ChatRequest scoped = copy(original, original.getQuestion());
         String question = original.getQuestion().trim();
-        if (title(question) != null) {
+        if (title(question) != null || SongQuestionService.contentReference(question) != null) {
             clearEntities(scoped);
         } else if (followUp(question) && original.getAlbumId() == null && original.getTrackId() == null
                 && original.getCreatorId() == null && original.getRankingCategoryId() == null) {

@@ -1,6 +1,7 @@
 package com.peng.tingshu.ai.service;
 
 import com.peng.tingshu.ai.client.SiliconFlowClient.ChunkCandidate;
+import com.peng.tingshu.ai.prompt.PromptTemplate;
 
 import java.util.Map;
 
@@ -17,14 +18,18 @@ public final class KnowledgeGovernance {
 
     public static String describe(ChunkCandidate candidate) {
         String scope = switch (candidate.getSourceKind() == null ? "" : candidate.getSourceKind()) {
-            case "faq" -> "平台说明：仅解释片段明示的规则与排障步骤，不代表当前账号、订单或余额状态；场景示例不代表真实业务记录。";
-            case "album" -> "专辑资料：仅为公开标题与简介，不是音频正文，不能据此编写歌词、剧情或当前收听权限。";
-            case "transcript" -> "审核字幕：仅覆盖本片段标出的声音、字幕版本和时间范围，不能概括全篇或续写未提供的正文。";
-            default -> "未识别来源：不能作为已确认的业务事实。";
+            case "faq" -> PromptTemplate.KNOWLEDGE_FAQ_SCOPE.text();
+            case "album" -> PromptTemplate.KNOWLEDGE_ALBUM_SCOPE.text();
+            case "transcript" -> PromptTemplate.KNOWLEDGE_TRANSCRIPT_SCOPE.text();
+            default -> PromptTemplate.KNOWLEDGE_UNKNOWN_SCOPE.text();
         };
-        return "【来源类型=" + candidate.getSourceKind() + "；来源ID=" + candidate.getSourceId()
-                + "；片段ID=" + candidate.getChunkId() + "】\n适用范围：" + scope
-                + "\n资料标题：" + candidate.getTitle() + "\n资料正文：\n" + candidate.getContent();
+        return PromptTemplate.KNOWLEDGE_EVIDENCE.render(Map.of(
+                "kind", String.valueOf(candidate.getSourceKind()),
+                "sourceId", String.valueOf(candidate.getSourceId()),
+                "chunkId", String.valueOf(candidate.getChunkId()),
+                "scope", scope,
+                "title", String.valueOf(candidate.getTitle()),
+                "content", String.valueOf(candidate.getContent())));
     }
 
     private KnowledgeGovernance() {
