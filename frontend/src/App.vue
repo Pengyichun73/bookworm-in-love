@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, 
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from './components/AppIcon.vue';
 import SearchSuggestionArtwork from './components/SearchSuggestionArtwork.vue';
+import SearchSuggestionTitle from './components/SearchSuggestionTitle.vue';
 import SidebarLibrary from './components/SidebarLibrary.vue';
 import PlayerBar from './components/PlayerBar.vue';
 import AiSupportDrawer from './components/AiSupportDrawer.vue';
@@ -227,7 +228,7 @@ async function copyNoticeTrace() {
       <div v-if="suggestionsOpen" class="search-options">
         <p v-if="suggestionsLoading" role="status">正在读取搜索建议…</p>
         <p v-else-if="suggestionsError" role="status">{{ suggestionsError }}</p>
-        <ul v-else id="search-suggestions" role="listbox" aria-label="专辑、声音与创作者搜索建议"><li v-for="(item, index) in suggestions" :key="item.key"><button :id="`search-suggestion-${index}`" type="button" role="option" :aria-selected="index === suggestionIndex" :class="{ selected: index === suggestionIndex }" @pointerdown.prevent @click="chooseSuggestion(item)"><SearchSuggestionArtwork :cover="item.cover" :creator="item.type === 'creator'" :kind="item.type" /><span class="suggestion-copy"><strong v-html="item.highlight || item.title"></strong><small>{{ item.subtitle || ({ album: '专辑', track: '音频', creator: '创作者' }[item.type]) }}</small></span></button></li></ul>
+        <ul v-else id="search-suggestions" role="listbox" aria-label="专辑、声音与创作者搜索建议"><li v-for="(item, index) in suggestions" :key="item.key"><button :id="`search-suggestion-${index}`" type="button" role="option" :aria-selected="index === suggestionIndex" :class="{ selected: index === suggestionIndex }" @pointerdown.prevent @click="chooseSuggestion(item)"><SearchSuggestionArtwork :cover="item.cover" :creator="item.type === 'creator'" :kind="item.type" /><span class="suggestion-copy"><SearchSuggestionTitle :title="item.title" :highlight="item.highlight" /><small><span>{{ ({ album: '专辑', track: '声音', creator: '创作者' }[item.type]) }}</span><template v-if="item.subtitle"> · {{ item.subtitle }}</template></small></span></button></li></ul>
         <p v-if="!suggestionsLoading && !suggestionsError && !suggestions.length">暂无匹配建议，按回车继续搜索。</p>
       </div>
     </form>

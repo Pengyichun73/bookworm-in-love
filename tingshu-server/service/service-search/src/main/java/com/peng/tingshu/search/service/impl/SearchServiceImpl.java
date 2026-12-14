@@ -356,6 +356,8 @@ public class SearchServiceImpl implements SearchService {
                         .should(s -> s.match(m -> m.field("title").query(keyword).operator(co.elastic.clients.elasticsearch._types.query_dsl.Operator.Or).boost(4.0f)))
                         .should(s -> s.match(m -> m.field("subtitle").query(keyword).boost(2.0f)))
                         .minimumShouldMatch("1")))
+                .highlight(highlight -> highlight.fields("title", field -> field.numberOfFragments(0)
+                        .preTags("<mark>").postTags("</mark>")))
                 .sort(s -> s.score(sc -> sc.order(SortOrder.Desc)))
                 .sort(s -> s.field(f -> f.field("refId").order(SortOrder.Asc))), SuggestIndex.class);
 
@@ -363,14 +365,16 @@ public class SearchServiceImpl implements SearchService {
         for (Hit<SuggestIndex> hit : response.hits().hits()) {
             SearchSuggestionVo suggestion = toSuggestion(hit.source());
             if (suggestion == null) continue;
+            var fragments = hit.highlight().get("title");
+            if (fragments != null && !fragments.isEmpty()) suggestion.setHighlight(fragments.get(0));
             double score = hit.score() == null ? 0D : hit.score();
             ranked.merge(new SuggestionKey(suggestion.getType(), suggestion.getId()),
                     new RankedSuggestion(suggestion, score, matchCoverage(keyword, suggestion)),
                     (left, right) -> left.betterThan(right) ? left : right);
         }
         return groupSuggestions(ranked.values().stream()
-                .sorted(Comparator.comparing(RankedSuggestion::score).reversed()
-                        .thenComparing(Comparator.comparing(RankedSuggestion::coverage).reversed())
+                .sorted(Comparator.comparing(RankedSuggestion::coverage).reversed()
+                        .thenComparing(Comparator.comparing(RankedSuggestion::score).reversed())
                         .thenComparing(v -> v.value().getTitle(), String.CASE_INSENSITIVE_ORDER))
                 .map(RankedSuggestion::value).toList());
     }
