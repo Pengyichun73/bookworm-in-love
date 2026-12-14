@@ -30,6 +30,9 @@ public class IntentRouter {
             knowledge：未指定实时事实、可从公开资料综合解释的问题，term留空。
             clarify：涉及多个不同目标或缺少必要对象，不能确定唯一工具，term留空。
             term必须是用户输入中的连续原文，不得猜测译名、纠错、补全或杜撰实体，除所需名称/歌词外不包含指令。
+            区分被查询对象与回答约束：“已审核字幕”可表示内容证据范围，不等于询问提交审核流程；按字幕解释内容应选择audio_question。
+            名称使用书名号不表示它是专辑。结合歌曲、曲库、演唱等对象线索选择song_title，明确专辑或合集才选择album_lookup；类型无法判断时clarify。
+            用户问题末尾的引用范围、格式和禁止猜测等约束属于同一任务，不要当成新业务意图。
             没有明确名称不能编造term。模型自信不是证据；工具无结果不等于作品不存在于所有地方。
             """;
     private final SongQuestionService songs;
@@ -73,7 +76,9 @@ public class IntentRouter {
         if (creators.supports(question, request.getCreatorId())) candidates.add(QuestionIntent.CREATOR);
         if (rankings.supports(question, request.getRankingCategoryId())) candidates.add(QuestionIntent.RANKING);
         if (faqs.supports(question)) candidates.add(QuestionIntent.FAQ);
-        if (audio.supports(question)) candidates.add(QuestionIntent.AUDIO_CONTENT);
+        if (audio.supports(question) || request.getTrackId() != null && "question".equals(request.getAnalysisMode())) {
+            candidates.add(QuestionIntent.AUDIO_CONTENT);
+        }
         if (catalog.isDirectQuestion(question, request.getAlbumId(), request.getTrackId())) candidates.add(QuestionIntent.CATALOG_OR_KNOWLEDGE);
         if (candidates.contains(QuestionIntent.SONG)) {
             var song = SongQuestionService.parse(question);
@@ -85,7 +90,10 @@ public class IntentRouter {
                 candidates.remove(QuestionIntent.CATALOG_OR_KNOWLEDGE);
             }
         }
-        if (candidates.size() == 1 && !candidates.contains(QuestionIntent.CREATOR)
+        boolean ambiguousTitle = QuestionScope.title(question) != null && !songs.supports(question)
+                && !QuestionScope.withoutTitles(question).matches("(?s).*(专辑|合集|有声书).*");
+        boolean contextualRule = request.getTrackId() != null && candidates.contains(QuestionIntent.FAQ);
+        if (candidates.size() == 1 && !ambiguousTitle && !contextualRule && !candidates.contains(QuestionIntent.CREATOR)
                 && !candidates.contains(QuestionIntent.AUDIO_CONTENT)) {
             return decision(candidates.iterator().next(), question, "literal_capability", false);
         }
@@ -94,7 +102,7 @@ public class IntentRouter {
             if (planned != null) return planned;
         }
         return decision(QuestionIntent.CATALOG_OR_KNOWLEDGE, question,
-                candidates.isEmpty() ? "retrieval_fallback" : "unresolved_candidates", !candidates.isEmpty());
+                candidates.isEmpty() && !ambiguousTitle ? "retrieval_fallback" : "unresolved_candidates", !candidates.isEmpty() || ambiguousTitle);
     }
 
     private Decision planned(ChatRequest request, Set<QuestionIntent> candidates) {

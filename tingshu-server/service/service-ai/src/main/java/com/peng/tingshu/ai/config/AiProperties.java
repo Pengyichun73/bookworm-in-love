@@ -50,6 +50,8 @@ public class AiProperties {
         private String apiKey;
         private Integer timeoutSeconds = 30;
         private Integer maxTokens = 800;
+        private Integer streamMaxTokens = 4096;
+        private Integer streamTimeoutSeconds = 60;
     }
 
     @Data

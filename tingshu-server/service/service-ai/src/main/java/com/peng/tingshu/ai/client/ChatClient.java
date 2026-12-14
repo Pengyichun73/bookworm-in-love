@@ -127,12 +127,12 @@ public class ChatClient {
         JSONObject body = new JSONObject();
         body.put("model", config.getModel());
         body.put("messages", List.of(message("system", systemPrompt), message("user", userPrompt)));
-        body.put("max_tokens", config.getMaxTokens());
+        body.put("max_tokens", Math.min(4096, Math.max(256, config.getStreamMaxTokens())));
         body.put("temperature", 0.2);
         body.put("stream", true);
         body.put("stream_options", java.util.Map.of("include_usage", true));
         AiExecution execution = AiExecution.current();
-        int seconds = Math.min(90, Math.max(5, config.getTimeoutSeconds()));
+        int seconds = Math.min(90, Math.max(5, config.getStreamTimeoutSeconds()));
         if (execution != null) execution.status("answering");
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(config.getBaseUrl() + "/chat/completions"))
                 .timeout(Duration.ofSeconds(seconds)).header("Content-Type", "application/json").header("Accept", "text/event-stream")
@@ -145,6 +145,8 @@ public class ChatClient {
         long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
         var timedOut = new java.util.concurrent.atomic.AtomicBoolean();
         String stage = "headers";
+        String finishReason = "missing";
+        int contentChars = 0;
         var responseFuture = httpClient.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
         Runnable cancelFuture = () -> responseFuture.cancel(true);
         if (execution != null) execution.onCancel(cancelFuture);
@@ -183,7 +185,12 @@ public class ChatClient {
                             if (choices == null || choices.isEmpty()) continue;
                             JSONObject choice = choices.getJSONObject(0);
                             String finish = choice.getString("finish_reason");
-                            if (finish != null && !"stop".equals(finish)) throw new IllegalStateException("Provider truncated answer");
+                            if (stopped && finish != null) throw new IllegalStateException("Duplicate provider termination");
+                            if (finish != null) finishReason = "stop".equals(finish) || "length".equals(finish) ? finish : "unsupported";
+                            if (finish != null && !"stop".equals(finish)) {
+                                stopped = true;
+                                continue;
+                            }
                             JSONObject content = choice.getJSONObject("delta");
                             String text = content == null ? null : content.getString("content");
                             if (text != null && !text.isEmpty()) {
@@ -192,11 +199,13 @@ public class ChatClient {
                                 delta.accept(text);
                                 stage = "stream";
                                 answer.append(text);
+                                contentChars = answer.length();
                             }
                             if (finish != null) stopped = true;
                         }
                     }
-                    if (!finished || !stopped || answer.isEmpty()) throw new IllegalStateException("Incomplete provider stream");
+                    if ("length".equals(finishReason)) throw new ChatGenerationException(ChatGenerationException.Reason.OUTPUT_TRUNCATED, null);
+                    if (!finished || !stopped || !"stop".equals(finishReason) || answer.isEmpty()) throw new IllegalStateException("Incomplete provider stream");
                     return answer.toString();
                 } finally { deadline.cancel(false); if (execution != null) execution.removeCancellation(close); }
             }
@@ -213,7 +222,7 @@ public class ChatClient {
                     : cause instanceof java.io.IOException ? ChatGenerationException.Reason.TRANSPORT
                     : cause instanceof ChatGenerationException classified ? classified.reason() : ChatGenerationException.Reason.INVALID_STREAM;
             metrics.add("chat.stream.failure." + reason.name().toLowerCase(java.util.Locale.ROOT), 1);
-            log.warn("模型流调用失败 stage={} reason={} failureType={}", stage, reason, cause.getClass().getSimpleName());
+            log.warn("模型流调用失败 stage={} reason={} failureType={} finishReason={} contentChars={}", stage, reason, cause.getClass().getSimpleName(), finishReason, contentChars);
             throw new ChatGenerationException(reason, failure);
         } finally {
             responseFuture.cancel(true);

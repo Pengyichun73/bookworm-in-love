@@ -251,7 +251,7 @@ public class AiChatService {
                 return response;
             }
             case AUDIO_CONTENT -> {
-                ChatResponse analysis = audioContent.query(question, request.getTrackId(), null, null);
+                ChatResponse analysis = audioContent.query(question, request.getTrackId(), request.getAnalysisMode(), request.getSpoilerUntilMs());
                 analysis.setTraceId(response.getTraceId());
                 analysis.setLatencyMs(System.currentTimeMillis() - start);
                 return analysis;
@@ -454,10 +454,11 @@ public class AiChatService {
 
     private ChatResponse songCandidates(String question, ChatResponse direct) {
         var query = SongQuestionService.parse(question);
-        if (query == null || "performer".equals(query.mode())) return direct;
+        if (query == null || !List.of("title", "titlePerformer").contains(query.mode()) || query.term().strip().length() < 2) return direct;
+        direct.setToolsUsed(List.of("queryPublicSongs", "searchPublicSongCandidates"));
         RetrievalService.RetrievalResult retrieval;
         try {
-            retrieval = retrievalService.retrieve(question, null, false);
+            retrieval = retrievalService.retrieve(query.term(), null, false);
             retrievalService.requireCurrent(retrieval);
         } catch (RuntimeException failure) {
             QueryOutcome.checkCancellation();
@@ -465,13 +466,13 @@ public class AiChatService {
             direct.setAnswer("字面查询没有完全匹配的记录，进一步的相关资料核对暂未完成。可以补充完整曲名或原文署名后再试；暂不把检索异常当作作品不存在。");
             return direct;
         }
+        direct.setRetrievalMode(retrieval.getMode());
         var candidates = retrieval.getChunks().stream().filter(chunk -> "track".equals(chunk.getCandidate().getSourceKind())
                 && chunk.getCandidate().getContent() != null
+                && SongCandidateEvidence.matches(query.term(), chunk.getCandidate().getTitle())
                 && chunk.getCandidate().getSourceId() != null && chunk.getCandidate().getSourceId() > 0).limit(4).toList();
         if (candidates.isEmpty() || !retrieval.isGenerationAllowed()) return direct;
         direct.setQueryStatus("clarification");
-        direct.setRetrievalMode(retrieval.getMode());
-        direct.setToolsUsed(List.of("queryPublicSongs", "searchPublicSongCandidates"));
         direct.setAnswer("字面查询没有找到完全对应的记录，以下是按公开曲目资料检索到的相关候选。请先确认具体作品与署名；相似度不能证明译名、歌词出处或曲目总数相同。");
         direct.setBusinessEvidence(candidates.stream().map(chunk -> new com.peng.tingshu.vo.album.CatalogEvidence(null,
                 chunk.getCandidate().getTitle(), "/track/" + chunk.getCandidate().getSourceId(), "语义候选，尚未确认与问题中的名称对应。", "catalog")).toList());

@@ -60,7 +60,9 @@ public class AudioContentService {
     }
 
     public boolean supports(String question) {
-        return question.startsWith("仅使用结束时间不晚于 ") || question.matches("(?s).*(字幕概览|章节摘要|总结当前声音|精彩片段|高光片段|原文问答|不剧透|不要剧透|避免剧透|别剧透).*")
+        return question.matches("(?s).*(歌词|字幕|歌曲|声音|音频|章节).*")
+                && question.matches("(?s).*(含义|情绪|意象|场景|叙述|表达|描写|隐喻|解释|概括).*")
+                || question.startsWith("仅使用结束时间不晚于 ") || question.matches("(?s).*(字幕概览|章节摘要|总结当前声音|精彩片段|高光片段|原文问答|不剧透|不要剧透|避免剧透|别剧透).*")
                 || question.matches("(?s).*(总结|概括|摘要|亮点|高光|精彩).*(音频|声音|歌曲|歌词|全篇|整首|全文|章节).*")
                 || question.matches("(?s).*(当前声音|这段音频|这首歌|当前章节).*(原句|歌词|字幕|内容|讲了|说了|总结|摘要).*");
     }
@@ -186,7 +188,7 @@ public class AudioContentService {
                 citation.setSnippet(excerpt);
                 response.getCitations().add(citation);
             }
-            return message(response, "ok", answer.append(semanticFallback
+            return message(response, semanticFallback ? "unavailable" : "ok", answer.append(semanticFallback
                     ? "语义生成暂不可用，以上为重新核对来源后的字幕摘录，不是生成式摘要；本次没有重试模型。"
                     : "未调用生成、向量或重排模型；仅供核对当前有效字幕片段。").toString());
         } catch (RuntimeException failure) {
@@ -227,7 +229,7 @@ public class AudioContentService {
 
     private ChatResponse semanticEvidence(ChatResponse response, KnowledgeSourceSnapshot source, long revision, List<TranscriptCue> cues,
                                   String fingerprint, String mode, long cutoff, String task) {
-        String modelKey = properties.getChat().getBaseUrl() + "|" + properties.getChat().getModel() + "|" + properties.getChat().getMaxTokens();
+        String modelKey = properties.getChat().getBaseUrl() + "|" + properties.getChat().getModel() + "|" + properties.getChat().getStreamMaxTokens();
         String key = "ai:audio:semantic:" + KnowledgeText.hash("semantic-v2-context|" + source.id() + "|" + revision + "|" + fingerprint + "|" + mode + "|" + cutoff + "|" + task + "|" + modelKey);
         boolean cacheable = !"auto".equalsIgnoreCase(properties.getChat().getModel());
         Runnable validate = () -> {

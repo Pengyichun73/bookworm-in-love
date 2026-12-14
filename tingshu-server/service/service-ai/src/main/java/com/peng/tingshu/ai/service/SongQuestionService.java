@@ -35,7 +35,7 @@ public class SongQuestionService {
         var count = COUNT.matcher(question);
         if (count.matches()) return new Query("count", credit(unquote(count.group(1))));
         var title = TITLE.matcher(question);
-        if (title.matches() && (question.contains("这首歌") || question.contains("歌曲")
+        if (!QuestionScope.withoutTitles(question).matches("(?s).*(专辑|合集|有声书).*") && title.matches() && (question.contains("这首歌") || question.contains("歌曲")
                 || question.contains("《") || question.contains("—"))) {
             String name = unquote(title.group(1));
             int separator = name.indexOf('—');

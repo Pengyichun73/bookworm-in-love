@@ -17,6 +17,10 @@ final class QuestionScope {
 
     private QuestionScope() { }
 
+    static String withoutTitles(String question) {
+        return QUOTE.matcher(TITLE.matcher(question).replaceAll("")).replaceAll("");
+    }
+
     static String title(String question) {
         var title = TITLE.matcher(question);
         if (title.find()) return title.group(1).trim();
@@ -85,7 +89,12 @@ final class QuestionScope {
 
     private static void addPart(List<String> parts, StringBuilder part) {
         String value = part.toString().replaceAll("^[，,。\\s]+|[，,。\\s]+$", "");
-        if (!value.isBlank()) parts.add(value);
+        if (!value.isBlank()) {
+            boolean constraint = value.matches("(?s)^(?:请)?(?:只|仅|不要|别|避免|务必|必须|用|以|按).*(?:回答|回复|说明|解释|引用|原文|字幕|推测|猜测|编造|简短|简洁|剧透).*")
+                    && !value.matches("(?s).*(?:是谁|多少|哪首|能否|是否|有没有|怎么|如何|为什么|什么场景).*");
+            if (constraint && !parts.isEmpty()) parts.set(parts.size() - 1, parts.getLast() + "；" + value);
+            else parts.add(value);
+        }
         part.setLength(0);
     }
 

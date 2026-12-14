@@ -76,6 +76,8 @@ ai:
     api-key: ${AI_CHAT_API_KEY:magpie}
     timeout-seconds: 30
     max-tokens: 800
+    stream-max-tokens: ${AI_CHAT_STREAM_MAX_TOKENS:4096}
+    stream-timeout-seconds: ${AI_CHAT_STREAM_TIMEOUT_SECONDS:60}
   embedding:
     local-base-url: ${AI_LOCAL_EMBEDDING_BASE_URL:}
     local-model: ${AI_LOCAL_EMBEDDING_MODEL:}

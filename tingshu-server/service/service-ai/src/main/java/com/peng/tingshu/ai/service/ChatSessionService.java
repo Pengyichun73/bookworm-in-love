@@ -237,7 +237,7 @@ public class ChatSessionService {
         catch (RuntimeException failure) { log.debug("AI会话缓存清理暂不可用"); }
     }
 
-    @Scheduled(fixedDelayString = "${ai.sessions.cleanup-ms:3600000}")
+    @Scheduled(fixedDelayString = "${ai.sessions.cleanup-ms:3600000}", initialDelayString = "${ai.sessions.cleanup-initial-delay-ms:0}")
     public void cleanupExpiredMessages() {
         try {
             jdbc.update("UPDATE ai_chat_session SET is_deleted=1,title='已过期会话',message_count=0 WHERE is_deleted=0 AND update_time<? LIMIT 1000", cutoff());
