@@ -125,6 +125,24 @@ public class AlbumInfoRpcController {
         return Result.ok(trackListVoList);
     }
 
+    @GetMapping("/getTrackListByAlbumId/{albumId}")
+    Result<List<TrackListVo>> getTrackListByAlbumId(@PathVariable(value = "albumId") Long albumId) {
+        List<TrackInfo> tracks = trackInfoService.list(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<TrackInfo>()
+                .eq(TrackInfo::getAlbumId, albumId)
+                .eq(TrackInfo::getIsDeleted, 0));
+        List<TrackListVo> result = tracks.stream().map(t -> {
+            TrackListVo vo = new TrackListVo();
+            vo.setTrackId(t.getId());
+            vo.setAlbumId(t.getAlbumId());
+            vo.setTrackTitle(t.getTrackTitle());
+            vo.setCoverUrl(t.getCoverUrl());
+            vo.setStatus(t.getStatus());
+            vo.setIsOpen(t.getIsOpen());
+            return vo;
+        }).toList();
+        return Result.ok(result);
+    }
+
     @PostMapping("/getAlbumInfoListByIds")
     Result<List<AlbumInfo>> getAlbumInfoListByIds(@RequestBody List<Long> albumIdList) {
         List<AlbumInfo> albumInfoList = albumInfoService.getAlbumInfoListByIds(albumIdList);

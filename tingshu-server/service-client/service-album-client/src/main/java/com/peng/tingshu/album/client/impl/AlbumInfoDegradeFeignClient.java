@@ -81,6 +81,11 @@ public class AlbumInfoDegradeFeignClient implements AlbumInfoFeignClient {
     }
 
     @Override
+    public Result<List<TrackListVo>> getTrackListByAlbumId(Long albumId) {
+        return Result.fail();
+    }
+
+    @Override
     public Result<List<AlbumInfo>> getAlbumInfoListByIds(List<Long> albumIdList) {
         return Result.fail();
     }

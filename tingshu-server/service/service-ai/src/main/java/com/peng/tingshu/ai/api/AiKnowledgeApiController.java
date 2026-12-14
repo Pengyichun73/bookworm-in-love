@@ -118,4 +118,9 @@ public class AiKnowledgeApiController {
     public Result<Map<String, Object>> build(@PathVariable String kind, @PathVariable long id) {
         return Result.ok(Map.of("claimed", indexWorker.processSource(kind, id), "note", "只处理该来源一个任务，实际成功与否请核对版本状态；可能产生Embedding费用"));
     }
+
+    @GetMapping("/embedding-routing")
+    public Result<Map<String, Object>> embeddingRouting() {
+        return Result.ok(indexWorker.embeddingRouting());
+    }
 }

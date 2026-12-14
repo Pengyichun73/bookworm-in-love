@@ -212,7 +212,7 @@ public class ItemServiceImpl implements ItemService {
     }
 
     private void indexTracks(AlbumInfoIndex albumInfoIndex) {
-        Result<List<TrackListVo>> trackResult = albumInfoFeignClient.getTrackListByIds(List.of(albumInfoIndex.getId()));
+        Result<List<TrackListVo>> trackResult = albumInfoFeignClient.getTrackListByAlbumId(albumInfoIndex.getId());
         if (trackResult == null || !Integer.valueOf(200).equals(trackResult.getCode()) || CollectionUtils.isEmpty(trackResult.getData())) return;
         for (TrackListVo track : trackResult.getData()) {
             if (!Objects.equals(track.getAlbumId(), albumInfoIndex.getId())) {
@@ -259,6 +259,7 @@ public class ItemServiceImpl implements ItemService {
         suggestIndex.setRefId(creator.id());
         suggestIndex.setTitle(creator.nickname());
         suggestIndex.setTitleNormalized(normalizeSuggestText(creator.nickname()));
+        suggestIndex.setSubtitle("创作者");
         suggestIndex.setCoverUrl(creator.avatarUrl());
         suggestIndex.setKeyword(new Completion(new String[]{creator.nickname()}));
         suggestIndex.setKeywordPinyin(new Completion(new String[]{PinYinUtils.toHanyuPinyin(creator.nickname())}));
@@ -271,9 +272,11 @@ public class ItemServiceImpl implements ItemService {
         try {
             albumInfoIndexRepository.deleteById(albumId);
             suggestIndexRepository.deleteById(albumId.toString());
-            Result<List<TrackListVo>> tracks = albumInfoFeignClient.getTrackListByIds(List.of(albumId));
+            Result<List<TrackListVo>> tracks = albumInfoFeignClient.getTrackListByAlbumId(albumId);
             if (tracks != null && !CollectionUtils.isEmpty(tracks.getData())) {
-                tracks.getData().stream().map(TrackListVo::getTrackId).filter(Objects::nonNull)
+                tracks.getData().stream()
+                        .filter(t -> Objects.equals(t.getAlbumId(), albumId))
+                        .map(TrackListVo::getTrackId).filter(Objects::nonNull)
                         .map(id -> "track-" + id).forEach(suggestIndexRepository::deleteById);
             }
             redisTemplate.delete(RedisConstant.ALBUM_INFO_PREFIX + albumId);

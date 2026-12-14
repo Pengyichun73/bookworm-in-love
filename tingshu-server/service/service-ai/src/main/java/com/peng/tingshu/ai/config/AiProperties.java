@@ -27,6 +27,16 @@ public class AiProperties {
                 && StringUtils.hasText(embedding.getApiKey());
     }
 
+    public boolean isLocalEmbeddingConfigured() {
+        return StringUtils.hasText(embedding.getLocalBaseUrl())
+                && StringUtils.hasText(embedding.getLocalModel())
+                && embedding.isLocalEnabled()
+                && "BAAI/bge-large-zh-v1.5".equals(embedding.getLocalModel())
+                && Integer.valueOf(1024).equals(embedding.getDimensions())
+                && StringUtils.hasText(embedding.getLocalCollection())
+                && !embedding.getLocalCollection().equals(qdrant.getCollection());
+    }
+
     public boolean isRerankConfigured() {
         return StringUtils.hasText(rerank.getBaseUrl())
                 && StringUtils.hasText(rerank.getModel())
@@ -47,6 +57,13 @@ public class AiProperties {
         private String baseUrl;
         private String model;
         private String apiKey;
+        private String localBaseUrl;
+        private String localModel;
+        private String localApiKey;
+        private boolean localEnabled = false;
+        private boolean localOnly = false;
+        private String localCollection = "bookworm_bge_large_zh_v15";
+        private Integer localThreshold = 300;
         private Integer dimensions = 1024;
         private Integer batchSize = 16;
         private Integer timeoutSeconds = 20;

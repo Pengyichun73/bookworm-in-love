@@ -75,7 +75,9 @@ public class TrackKnowledgeSourceService {
 
     private KnowledgeSourceSnapshot snapshot(Map<String, Object> row) {
         long id = ((Number) row.get("id")).longValue();
-        boolean eligible = Boolean.TRUE.equals(row.get("eligible"));
+        Object eligibility = row.get("eligible");
+        boolean eligible = Boolean.TRUE.equals(eligibility)
+                || eligibility instanceof Number number && number.intValue() != 0;
         String title = eligible ? (String) row.get("track_title") : "已移除声音";
         if (title.length() > 200) title = title.substring(0, 200);
         if (!eligible) return new KnowledgeSourceSnapshot(id, title, "", String.valueOf(row.get("changed")), false);

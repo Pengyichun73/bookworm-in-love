@@ -73,6 +73,9 @@ public interface AlbumInfoFeignClient {
     @PostMapping("/getTrackListByIds")
     Result<List<TrackListVo>> getTrackListByIds(@RequestBody List<Long> trackIdList);
 
+    @GetMapping("/getTrackListByAlbumId/{albumId}")
+    Result<List<TrackListVo>> getTrackListByAlbumId(@PathVariable(value = "albumId") Long albumId);
+
     @PostMapping("/getAlbumInfoListByIds")
     Result<List<AlbumInfo>> getAlbumInfoListByIds(@RequestBody List<Long> albumIdList);
 

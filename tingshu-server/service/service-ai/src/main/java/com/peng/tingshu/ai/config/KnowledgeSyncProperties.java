@@ -13,6 +13,8 @@ import java.math.BigDecimal;
 public class KnowledgeSyncProperties {
     private boolean enabled = false;
     private boolean eventsEnabled = false;
+    @jakarta.validation.constraints.Pattern(regexp = "all|transcript")
+    private String localBatchSourceKind = "all";
     @jakarta.validation.constraints.Min(1)
     @jakarta.validation.constraints.Max(500)
     private int batchSize = 100;

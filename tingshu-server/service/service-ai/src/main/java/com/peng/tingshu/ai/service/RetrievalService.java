@@ -24,6 +24,8 @@ public class RetrievalService {
     private final QdrantClient qdrantClient;
     private final ChatClient chatClient;
     private final KnowledgeBaseService knowledgeBaseService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.peng.tingshu.ai.client.LocalEmbeddingClient localEmbeddingClient;
 
     public RetrievalService(AiProperties properties,
                             SiliconFlowClient siliconFlowClient,
@@ -125,15 +127,50 @@ public class RetrievalService {
     }
 
     private QueryResult<List<SiliconFlowClient.ChunkCandidate>> vectorRecall(String question, int limit, Long trackId) {
+        List<List<SiliconFlowClient.ChunkCandidate>> branches = new ArrayList<>();
+        QueryOutcome failure = QueryOutcome.CONFIGURATION_MISSING;
+        if (localEmbeddingClient != null && localEmbeddingClient.isConfigured() && qdrantClient.isLocalAvailable()) {
+            try {
+                var embedded = localEmbeddingClient.embedQuery(question);
+                if (!embedded.isEmpty()) {
+                    var local = recallVector(embedded.get(0), qdrantClient.local(), limit, trackId);
+                    branches.add(local.value());
+                    failure = local.outcome();
+                } else failure = QueryOutcome.DEPENDENCY_UNAVAILABLE;
+            } catch (RuntimeException unavailable) {
+                QueryOutcome.checkCancellation();
+                failure = QueryOutcome.DEPENDENCY_UNAVAILABLE;
+                log.warn("本地向量空间暂不可用，保留其他召回分支");
+            }
+        }
+        var remote = remoteVectorRecall(question, limit, trackId);
+        branches.add(remote.value());
+        var combined = fuse(branches, limit).stream().map(SiliconFlowClient.ScoredChunk::getCandidate).toList();
+        return new QueryResult<>(combined, combined.isEmpty()
+                ? remote.outcome() == QueryOutcome.CONFIGURATION_MISSING ? failure : remote.outcome()
+                : QueryOutcome.MATCH);
+    }
+
+    private QueryResult<List<SiliconFlowClient.ChunkCandidate>> remoteVectorRecall(String question, int limit, Long trackId) {
         if (!siliconFlowClient.isEmbeddingConfigured() || !qdrantClient.isAvailable()) {
             return new QueryResult<>(List.of(), QueryOutcome.CONFIGURATION_MISSING);
         }
         try {
             float[] vector = siliconFlowClient.embedOne(question);
             if (vector == null) return new QueryResult<>(List.of(), QueryOutcome.DEPENDENCY_UNAVAILABLE);
+            return recallVector(vector, qdrantClient, limit, trackId);
+        } catch (RuntimeException failure) {
+            QueryOutcome.checkCancellation();
+            log.warn("远程向量空间暂不可用，保留其他召回分支");
+            return new QueryResult<>(List.of(), QueryOutcome.DEPENDENCY_UNAVAILABLE);
+        }
+    }
+
+    private QueryResult<List<SiliconFlowClient.ChunkCandidate>> recallVector(float[] vector, QdrantClient client, int limit, Long trackId) {
+        try {
             List<SiliconFlowClient.ChunkCandidate> candidates = new ArrayList<>();
             for (int page = 0; page < 2 && candidates.size() < limit; page++) {
-                var hits = qdrantClient.search(vector, limit, trackId, page * limit);
+                var hits = client.search(vector, limit, trackId, page * limit);
                 try {
                     candidates.addAll(knowledgeBaseService.vectorCandidates(hits));
                 } catch (RuntimeException failure) {

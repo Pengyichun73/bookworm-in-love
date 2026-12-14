@@ -32,12 +32,16 @@ public class KnowledgeScanService {
     }
 
     public void scan(String kind) {
+        scan(kind, config.getPagesPerRun());
+    }
+
+    public void scan(String kind, int pages) {
         String token = UUID.randomUUID().toString();
         jdbc.update("INSERT IGNORE INTO ai_kb_scan_cursor(source_kind) VALUES (?)", kind);
         if (jdbc.update("UPDATE ai_kb_scan_cursor SET lease_token=?,lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE source_kind=? AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP(6))", token, config.getLeaseSeconds(), kind) != 1) return;
         try {
             int limit = Math.min("transcript".equals(kind) || "track".equals(kind) ? 100 : 500, Math.max(1, config.getBatchSize()));
-            for (int pageNo = 0; pageNo < Math.min(100, Math.max(1, config.getPagesPerRun())); pageNo++) {
+            for (int pageNo = 0; pageNo < Math.min(100, Math.max(1, pages)); pageNo++) {
                 Map<String, Object> cursor = jdbc.queryForMap("SELECT DATE_FORMAT(cursor_time,'%Y-%m-%d %H:%i:%s.%f') AS after_time,cursor_id,DATE_FORMAT(upper_time,'%Y-%m-%d %H:%i:%s.%f') AS upper_time FROM ai_kb_scan_cursor WHERE source_kind=? AND lease_token=?", kind, token);
                 cursor.put("source_kind", kind);
                 KnowledgeSourcePage page = "faq".equals(kind) ? faqPage(cursor, limit) : albumPage(cursor, limit);

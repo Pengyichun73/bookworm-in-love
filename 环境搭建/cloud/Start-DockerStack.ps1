@@ -18,6 +18,13 @@ $null = Get-BookwormSshOptions -Connection $connection
 $oldSecret = $env:TURNSTILE_SECRET
 $oldHosts = $env:TURNSTILE_HOSTNAMES
 try {
+    $localEmbedding = Join-Path $private 'docker-stack/local-embedding.json'
+    if (Test-Path -LiteralPath $localEmbedding) {
+        $localConfig = Get-Content -LiteralPath $localEmbedding -Raw | ConvertFrom-Json
+        if ($localConfig.'ai.embedding.local-enabled' -eq $true) {
+            & (Join-Path $root 'tools/local-embedding/Start-Service.ps1')
+        }
+    }
     . (Join-Path $PSScriptRoot 'Use-TurnstileEnvironment.ps1') -AllowedHostnames @('listen.takagihub.online', 'localhost', '127.0.0.1')
     python (Join-Path $PSScriptRoot 'Prepare-DockerStack.py')
     if ($LASTEXITCODE -ne 0) { throw '私有 Docker 配置生成失败。' }
@@ -27,6 +34,30 @@ try {
     if ($Build) {
         & docker @arguments build
         if ($LASTEXITCODE -ne 0) { throw '应用镜像构建失败，未启动新版本。' }
+    } else {
+        $services = (Get-Content -LiteralPath (Join-Path $private 'docker-stack/compose.json') -Raw | ConvertFrom-Json).services
+        $shared = @($services.PSObject.Properties | Where-Object { $_.Value.network_mode -eq 'service:ssh-tunnel' } | ForEach-Object { $_.Name })
+        $running = @(& docker @arguments ps --status running --services)
+        if ($LASTEXITCODE -ne 0) { throw '无法读取本项目容器运行状态。' }
+        $dependents = @($shared | Where-Object { $_ -in $running })
+        if ($dependents.Count -gt 0) {
+            $staleNetwork = 'ssh-tunnel' -notin $running
+            if (-not $staleNetwork) {
+                $tunnelNet = & docker @arguments exec -T ssh-tunnel readlink /proc/self/ns/net
+                if ($LASTEXITCODE -ne 0 -or -not $tunnelNet) { throw '无法确认 SSH 隧道网络。' }
+                foreach ($dependent in $dependents) {
+                    if ($dependent -eq 'cloudflared') { continue }
+                    $serviceNet = & docker @arguments exec -T $dependent readlink /proc/self/ns/net
+                    if ($LASTEXITCODE -ne 0 -or -not $serviceNet) { throw "无法确认 $dependent 的网络。" }
+                    if ($serviceNet -ne $tunnelNet) { $staleNetwork = $true; break }
+                }
+            }
+            if ($staleNetwork) {
+                Write-Output 'SSH 隧道已停止或共享网络失效，正在让依赖服务按启动顺序重新加入隧道网络。'
+                & docker @arguments stop @dependents
+                if ($LASTEXITCODE -ne 0) { throw '未能停止使用旧隧道网络的服务。' }
+            }
+        }
     }
     $upArguments = @('up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '360')
     if ($Build) { $upArguments += '--force-recreate' }

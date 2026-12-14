@@ -31,6 +31,8 @@ def main():
     if not any(line.split()[0] == alias for line in known_hosts.read_text(encoding='utf-8').splitlines() if line.strip() and not line.startswith('#')):
         raise RuntimeError('Trusted SSH alias missing; run existing SSH configuration preparation first')
     OUTPUT.mkdir(parents=True, exist_ok=True)
+    previous_path = OUTPUT / 'compose.json'
+    previous_services = json.loads(previous_path.read_text(encoding='utf-8-sig')).get('services', {}) if previous_path.is_file() else {}
     common = {'restart': 'no', 'logging': {'driver': 'json-file', 'options': {'max-size': '10m', 'max-file': '3'}}}
     def build(file, **arguments):
         return {'context': str(ROOT), 'dockerfile': '环境搭建/cloud/docker/' + file, 'args': arguments}
@@ -55,18 +57,41 @@ def main():
                 features = json.loads(feature_path.read_text(encoding='utf-8-sig'))
                 if isinstance(features.get('listening.statistics.enabled'), bool):
                     config['listening.statistics.enabled'] = features['listening.statistics.enabled']
+        if name == 'service-ai':
+            local_path = OUTPUT / 'local-embedding.json'
+            if local_path.is_file():
+                local = json.loads(local_path.read_text(encoding='utf-8-sig'))
+                for key in ['local-enabled', 'local-base-url', 'local-model', 'local-api-key', 'local-collection', 'local-threshold']:
+                    name_key = 'ai.embedding.' + key
+                    if name_key in local:
+                        config[name_key] = local[name_key]
+            feature_path = OUTPUT / 'features.json'
+            if feature_path.is_file():
+                features = json.loads(feature_path.read_text(encoding='utf-8-sig'))
+                for key in ['ai.ingestion.enabled', 'ai.ingestion.events-enabled', 'ai.ingestion.local-batch-enabled', 'ai.embedding.local-only']:
+                    if isinstance(features.get(key), bool):
+                        config[key] = features[key]
+                scope = features.get('ai.ingestion.local-batch-source-kind', 'all')
+                if scope not in ('all', 'transcript'):
+                    raise ValueError('Invalid local GPU backfill source kind')
+                config['ai.ingestion.local-batch-source-kind'] = scope
         path = OUTPUT / (name + '.properties')
         path.write_text('\n'.join(key + '=' + property_value(value) for key, value in config.items()) + '\n', encoding='ascii')
         environment = {'TRACE_LOG_DIR': '/app/logs'}
+        previous_environment = previous_services.get(name, {}).get('environment', {})
         for key in ['VOD_SECRET_ID', 'VOD_SECRET_KEY', 'SILICONFLOW_API_KEY', 'AI_CHAT_API_KEY', 'TURNSTILE_SECRET']:
             if os.environ.get(key):
                 environment[key] = os.environ[key]
+            elif previous_environment.get(key):
+                environment[key] = previous_environment[key]
         if os.environ.get('TURNSTILE_HOSTNAMES'):
             environment['TURNSTILE_HOSTNAMES'] = os.environ['TURNSTILE_HOSTNAMES']
         if name == 'service-ai':
             for key in ['AI_OPS_KEY', 'AI_PROVIDER_PROXY_HOST', 'AI_PROVIDER_PROXY_PORT']:
                 if os.environ.get(key):
                     environment[key] = os.environ[key]
+                elif previous_environment.get(key):
+                    environment[key] = previous_environment[key]
         module = name if name == 'server-gateway' else 'service/' + name
         artifact = OUTPUT / 'artifacts' / name
         artifact.mkdir(parents=True, exist_ok=True)

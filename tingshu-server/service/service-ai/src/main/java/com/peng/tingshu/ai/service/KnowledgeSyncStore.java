@@ -98,7 +98,7 @@ public class KnowledgeSyncStore {
     public Map<String, Object> claim(boolean allowEmbedding, String kind, Long sourceId) {
         return transactions.execute(status -> {
             jdbc.update("UPDATE ai_kb_revision SET state=IF(attempts>=?,'dead','pending'),last_error='lease_expired' WHERE state='working' AND lease_until<CURRENT_TIMESTAMP(6)", config.getMaxAttempts());
-            List<Map<String, Object>> rows = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? OR r.withdrawn=1) AND (? IS NULL OR r.source_kind=?) AND (? IS NULL OR r.source_id=?) ORDER BY r.retry_at,r.id LIMIT 1 FOR UPDATE SKIP LOCKED", config.getMaxAttempts(), allowEmbedding, kind, kind, sourceId, sourceId);
+            List<Map<String, Object>> rows = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? OR r.withdrawn=1) AND (? IS NULL OR r.source_kind=?) AND (? IS NULL OR r.source_id=?) ORDER BY CASE WHEN r.source_kind='faq' THEN 0 ELSE 1 END, r.id DESC LIMIT 1 FOR UPDATE SKIP LOCKED", config.getMaxAttempts(), allowEmbedding, kind, kind, sourceId, sourceId);
             if (rows.isEmpty()) return null;
             Map<String, Object> row = rows.get(0);
             String token = UUID.randomUUID().toString();
@@ -112,6 +112,44 @@ public class KnowledgeSyncStore {
         if (jdbc.update("UPDATE ai_kb_revision SET lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE id=? AND state='working' AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)", config.getLeaseSeconds(), job.get("id"), job.get("lease_token")) != 1) {
             throw new IllegalStateException("Knowledge lease lost");
         }
+    }
+
+    public List<Map<String, Object>> claimLocalBatch(int limit) {
+        return claimLocalBatch(limit, null);
+    }
+
+    public List<Map<String, Object>> claimLocalBatch(int limit, String kind) {
+        if (kind != null && !List.of("faq", "album", "track", "transcript").contains(kind)) {
+            throw new IllegalArgumentException("Invalid batch source kind");
+        }
+        return transactions.execute(status -> {
+            jdbc.update("UPDATE ai_kb_revision SET state=IF(attempts>=?,'dead','pending'),last_error='lease_expired' WHERE state='working' AND lease_until<CURRENT_TIMESTAMP(6) AND (? IS NULL OR source_kind=?)", config.getMaxAttempts(), kind, kind);
+            var jobs = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? IS NULL OR r.source_kind=?) ORDER BY r.withdrawn,CASE WHEN r.source_kind='faq' THEN 0 ELSE 1 END,r.id DESC LIMIT ? FOR UPDATE SKIP LOCKED", config.getMaxAttempts(), kind, kind, Math.min(16, Math.max(1, limit)));
+            if (jobs.isEmpty()) return jobs;
+            String token = UUID.randomUUID().toString();
+            var arguments = new java.util.ArrayList<Object>();
+            arguments.add(token);
+            arguments.add(config.getLeaseSeconds());
+            for (var job : jobs) {
+                arguments.add(job.get("id"));
+                job.put("lease_token", token);
+            }
+            String ids = String.join(",", java.util.Collections.nCopies(jobs.size(), "?"));
+            int changed = jdbc.update("UPDATE ai_kb_revision SET state='working',attempts=attempts+1,lease_token=?,lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE state='pending' AND id IN (" + ids + ")", arguments.toArray());
+            if (changed != jobs.size()) throw new IllegalStateException("Batch claim lost");
+            return jobs;
+        });
+    }
+
+    public void renewBatch(List<Map<String, Object>> jobs) {
+        if (jobs.isEmpty()) return;
+        var arguments = new java.util.ArrayList<Object>();
+        arguments.add(config.getLeaseSeconds());
+        arguments.add(jobs.get(0).get("lease_token"));
+        for (var job : jobs) arguments.add(job.get("id"));
+        String ids = String.join(",", java.util.Collections.nCopies(jobs.size(), "?"));
+        int changed = jdbc.update("UPDATE ai_kb_revision SET lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE state='working' AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6) AND id IN (" + ids + ")", arguments.toArray());
+        if (changed != jobs.size()) throw new IllegalStateException("Batch lease lost");
     }
 
     public List<Map<String, Object>> chunks(Object revision) {

@@ -26,9 +26,30 @@ public class QdrantClient {
     private final AiProperties properties;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private volatile boolean collectionReady;
+    private volatile QdrantClient localClient;
 
     public QdrantClient(AiProperties properties) {
         this.properties = properties;
+    }
+
+    public boolean isLocalAvailable() {
+        return isAvailable() && properties.isLocalEmbeddingConfigured();
+    }
+
+    public synchronized QdrantClient local() {
+        if (!isLocalAvailable()) throw new IllegalStateException("Local vector space is not configured");
+        if (localClient == null) {
+            AiProperties localProperties = new AiProperties();
+            var target = localProperties.getQdrant();
+            var source = properties.getQdrant();
+            target.setBaseUrl(source.getBaseUrl());
+            target.setApiKey(source.getApiKey());
+            target.setTimeoutSeconds(source.getTimeoutSeconds());
+            target.setVectorSize(properties.getEmbedding().getDimensions());
+            target.setCollection(properties.getEmbedding().getLocalCollection());
+            localClient = new QdrantClient(localProperties);
+        }
+        return localClient;
     }
 
     public boolean isAvailable() {
@@ -70,6 +91,35 @@ public class QdrantClient {
 
     public void deleteRevision(long revision) {
         delete(Map.of("must", List.of(match("pipeline", PIPELINE), match("revisionId", revision))));
+        if (isLocalAvailable()) local().deleteRevision(revision);
+    }
+
+    public long countRevision(long revision) {
+        ensureCollection();
+        JSONObject result = checked(send("POST", "/points/count", JSON.toJSONString(Map.of(
+                "exact", true, "filter", Map.of("must", List.of(match("pipeline", PIPELINE), match("revisionId", revision)))))));
+        return result.getJSONObject("result").getLongValue("count");
+    }
+
+    public void upsertBatch(List<Map<String, Object>> points) {
+        if (points.isEmpty()) return;
+        if (points.size() > 32) throw new IllegalArgumentException("Vector batch too large");
+        ensureCollection();
+        requireCompleted(checked(send("PUT", "/points?wait=true", JSON.toJSONString(Map.of("points", points)))));
+        var ids = points.stream().map(point -> point.get("id")).toList();
+        JSONObject response = checked(send("POST", "/points", JSON.toJSONString(Map.of("ids", ids, "with_payload", true, "with_vector", false))));
+        JSONArray returned = response.getJSONArray("result");
+        if (returned == null || returned.size() != points.size()) throw new IllegalStateException("Batch vector readback incomplete");
+        Map<String, JSONObject> actual = new java.util.HashMap<>();
+        for (int index = 0; index < returned.size(); index++) {
+            JSONObject point = returned.getJSONObject(index);
+            actual.put(point.getString("id"), point.getJSONObject("payload"));
+        }
+        for (var point : points) {
+            JSONObject expected = JSON.parseObject(JSON.toJSONString(point.get("payload")));
+            JSONObject payload = actual.get(String.valueOf(point.get("id")));
+            if (payload == null || !expected.equals(payload)) throw new IllegalStateException("Batch vector payload mismatch");
+        }
     }
 
     public void deleteLegacyDocument(long documentId) {

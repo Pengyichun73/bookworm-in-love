@@ -2,6 +2,10 @@ server:
   port: 8591
 
 spring:
+  task:
+    scheduling:
+      pool:
+        size: 4
   datasource:
     type: com.zaxxer.hikari.HikariDataSource
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -73,6 +77,12 @@ ai:
     timeout-seconds: 30
     max-tokens: 800
   embedding:
+    local-base-url: ${AI_LOCAL_EMBEDDING_BASE_URL:}
+    local-model: ${AI_LOCAL_EMBEDDING_MODEL:}
+    local-api-key: ${AI_LOCAL_EMBEDDING_API_KEY:}
+    local-enabled: ${AI_LOCAL_EMBEDDING_ENABLED:false}
+    local-collection: ${AI_LOCAL_EMBEDDING_COLLECTION:bookworm_bge_large_zh_v15}
+    local-threshold: ${AI_LOCAL_EMBEDDING_THRESHOLD:300}
     base-url: ${SILICONFLOW_BASE_URL:https://api.siliconflow.cn/v1}
     model: ${SILICONFLOW_EMBEDDING_MODEL:Qwen/Qwen3-Embedding-0.6B}
     api-key: ${SILICONFLOW_API_KEY:}

@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.peng.tingshu.ai.client.QdrantClient;
 import com.peng.tingshu.ai.client.SiliconFlowClient;
+import com.peng.tingshu.ai.client.LocalEmbeddingClient;
 import com.peng.tingshu.ai.config.AiProperties;
 import com.peng.tingshu.ai.config.KnowledgeSyncProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,16 +17,19 @@ public class KnowledgeIndexWorker {
     private final KnowledgeSyncStore store;
     private final JdbcTemplate jdbc;
     private final SiliconFlowClient silicon;
+    private final LocalEmbeddingClient localEmbed;
     private final QdrantClient qdrant;
     private final AiProperties ai;
     private final KnowledgeSyncProperties config;
     private final AiKnowledgeMetrics metrics;
 
     public KnowledgeIndexWorker(KnowledgeSyncStore store, SiliconFlowClient silicon, QdrantClient qdrant,
-                                 AiProperties ai, KnowledgeSyncProperties config, AiKnowledgeMetrics metrics) {
+                                 AiProperties ai, KnowledgeSyncProperties config, AiKnowledgeMetrics metrics,
+                                 LocalEmbeddingClient localEmbed) {
         this.store = store;
         this.jdbc = store.jdbc();
         this.silicon = silicon;
+        this.localEmbed = localEmbed;
         this.qdrant = qdrant;
         this.ai = ai;
         this.config = config;
@@ -33,7 +37,7 @@ public class KnowledgeIndexWorker {
     }
 
     public void process() {
-        boolean allowEmbedding = silicon.isEmbeddingConfigured() && qdrant.isAvailable();
+        boolean allowEmbedding = (silicon.isEmbeddingConfigured() || localEmbed.isConfigured()) && qdrant.isAvailable();
         for (int index = 0; index < Math.min(20, Math.max(1, config.getJobsPerRun())); index++) {
             Map<String, Object> job = store.claim(allowEmbedding);
             if (job == null) return;
@@ -41,22 +45,130 @@ public class KnowledgeIndexWorker {
         }
     }
 
+    public Map<String, Object> processLocalOne() {
+        if (!ai.getEmbedding().isLocalOnly() || !localEmbed.isConfigured()) {
+            throw new IllegalStateException("Local-only embedding must be configured");
+        }
+        var eligible = jdbc.queryForList("SELECT r.source_kind,r.source_id FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.withdrawn=0 AND s.withdrawn=0 AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? ORDER BY r.id DESC LIMIT 1", config.getMaxAttempts());
+        Map<String, Object> job = eligible.isEmpty() ? store.claim(true)
+                : store.claim(true, (String) eligible.get(0).get("source_kind"), ((Number) eligible.get(0).get("source_id")).longValue());
+        if (job == null) return Map.of();
+        process(job);
+        var state = jdbc.queryForMap("SELECT state,last_error FROM ai_kb_revision WHERE id=?", job.get("id"));
+        if (!List.of("active", "withdrawn").contains(state.get("state"))) {
+            throw new IllegalStateException("Local batch revision did not activate: " + job.get("id"));
+        }
+        int chunks = store.chunks(job.get("id")).size();
+        if ("active".equals(state.get("state")) && qdrant.local().countRevision(((Number) job.get("id")).longValue()) != chunks) {
+            throw new IllegalStateException("Local Qdrant point count mismatch: " + job.get("id"));
+        }
+        return Map.of("revisionId", job.get("id"), "kind", job.get("source_kind"),
+                "sourceId", job.get("source_id"), "state", state.get("state"),
+                "chunks", chunks);
+    }
+
     public boolean processSource(String kind, long id) {
         if (!List.of("faq", "album", "track", "transcript").contains(kind) || id <= 0) throw new IllegalArgumentException("Invalid source");
-        Map<String, Object> job = store.claim(silicon.isEmbeddingConfigured() && qdrant.isAvailable(), kind, id);
+        Map<String, Object> job = store.claim((silicon.isEmbeddingConfigured() || localEmbed.isConfigured()) && qdrant.isAvailable(), kind, id);
         if (job == null) return false;
         process(job);
         return true;
     }
 
+    public List<Map<String, Object>> processLocalBatch() {
+        return processLocalBatch(null);
+    }
+
+    public List<Map<String, Object>> processLocalBatch(String kind) {
+        if (!ai.getEmbedding().isLocalOnly() || !localEmbed.isConfigured()) {
+            throw new IllegalStateException("Local-only embedding must be configured");
+        }
+        var jobs = store.claimLocalBatch(16, kind);
+        if (jobs.isEmpty()) return List.of();
+        List<Map<String, Object>> receipts = new ArrayList<>();
+        try {
+            String ids = String.join(",", Collections.nCopies(jobs.size(), "?"));
+            var chunks = jdbc.queryForList("SELECT * FROM ai_kb_revision_chunk WHERE revision_id IN (" + ids + ") ORDER BY revision_id,chunk_no", jobs.stream().map(job -> job.get("id")).toArray());
+            Map<Object, Map<String, Object>> owners = new HashMap<>();
+            for (var job : jobs) {
+                if (!store.embeddingKey().equals(job.get("embedding_key"))) throw new IllegalStateException("Embedding configuration changed; rescan required");
+                owners.put(job.get("id"), job);
+            }
+            Map<Object, Long> counts = new HashMap<>();
+            for (var chunk : chunks) counts.merge(chunk.get("revision_id"), 1L, Long::sum);
+            String space = localEmbeddingKey();
+            for (int from = 0; from < chunks.size(); from += 32) {
+                store.renewBatch(jobs);
+                var page = chunks.subList(from, Math.min(chunks.size(), from + 32));
+                Map<String, String> hashes = new LinkedHashMap<>();
+                for (var chunk : page) hashes.put((String) chunk.get("content_hash"), (String) chunk.get("content"));
+                var keys = hashes.keySet().stream().map(hash -> KnowledgeText.hash(space + hash)).toList();
+                var cached = jdbc.queryForList("SELECT cache_key,vector_json FROM ai_kb_vector_cache WHERE cache_key IN (" + String.join(",", Collections.nCopies(keys.size(), "?")) + ")", keys.toArray());
+                Map<String, float[]> byKey = new HashMap<>();
+                for (var row : cached) byKey.put((String) row.get("cache_key"), JSON.parseObject((String) row.get("vector_json"), float[].class));
+                var missing = hashes.keySet().stream().filter(hash -> !byKey.containsKey(KnowledgeText.hash(space + hash))).toList();
+                if (!missing.isEmpty()) {
+                    var encoded = localEmbed.embed(missing.stream().map(hashes::get).toList());
+                    if (encoded.size() != missing.size()) throw new IllegalStateException("Local GPU unavailable; remote prohibited");
+                    List<Object[]> writes = new ArrayList<>();
+                    for (int index = 0; index < missing.size(); index++) {
+                        float[] vector = encoded.get(index);
+                        validateLocalVector(vector);
+                        String key = KnowledgeText.hash(space + missing.get(index));
+                        byKey.put(key, vector);
+                        writes.add(new Object[]{key, JSON.toJSONString(vector)});
+                    }
+                    List<Object> values = new ArrayList<>();
+                    for (Object[] write : writes) Collections.addAll(values, write);
+                    jdbc.update("INSERT IGNORE INTO ai_kb_vector_cache(cache_key,vector_json) VALUES "
+                            + String.join(",", Collections.nCopies(writes.size(), "(?,?)")), values.toArray());
+                }
+                store.renewBatch(jobs);
+                List<Map<String, Object>> points = new ArrayList<>();
+                for (var chunk : page) {
+                    var job = owners.get(chunk.get("revision_id"));
+                    float[] vector = byKey.get(KnowledgeText.hash(space + chunk.get("content_hash")));
+                    validateLocalVector(vector);
+                    var payload = Map.of("pipeline", QdrantClient.PIPELINE, "revisionId", job.get("id"),
+                            "chunkId", chunk.get("id"), "sourceKind", job.get("source_kind"),
+                            "sourceId", job.get("source_id"), "embeddingSpace", space);
+                    points.add(Map.of("id", chunk.get("point_id"), "vector", vector, "payload", payload));
+                }
+                qdrant.local().upsertBatch(points);
+                metrics.add("embedding.local_chunks", page.size());
+            }
+            store.renewBatch(jobs);
+            for (var job : jobs) {
+                if (store.activate(job)) {
+                    receipts.add(Map.of("revisionId", job.get("id"), "kind", job.get("source_kind"),
+                            "sourceId", job.get("source_id"), "state", ((Number) job.get("withdrawn")).intValue() == 1 ? "withdrawn" : "active",
+                            "chunks", counts.getOrDefault(job.get("id"), 0L)));
+                    metrics.add("sync.activated", 1);
+                }
+            }
+        } catch (Exception failure) {
+            for (var job : jobs) store.fail(job, failure);
+            metrics.add("sync.failed_attempts", jobs.size());
+            throw failure;
+        }
+        return receipts;
+    }
+
+    private void validateLocalVector(float[] vector) {
+        if (vector == null || vector.length != ai.getEmbedding().getDimensions()) throw new IllegalStateException("Invalid local vector");
+        for (float value : vector) if (!Float.isFinite(value)) throw new IllegalStateException("Non-finite local vector");
+    }
+
     private void process(Map<String, Object> job) {
             try {
                 List<Map<String, Object>> chunks = store.chunks(job.get("id"));
+                boolean useLocal = shouldUseLocal();
                 int batch = Math.min(64, Math.max(1, ai.getEmbedding().getBatchSize()));
                 for (int from = 0; from < chunks.size(); from += batch) {
                     store.renew(job);
                     List<Map<String, Object>> page = chunks.subList(from, Math.min(chunks.size(), from + batch));
-                    Map<String, float[]> vectors = vectors(page, (String) job.get("embedding_key"));
+                    VectorBatch result = vectors(page, (String) job.get("embedding_key"), useLocal);
+                    QdrantClient target = result.local() ? qdrant.local() : qdrant;
                     for (var chunk : page) {
                         store.renew(job);
                         JSONObject payload = new JSONObject();
@@ -64,8 +176,10 @@ public class KnowledgeIndexWorker {
                         payload.put("chunkId", chunk.get("id"));
                         payload.put("sourceKind", job.get("source_kind"));
                         payload.put("sourceId", job.get("source_id"));
-                        qdrant.upsert((String) chunk.get("point_id"), vectors.get(chunk.get("content_hash")), payload);
+                        payload.put("embeddingSpace", result.local() ? localEmbeddingKey() : job.get("embedding_key"));
+                        target.upsert((String) chunk.get("point_id"), result.vectors().get(chunk.get("content_hash")), payload);
                     }
+                    metrics.add(result.local() ? "embedding.local_chunks" : "embedding.remote_chunks", page.size());
                 }
                 if (store.activate(job)) {
                     metrics.add("sync.activated", 1);
@@ -76,13 +190,15 @@ public class KnowledgeIndexWorker {
             }
     }
 
-    private Map<String, float[]> vectors(List<Map<String, Object>> chunks, String embeddingKey) {
+    private VectorBatch vectors(List<Map<String, Object>> chunks, String embeddingKey, boolean useLocal) {
+        if (ai.getEmbedding().isLocalOnly() && !useLocal) throw new IllegalStateException("Remote embedding prohibited in local-only mode");
         if (!store.embeddingKey().equals(embeddingKey)) throw new IllegalStateException("Embedding configuration changed; rescan required");
+        String cacheSpace = useLocal ? localEmbeddingKey() : embeddingKey;
         Map<String, float[]> vectors = new HashMap<>();
         Map<String, Map<String, Object>> missing = new LinkedHashMap<>();
         for (var chunk : chunks) {
             String hash = (String) chunk.get("content_hash");
-            String key = KnowledgeText.hash(embeddingKey + hash);
+            String key = KnowledgeText.hash(cacheSpace + hash);
             List<String> cached = jdbc.queryForList("SELECT vector_json FROM ai_kb_vector_cache WHERE cache_key=?", String.class, key);
             if (!cached.isEmpty()) {
                 vectors.put(hash, JSON.parseObject(cached.get(0), float[].class));
@@ -91,17 +207,57 @@ public class KnowledgeIndexWorker {
         }
         if (!missing.isEmpty()) {
             List<Map<String, Object>> rows = new ArrayList<>(missing.values());
-            List<float[]> embedded = silicon.embed(rows.stream().map(chunk -> (String) chunk.get("content")).toList());
+            List<String> contents = rows.stream().map(c -> (String) c.get("content")).toList();
+            List<float[]> embedded = useLocal
+                    ? localEmbed.embed(contents)
+                    : silicon.embed(contents);
+            if (useLocal && embedded.size() != rows.size()) {
+                if (ai.getEmbedding().isLocalOnly()) throw new IllegalStateException("Local-only embedding unavailable; remote fallback prohibited");
+                metrics.add("embedding.local_fallback", 1);
+                return vectors(chunks, embeddingKey, false);
+            }
             if (embedded.size() != rows.size()) throw new IllegalStateException("Embedding batch incomplete");
             for (int index = 0; index < rows.size(); index++) {
                 float[] vector = embedded.get(index);
                 if (vector == null || vector.length != ai.getEmbedding().getDimensions()) throw new IllegalStateException("Invalid embedding vector");
                 String hash = (String) rows.get(index).get("content_hash");
-                jdbc.update("INSERT IGNORE INTO ai_kb_vector_cache(cache_key,vector_json) VALUES (?,?)", KnowledgeText.hash(embeddingKey + hash), JSON.toJSONString(vector));
+                jdbc.update("INSERT IGNORE INTO ai_kb_vector_cache(cache_key,vector_json) VALUES (?,?)", KnowledgeText.hash(cacheSpace + hash), JSON.toJSONString(vector));
                 vectors.put(hash, vector);
             }
         }
-        return vectors;
+        return new VectorBatch(vectors, useLocal);
+    }
+
+    private String localEmbeddingKey() {
+        return KnowledgeText.hash("local|" + ai.getEmbedding().getLocalModel() + "|" + ai.getEmbedding().getDimensions()
+                + "|cls-normalized-fp32-512-v1");
+    }
+
+    private record VectorBatch(Map<String, float[]> vectors, boolean local) {}
+
+    private boolean shouldUseLocal() {
+        if (ai.getEmbedding().isLocalOnly()) {
+            if (!localEmbed.isConfigured()) throw new IllegalStateException("Local-only embedding unavailable");
+            return true;
+        }
+        if (!ai.isLocalEmbeddingConfigured()) return false;
+        return pendingEmbeddingCount() > Math.max(0, ai.getEmbedding().getLocalThreshold());
+    }
+
+    private long pendingEmbeddingCount() {
+        Long pending = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision = r.id WHERE r.state IN ('pending','working') AND r.withdrawn=0 AND s.withdrawn=0",
+                Long.class);
+        return pending == null ? 0 : pending;
+    }
+
+    public Map<String, Object> embeddingRouting() {
+        long pending = pendingEmbeddingCount();
+        int threshold = Math.max(0, ai.getEmbedding().getLocalThreshold());
+        return Map.of("pendingEmbeddingJobs", pending, "threshold", threshold,
+                "localConfigured", ai.isLocalEmbeddingConfigured(), "workerEnabled", config.isEnabled(),
+                "selected", ai.isLocalEmbeddingConfigured() && pending > threshold ? "local" : "remote",
+                "localCollection", ai.getEmbedding().getLocalCollection());
     }
 
     public void cleanup() {
