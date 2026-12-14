@@ -58,6 +58,10 @@ public final class QueryRoutingPolicyChecks {
         request.setQuestion("这首歌的歌手是谁");
         int before = planner.calls;
         require(router.decide(request, true).intent() == QuestionIntent.SONG && planner.calls == before, "exact performer stays deterministic");
+        request.setQuestion("这首歌的歌手唱功怎么样");
+        before = planner.calls;
+        require(router.decide(request, true).intent() == QuestionIntent.AUDIO_CONTENT && planner.calls == before,
+                "unsupported performance does not become performer identity or invoke planner");
         request.setTrackId(null);
         request.setAnalysisMode(null);
         String title = "目录样本" + java.util.UUID.randomUUID().toString().substring(0, 8);
