@@ -1,7 +1,7 @@
 package com.peng.tingshu.ai.service;
 
 /**
- * 单轮问题的主意图，按声明顺序即为路由优先级（越靠前越精确）。
+ * 后端允许执行的公开查询能力；声明顺序不代表路由优先级。
  */
 public enum QuestionIntent {
     /** 公开曲库：歌名署名、歌词出处、歌手曲目数。 */

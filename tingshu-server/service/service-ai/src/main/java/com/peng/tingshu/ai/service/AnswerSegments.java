@@ -1,6 +1,7 @@
 package com.peng.tingshu.ai.service;
 
 import java.util.function.Consumer;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 public final class AnswerSegments implements Consumer<String> {
@@ -8,13 +9,20 @@ public final class AnswerSegments implements Consumer<String> {
     private final String evidence;
     private final Consumer<String> output;
     private final Runnable validateSource;
+    private final Map<String, String> references;
     private final StringBuilder pending = new StringBuilder();
     private final StringBuilder answer = new StringBuilder();
+    private boolean supportedStatement;
 
     public AnswerSegments(String evidence, Consumer<String> output, Runnable validateSource) {
+        this(evidence, output, validateSource, Map.of());
+    }
+
+    public AnswerSegments(String evidence, Consumer<String> output, Runnable validateSource, Map<String, String> references) {
         this.evidence = evidence;
         this.output = output;
         this.validateSource = validateSource;
+        this.references = Map.copyOf(references);
     }
 
     @Override
@@ -32,14 +40,29 @@ public final class AnswerSegments implements Consumer<String> {
 
     private int boundary() {
         for (int index = 0; index < pending.length(); index++) {
-            if ("。！？\n!?".indexOf(pending.charAt(index)) >= 0) return index;
+            if ((references.isEmpty() ? "。！？\n!?" : "\n").indexOf(pending.charAt(index)) >= 0) return index;
         }
         return -1;
     }
 
     private void send(String segment) {
-        requireNumbers(segment, evidence);
+        if (segment.isBlank()) return;
+        String supported = evidence;
+        if (!references.isEmpty()) {
+            var citations = Pattern.compile("【([KB][1-9][0-9]*)】").matcher(segment);
+            StringBuilder selected = new StringBuilder();
+            while (citations.find()) {
+                String source = references.get(citations.group(1));
+                if (source == null) throw new IllegalStateException("Unknown answer reference");
+                selected.append(source).append('\n');
+            }
+            if (selected.isEmpty() && !segment.strip().matches("未查到确切信息[。.!！]?")) throw new IllegalStateException("Missing answer reference");
+            supported = selected.toString();
+            if (!selected.isEmpty()) supportedStatement = true;
+        }
+        requireNumbers(segment.replaceAll("【[KB][0-9]+】", ""), supported);
         validateSource.run();
+        if (!references.isEmpty() && supported.isEmpty()) segment = "这次的资料还不足以确认这个问题。可以补充具体作品名、一个关键词或想核对的片段，我再帮你缩小范围。\n";
         output.accept(segment);
         answer.append(segment);
     }
@@ -48,6 +71,10 @@ public final class AnswerSegments implements Consumer<String> {
         if (!pending.isEmpty()) { send(pending.toString()); pending.setLength(0); }
         validateSource.run();
         return answer.toString();
+    }
+
+    public boolean isAbstention() {
+        return !references.isEmpty() && !supportedStatement;
     }
 
     public static void requireNumbers(String answer, String evidence) {

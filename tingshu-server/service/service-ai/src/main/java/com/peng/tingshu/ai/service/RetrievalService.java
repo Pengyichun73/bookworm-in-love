@@ -44,6 +44,10 @@ public class RetrievalService {
     }
 
     public RetrievalResult retrieve(String question, Long trackId) {
+        return retrieve(question, trackId, true);
+    }
+
+    public RetrievalResult retrieve(String question, Long trackId, boolean allowHyde) {
         AiProperties.Retrieval config = properties.getRetrieval();
         int limit = Math.min(100, Math.max(1, config.getCandidateK()));
         Map<String, QueryOutcome> stages = new LinkedHashMap<>();
@@ -74,7 +78,7 @@ public class RetrievalService {
         }
         Ranking ranking = rank(question, fused);
         stages.put("rerank", ranking.outcome());
-        boolean needHyde = !vectors.isEmpty() && ranking.reranked() && shouldUseHyde(ranking.chunks(), config);
+        boolean needHyde = allowHyde && !vectors.isEmpty() && ranking.reranked() && shouldUseHyde(ranking.chunks(), config);
         boolean hydeUsed = false;
         if (needHyde && chatClient.isConfigured() && config.getHydeMaxCalls() != null && config.getHydeMaxCalls() > 0) {
             String hypothetical = null;

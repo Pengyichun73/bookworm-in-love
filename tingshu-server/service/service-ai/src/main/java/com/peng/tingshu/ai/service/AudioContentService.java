@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 @Service
 @Slf4j
 public class AudioContentService {
-    private static final String ALGORITHM = "extractive-v1";
+    private static final String ALGORITHM = "extractive-v2-literal-evidence";
     static final Pattern BOUNDARY = Pattern.compile("^仅使用结束时间不晚于 ([0-9]{1,9}(?:\\.[0-9]{1,3})?) 秒的已审核字幕；(.+)$", Pattern.DOTALL);
     private static final Pattern TITLE = Pattern.compile("《([^》]+)》");
     private final AssistantFeignClient assistant;
@@ -162,7 +162,9 @@ public class AudioContentService {
             if (!current.eligible() || !fingerprint.equals(KnowledgeText.fingerprint(current.title(), current.content(), true))) {
                 return message(response, "unavailable", "字幕版本、正文或公开资格已变化，本次结果未返回；请核对来源后再查询。");
             }
-            if (selected.isEmpty()) return message(response, "empty", "指定字幕范围内未找到与问题直接匹配的原文；摘录检索不能推断原因、人物身份或未说明的事实，请换一个具体词语。");
+            if (selected.isEmpty()) return message(response, semanticFallback ? "unavailable" : "empty",
+                    semanticFallback ? "字幕来源已核对，但这次语义解释暂未完成，也没有找到足够贴合问题的连续原句。可以补充一个具体意象或选定时间段，我再帮你核对；不会用碰巧相同的词凑答案。"
+                            : "在指定字幕范围内，还没找到足以直接说明这个问题的原句。可以补充一个具体词语或选定片段，我再帮你核对。");
             String scope = endMs != Long.MAX_VALUE ? "仅使用结束时间不晚于 " + endMs / 1000.0 + " 秒的完整字幕句。" : "本次未启用时间上限。";
             String label = "overview".equals(mode) ? "摘录式章节概览：按时间位置选取原句，不是生成式摘要或完整剧情。"
                     : "highlights".equals(mode) ? "候选原文片段：按指定词语匹配并去重，不是热度、精彩度或内容质量评分。"
@@ -350,18 +352,9 @@ public class AudioContentService {
             }
             return chosen.stream().sorted().toList();
         }
-        String words = task.replaceAll("^(原文问答|当前声音问答|精彩片段|高光片段|亮点)[：:]?", "")
-                .replaceAll("请问|当前声音|这段音频|这首歌|当前章节|歌词|字幕|原句|内容|是什么|在哪里|哪里|为什么|怎么|是否|有没有|说了什么|讲了什么|请|告诉我|的|了|吗|呢|什么", " ")
-                .toLowerCase(Locale.ROOT);
-        var tokens = Pattern.compile("[\\p{IsHan}]+|[a-z0-9]+").matcher(words);
-        LinkedHashSet<String> terms = new LinkedHashSet<>();
-        while (tokens.find() && terms.size() < 32) {
-            String token = tokens.group();
-            if (token.length() <= 4) terms.add(token);
-            else for (int index = 0; index < token.length() - 1 && terms.size() < 32; index++) terms.add(token.substring(index, index + 2));
-        }
-        return indices.stream().filter(index -> terms.stream().anyMatch(term -> cues.get(index).text().toLowerCase(Locale.ROOT).contains(term)))
-                .sorted(Comparator.<Integer>comparingLong(index -> terms.stream().filter(term -> cues.get(index).text().toLowerCase(Locale.ROOT).contains(term)).count()).reversed().thenComparingInt(Integer::intValue))
+        List<String> terms = LiteralEvidence.terms(task);
+        return indices.stream().filter(index -> LiteralEvidence.support(cues.get(index).text(), terms) > 0)
+                .sorted(Comparator.<Integer>comparingInt(index -> LiteralEvidence.support(cues.get(index).text(), terms)).reversed().thenComparingInt(Integer::intValue))
                 .limit(3).sorted().toList();
     }
 

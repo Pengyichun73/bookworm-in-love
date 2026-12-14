@@ -43,6 +43,14 @@ public class ChatClient {
     }
 
     public String chat(String systemPrompt, String userPrompt) {
+        return chat(systemPrompt, userPrompt, null);
+    }
+
+    public String plan(String systemPrompt, String userPrompt) {
+        return chat(systemPrompt, userPrompt, 320);
+    }
+
+    private String chat(String systemPrompt, String userPrompt, Integer planningTokens) {
         if (!isConfigured()) {
             return null;
         }
@@ -55,23 +63,32 @@ public class ChatClient {
         JSONObject body = new JSONObject();
         body.put("model", config.getModel());
         body.put("messages", messages);
-        body.put("max_tokens", config.getMaxTokens());
-        body.put("temperature", 0.2);
+        body.put("max_tokens", planningTokens == null ? config.getMaxTokens() : planningTokens);
+        body.put("temperature", planningTokens == null ? 0.2 : 0);
         body.put("stream", false);
 
         metrics.attempted("chat");
         boolean usageRecorded = false;
+        AiExecution execution = AiExecution.current();
+        java.util.concurrent.CompletableFuture<HttpResponse<String>> future = null;
+        Runnable cancellation = null;
         try {
+            int seconds = planningTokens == null ? (config.getTimeoutSeconds() == null ? 30 : config.getTimeoutSeconds()) : 8;
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(config.getBaseUrl() + "/chat/completions"))
-                    .timeout(Duration.ofSeconds(config.getTimeoutSeconds() == null ? 30 : config.getTimeoutSeconds()))
+                    .timeout(Duration.ofSeconds(seconds))
                     .header("Content-Type", "application/json")
                     .header(com.peng.tingshu.common.trace.TraceContext.HEADER, com.peng.tingshu.common.trace.TraceContext.ensureId())
                     .POST(HttpRequest.BodyPublishers.ofString(body.toJSONString(), StandardCharsets.UTF_8));
             if (config.getApiKey() != null && !config.getApiKey().isBlank()) {
                 builder.header("Authorization", "Bearer " + config.getApiKey());
             }
-            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            future = httpClient.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            var pending = future;
+            cancellation = () -> pending.cancel(true);
+            if (execution != null) execution.onCancel(cancellation);
+            HttpResponse<String> response = future.get(seconds, TimeUnit.SECONDS);
+            if (execution != null) execution.check();
             if (response.statusCode() / 100 != 2) {
                 log.warn("模型网关返回异常, status={}", response.statusCode());
                 return null;
@@ -84,15 +101,17 @@ public class ChatClient {
             if (choices == null || choices.isEmpty()) {
                 return null;
             }
+            if (planningTokens != null && !"stop".equals(choices.getJSONObject(0).getString("finish_reason"))) return null;
             JSONObject message = choices.getJSONObject(0).getJSONObject("message");
             return message == null ? null : message.getString("content");
         } catch (Exception e) {
-            AiExecution execution = AiExecution.current();
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             if (execution != null) execution.check();
             log.warn("模型网关调用失败", e);
             return null;
         } finally {
+            if (future != null && !future.isDone()) future.cancel(true);
+            if (execution != null && cancellation != null) execution.removeCancellation(cancellation);
             if (!usageRecorded) metrics.usage("chat", null, null);
         }
     }

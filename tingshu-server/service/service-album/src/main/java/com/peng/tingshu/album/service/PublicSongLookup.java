@@ -16,7 +16,9 @@ public class PublicSongLookup {
               AND t.status='0501' AND a.status='0301'
             """;
     private static final String TRACK_NAME = "COALESCE(NULLIF(t.track_name,''),TRIM(SUBSTRING_INDEX(t.track_title,' — ',1)))";
-    private static final String CREDIT = "CASE WHEN LOCATE(' — ',t.track_title)>0 THEN TRIM(SUBSTRING_INDEX(t.track_title,' — ',-1)) END";
+    private static final String LEGACY_CREDIT = "CASE WHEN LOCATE(' — ',t.track_title)>0 THEN TRIM(SUBSTRING_INDEX(t.track_title,' — ',-1)) END";
+    private static final String CREDIT = "COALESCE((SELECT GROUP_CONCAT(DISTINCT tp.performer_name ORDER BY tp.sort_no,tp.id SEPARATOR ' / ')"
+            + " FROM track_performer tp WHERE tp.track_id=t.id AND tp.is_deleted=0)," + LEGACY_CREDIT + ")";
     private static final String LYRIC_JOIN = """
             JOIN track_transcript_publication p ON p.track_id=t.id
             JOIN track_transcript_revision r ON r.id=p.revision_id AND r.track_id=t.id
@@ -41,8 +43,10 @@ public class PublicSongLookup {
                 filter = " AND t.id=?";
                 value = trackId;
             }
-            case "count" -> filter = " AND t.track_title NOT LIKE '演示片段 %' AND LOCATE(CONCAT('/',REPLACE(?, ' ', ''),'/'),"
-                    + " CONCAT('/',REPLACE(" + CREDIT + ",' ',''),'/'))>0";
+            case "count" -> filter = " AND t.track_title NOT LIKE '演示片段 %' AND ("
+                    + "EXISTS(SELECT 1 FROM track_performer tp WHERE tp.track_id=t.id AND tp.is_deleted=0 AND tp.performer_normalized=LOWER(REPLACE(?,' ','')))"
+                    + " OR (NOT EXISTS(SELECT 1 FROM track_performer tp WHERE tp.track_id=t.id AND tp.is_deleted=0)"
+                    + " AND LOCATE(CONCAT('/',REPLACE(?,' ',''),'/'),CONCAT('/',REPLACE(" + LEGACY_CREDIT + ",' ',''),'/'))>0))";
             case "title" -> filter = " AND (REPLACE(" + TRACK_NAME + ",' ','')=REPLACE(?,' ','')"
                     + " OR REPLACE(SUBSTRING_INDEX(t.track_title,' — ',1),' ','')=REPLACE(?,' ','')"
                     + " OR REPLACE(t.track_title,' ','')=REPLACE(?,' ',''))";
@@ -59,9 +63,21 @@ public class PublicSongLookup {
                 + ",ROW_NUMBER() OVER(PARTITION BY t.track_title ORDER BY t.id" + (lyric ? ",cue.start_ms" : "") + ") occurrence "
                 + PUBLIC + (lyric ? LYRIC_JOIN : "") + VISIBLE + filter;
         String sql = "SELECT m.*,COUNT(*) OVER() total FROM (" + matches + ") m WHERE occurrence=1 ORDER BY id LIMIT 8";
+        Object[] parameters = "title".equals(mode) ? new Object[]{value,value,value}
+                : "count".equals(mode) ? new Object[]{value,value} : new Object[]{value};
+        List<PublicSongMatch> exact = query(sql, parameters);
+        if (!exact.isEmpty() || !"title".equals(mode) || term.strip().length() < 2) return exact;
+        String escaped = term.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        String candidates = "SELECT t.id,t.album_id,t.track_title," + CREDIT + " performer,NULL revision_id,NULL start_ms,NULL end_ms,"
+                + "ROW_NUMBER() OVER(PARTITION BY t.track_title ORDER BY t.id) occurrence " + PUBLIC + VISIBLE
+                + " AND t.track_title NOT LIKE '演示片段 %' AND " + TRACK_NAME + " LIKE ? ESCAPE '!'";
+        return query("SELECT m.*,COUNT(*) OVER() total FROM (" + candidates + ") m WHERE occurrence=1 ORDER BY id LIMIT 8", new Object[]{"%" + escaped + "%"});
+    }
+
+    private List<PublicSongMatch> query(String sql, Object[] parameters) {
         return jdbc.query(sql, (row, index) -> new PublicSongMatch(row.getLong("id"),row.getLong("album_id"),
                 row.getString("track_title"),row.getString("performer"),row.getLong("total"),
                 row.getObject("revision_id",Long.class),row.getObject("start_ms",Long.class),row.getObject("end_ms",Long.class)),
-                "title".equals(mode) ? new Object[]{value,value,value} : new Object[]{value});
+                parameters);
     }
 }

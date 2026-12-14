@@ -35,8 +35,8 @@ public class SongQuestionService {
         var count = COUNT.matcher(question);
         if (count.matches()) return new Query("count", credit(unquote(count.group(1))));
         var title = TITLE.matcher(question);
-        if (title.matches() && (question.contains("有没有") || question.contains("有")
-                || question.contains("这首歌") || question.contains("《") || question.contains("—"))) {
+        if (title.matches() && (question.contains("这首歌") || question.contains("歌曲")
+                || question.contains("《") || question.contains("—"))) {
             String name = unquote(title.group(1));
             int separator = name.indexOf('—');
             if (separator >= 0) name = name.substring(0,separator) + "—" + credit(name.substring(separator + 1));
@@ -51,6 +51,10 @@ public class SongQuestionService {
 
     private static String credit(String value) {
         return value.replace("异世界情绪","ヰ世界情緒").replace("异世界情緒","ヰ世界情緒");
+    }
+
+    private static String normalizedName(String value) {
+        return Normalizer.normalize(value, Normalizer.Form.NFKC).replaceAll("\\s+", "").toLowerCase(java.util.Locale.ROOT);
     }
 
     public boolean supports(String text) {
@@ -89,6 +93,10 @@ public class SongQuestionService {
             return response;
         }
         PublicSongMatch first = rows.get(0);
+        boolean partialTitle = (query.mode().equals("title") || query.mode().equals("titlePerformer")) && rows.stream().noneMatch(row -> {
+            String term = normalizedName(query.term());
+            return normalizedName(row.title()).equals(term) || normalizedName(row.title().split(" — ", 2)[0]).equals(term);
+        });
         response.setQueryStatus("ok");
         response.setBusinessEvidence(rows.stream().map(row -> new CatalogEvidence(row.albumId(),row.title(),
                 "/track/" + row.trackId(),"公开曲目署名：" + (row.performer()==null ? "未标注" : row.performer()),"catalog")).toList());
@@ -96,9 +104,9 @@ public class SongQuestionService {
             case "performer" -> response.setAnswer(first.performer()==null || first.performer().isBlank()
                     ? "当前声音没有独立演唱署名，可以从详情页核对来源。" : "《" + first.title().split(" — ",2)[0] + "》的演唱署名是 " + first.performer() + "。");
             case "titlePerformer" -> {
-                if (first.total() > 1) {
+                if (first.total() > 1 || partialTitle) {
                     response.setQueryStatus("clarification");
-                    response.setAnswer("找到多首同名公开曲目，演唱署名分别为：" + rows.stream()
+                    response.setAnswer("找到以下候选公开曲目，尚未唯一确认你指的版本。演唱署名分别为：" + rows.stream()
                             .map(row -> "《" + row.title().split(" — ",2)[0] + "》：" + (row.performer()==null || row.performer().isBlank() ? "未标注" : row.performer()))
                             .distinct().collect(java.util.stream.Collectors.joining("；")) + "。请从下方选择具体曲目。");
                 } else {
@@ -111,8 +119,8 @@ public class SongQuestionService {
             case "count" -> response.setAnswer("按公开曲目署名（含合作演唱）查询，" + query.term() + " 共 " + first.total()
                     + " 首。同名同署名合并，演示片段除外。" + (first.total()>rows.size() ? "下方列出部分曲目。" : ""));
             default -> {
-                if (first.total() > 1) response.setQueryStatus("clarification");
-                response.setAnswer(first.total()>1 ? "找到多首匹配曲目，请从下方选择。" :
+                if (first.total() > 1 || partialTitle) response.setQueryStatus("clarification");
+                response.setAnswer(first.total()>1 || partialTitle ? "找到相关候选曲目，尚未唯一确认完整名称与版本，请从下方选择。" :
                         (query.mode().equals("lyric") ? "这句歌词出自 " : "曲库收录了 ") + first.title() + "。");
             }
         }
