@@ -15,6 +15,7 @@ public class LocalGpuBackfill {
     private final KnowledgeIndexWorker worker;
     private final KnowledgeScanService scanner;
     private final KnowledgeSyncStore store;
+    private final boolean classifiedRetries;
     private final String sourceKind;
     private final java.util.List<String> sourceKinds;
     private long completed;
@@ -34,6 +35,7 @@ public class LocalGpuBackfill {
         this.worker = worker;
         this.scanner = scanner;
         this.store = store;
+        this.classifiedRetries = config.getRetry().isEnabled();
         this.sourceKind = "all".equals(config.getLocalBatchSourceKind()) ? null : config.getLocalBatchSourceKind();
         this.sourceKinds = sourceKind == null ? java.util.List.of("faq", "album", "track", "transcript") : java.util.List.of(sourceKind);
         writeStatus("starting");
@@ -77,7 +79,8 @@ public class LocalGpuBackfill {
                 }
             }
         } catch (Exception failure) {
-            log.warn("GPU_BACKFILL_RETRY reason={}", failure.getClass().getSimpleName(), failure);
+            if (classifiedRetries) log.warn("GPU_BACKFILL_BATCH_FAILED reason={}", KnowledgeFailurePolicy.classify(failure).code());
+            else log.warn("GPU_BACKFILL_RETRY reason={}", failure.getClass().getSimpleName(), failure);
             nextRunAt = System.currentTimeMillis() + 10000;
             writeStatus("retrying");
         }

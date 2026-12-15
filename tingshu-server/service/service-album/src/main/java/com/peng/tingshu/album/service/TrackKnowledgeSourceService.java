@@ -12,6 +12,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -56,8 +57,10 @@ public class TrackKnowledgeSourceService {
         missing.removeAll(rowsById.keySet());
         String now = clock();
         List<KnowledgeSourceSnapshot> result = new ArrayList<>(ids.size());
+        Map<Long, List<String>> categoriesById = new HashMap<>();
+        Map<Long, List<String>> tagsByAlbum = new HashMap<>();
         for (Long id : ids) {
-            if (rowsById.containsKey(id)) result.add(snapshot(rowsById.get(id)));
+            if (rowsById.containsKey(id)) result.add(snapshot(rowsById.get(id), categoriesById, tagsByAlbum));
             else result.add(new KnowledgeSourceSnapshot(id, "已移除声音", "", now, false));
         }
         if (!missing.isEmpty()) {
@@ -73,7 +76,8 @@ public class TrackKnowledgeSourceService {
                 + " FROM track_info t JOIN album_info a ON a.id=t.album_id WHERE " + condition;
     }
 
-    private KnowledgeSourceSnapshot snapshot(Map<String, Object> row) {
+    private KnowledgeSourceSnapshot snapshot(Map<String, Object> row, Map<Long, List<String>> categoriesById,
+                                             Map<Long, List<String>> tagsByAlbum) {
         long id = ((Number) row.get("id")).longValue();
         Object eligibility = row.get("eligible");
         boolean eligible = Boolean.TRUE.equals(eligibility)
@@ -84,9 +88,9 @@ public class TrackKnowledgeSourceService {
         StringBuilder content = new StringBuilder("声音ID=").append(id)
                 .append("；专辑ID=").append(((Number) row.get("album_id")).longValue())
                 .append("；演唱=").append(row.get("performer") == null ? "未知" : row.get("performer")).append('\n');
-        List<String> categories = catalog.category(((Number) row.get("category3_id")).longValue());
+        List<String> categories = categoriesById.computeIfAbsent(((Number) row.get("category3_id")).longValue(), catalog::category);
         if (!categories.isEmpty()) content.append("分类=").append(categories.get(0)).append('\n');
-        for (String tag : catalog.tags(((Number) row.get("album_id")).longValue())) content.append("标签=").append(tag).append('\n');
+        for (String tag : tagsByAlbum.computeIfAbsent(((Number) row.get("album_id")).longValue(), catalog::tags)) content.append("标签=").append(tag).append('\n');
         content.append("更新时间=").append(row.get("changed"));
         return new KnowledgeSourceSnapshot(id, title, content.toString(), String.valueOf(row.get("changed")), true);
     }

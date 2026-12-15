@@ -75,6 +75,7 @@ final class QuestionScope {
                         }
                     }
                     if (separator == 0 && "，,".indexOf(character) >= 0
+                            && !question.substring(index + 1).stripLeading().matches("(?s)^(?:是否|是不是|能否|能不能|就|也就)?(?:说明|代表|意味着|等于|保证|证明).*")
                             && question.substring(index + 1).stripLeading().matches("(?s)^(请|帮我|怎么|如何|能否|是否|有没有|介绍|查找|搜索|我还|它|这首|这张|他的|她的|字幕|歌词|会员|订单|余额|退款|支付).+")) separator = 1;
                 }
             }
@@ -94,6 +95,7 @@ final class QuestionScope {
                     && !value.matches("(?s).*(?:是谁|多少|哪首|能否|是否|有没有|怎么|如何|为什么|什么场景).*");
             constraint |= value.matches("(?is)^(?:please\\s+)?(?:(?:answer|respond|reply|explain|use|cite)\\s+(?:only|solely|exclusively)\\b|(?:do not|don't|never)\\s+(?:guess|invent|speculate)\\b).*")
                     || value.matches("(?s)^(?:字幕|歌詞|原文|公開資料)(?:だけ|のみ|に基づいて).*");
+            constraint |= value.matches("(?s)^(?:没有|缺少|不足|无法确认).*(?:证据|依据|原文|章节).*(?:不要|不得|不能|不应|就说|说明|标明).*");
             if (constraint && !parts.isEmpty()) parts.set(parts.size() - 1, parts.getLast() + "；" + value);
             else parts.add(value);
         }

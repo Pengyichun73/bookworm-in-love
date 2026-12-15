@@ -43,6 +43,49 @@ mybatis-plus:
     log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 
 ai:
+  runtime:
+    retrieval-dag-enabled: ${AI_RETRIEVAL_DAG_ENABLED:false}
+    retrieval-dag-queue-capacity: ${AI_RETRIEVAL_DAG_QUEUE_CAPACITY:8}
+    public-reads:
+      singleflight-enabled: ${AI_PUBLIC_READ_SINGLEFLIGHT_ENABLED:false}
+      max-keys: ${AI_PUBLIC_READ_MAX_KEYS:8}
+      max-subscribers: ${AI_PUBLIC_READ_MAX_SUBSCRIBERS:32}
+      wait-timeout-ms: ${AI_PUBLIC_READ_WAIT_TIMEOUT_MS:5000}
+    remote-rerank:
+      adaptive-enabled: ${AI_REMOTE_RERANK_ADAPTIVE_ENABLED:false}
+      min-concurrency: ${AI_REMOTE_RERANK_MIN_CONCURRENCY:1}
+      max-concurrency: ${AI_REMOTE_RERANK_MAX_CONCURRENCY:2}
+      min-samples: ${AI_REMOTE_RERANK_MIN_SAMPLES:20}
+      target-latency-ms: ${AI_REMOTE_RERANK_TARGET_LATENCY_MS:1500}
+      cooldown-ms: ${AI_REMOTE_RERANK_COOLDOWN_MS:10000}
+      sample-window-seconds: ${AI_REMOTE_RERANK_SAMPLE_WINDOW_SECONDS:30}
+  knowledge:
+    bm25:
+      enabled: ${AI_KNOWLEDGE_BM25_ENABLED:false}
+      projection-enabled: ${AI_KNOWLEDGE_BM25_PROJECTION_ENABLED:false}
+      base-url: ${AI_KNOWLEDGE_BM25_BASE_URL:}
+      api-key: ${AI_KNOWLEDGE_BM25_API_KEY:}
+      index: ${AI_KNOWLEDGE_BM25_INDEX:bookworm-kb-bm25-v1}
+      timeout-seconds: ${AI_KNOWLEDGE_BM25_TIMEOUT_SECONDS:3}
+      batch-size: ${AI_KNOWLEDGE_BM25_BATCH_SIZE:50}
+    chunking:
+      enabled: ${AI_KNOWLEDGE_TOKEN_CHUNKING_ENABLED:false}
+      max-tokens: ${AI_KNOWLEDGE_CHUNK_MAX_TOKENS:480}
+      overlap-tokens: ${AI_KNOWLEDGE_CHUNK_OVERLAP_TOKENS:48}
+    diversity:
+      enabled: ${AI_KNOWLEDGE_MMR_ENABLED:false}
+      relevance-weight: ${AI_KNOWLEDGE_MMR_RELEVANCE_WEIGHT:0.8}
+      max-per-source: ${AI_KNOWLEDGE_MMR_MAX_PER_SOURCE:3}
+    rrf:
+      vector-weight: ${AI_KNOWLEDGE_RRF_VECTOR_WEIGHT:1.0}
+      bm25-weight: ${AI_KNOWLEDGE_RRF_BM25_WEIGHT:1.0}
+      keyword-weight: ${AI_KNOWLEDGE_RRF_KEYWORD_WEIGHT:1.0}
+      rank-constant: ${AI_KNOWLEDGE_RRF_RANK_CONSTANT:60}
+    window-expansion:
+      enabled: ${AI_KNOWLEDGE_WINDOW_EXPANSION_ENABLED:false}
+      max-tokens: ${AI_KNOWLEDGE_WINDOW_MAX_TOKENS:4096}
+      neighbors-per-side: ${AI_KNOWLEDGE_WINDOW_NEIGHBORS_PER_SIDE:1}
+      max-token-checks: ${AI_KNOWLEDGE_WINDOW_MAX_TOKEN_CHECKS:12}
   sessions:
     retention-days: ${AI_SESSION_RETENTION_DAYS:30}
     cleanup-ms: ${AI_SESSION_CLEANUP_MS:3600000}
@@ -58,6 +101,12 @@ ai:
   ingestion:
     enabled: ${AI_KNOWLEDGE_INGEST_ENABLED:true}
     events-enabled: ${AI_KNOWLEDGE_EVENTS_ENABLED:false}
+    fair-scheduling-enabled: ${AI_KNOWLEDGE_FAIR_SCHEDULING_ENABLED:false}
+    retry:
+      enabled: ${AI_KNOWLEDGE_CLASSIFIED_RETRY_ENABLED:false}
+      base-delay-seconds: ${AI_KNOWLEDGE_RETRY_BASE_SECONDS:10}
+      max-delay-seconds: ${AI_KNOWLEDGE_RETRY_MAX_SECONDS:300}
+      max-attempt-seconds: ${AI_KNOWLEDGE_RETRY_ATTEMPT_SECONDS:120}
     batch-size: 100
     pages-per-run: 10
     jobs-per-run: 4

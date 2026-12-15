@@ -26,10 +26,14 @@ public class KnowledgeBaseService {
     private final TransactionTemplate transactions;
     private final AiKnowledgeMetrics metrics;
     private final com.peng.tingshu.album.client.AssistantFeignClient assistant;
+    private final com.peng.tingshu.ai.client.KnowledgeSearchClient lexical;
+    private final com.peng.tingshu.ai.config.KnowledgeRetrievalProperties retrieval;
 
     public KnowledgeBaseService(KnowledgeSyncStore store, AlbumInfoFeignClient albums, KbDocumentMapper documents,
                                 PlatformTransactionManager manager, AiKnowledgeMetrics metrics,
-                                com.peng.tingshu.album.client.AssistantFeignClient assistant) {
+                                com.peng.tingshu.album.client.AssistantFeignClient assistant,
+                                com.peng.tingshu.ai.client.KnowledgeSearchClient lexical,
+                                com.peng.tingshu.ai.config.KnowledgeRetrievalProperties retrieval) {
         this.store = store;
         this.jdbc = store.jdbc();
         this.albums = albums;
@@ -37,6 +41,8 @@ public class KnowledgeBaseService {
         this.transactions = new TransactionTemplate(manager);
         this.metrics = metrics;
         this.assistant = assistant;
+        this.lexical = lexical;
+        this.retrieval = retrieval;
     }
 
     public KbDocument saveDocument(String title, String category, String content) {
@@ -151,6 +157,10 @@ public class KnowledgeBaseService {
         return currentCandidates(rows, ids).stream().sorted(Comparator.comparingInt(candidate -> positions.get(candidate.getChunkId()))).toList();
     }
 
+    public Set<Long> verifyLexicalRows(List<Map<String, Object>> rows) {
+        return currentCandidates(rows, null).stream().map(ChunkCandidate::getChunkId).collect(Collectors.toSet());
+    }
+
     public List<ChunkCandidate> keywordCandidates(String question, int limit) {
         return keywordCandidates(question, limit, null);
     }
@@ -162,6 +172,74 @@ public class KnowledgeBaseService {
     public List<ChunkCandidate> publicFaqCandidates(String question, int limit, Set<String> categories) {
         if (categories == null || categories.isEmpty() || categories.size() > 5) return List.of();
         return keywordCandidates(question, limit, null, categories);
+    }
+
+    public QueryResult<List<ChunkCandidate>> bm25Candidates(String question, int limit, Long trackId) {
+        if (!retrieval.getBm25().isEnabled()) return new QueryResult<>(List.of(), QueryOutcome.CONFIGURATION_MISSING);
+        if (question == null || question.isBlank()) return new QueryResult<>(List.of(), QueryOutcome.EMPTY);
+        try {
+            int bounded = Math.min(100, Math.max(1, limit));
+            var ids = lexical.search(question, bounded * 2, trackId);
+            if (ids.isEmpty()) {
+                metrics.add("retrieval.bm25_empty", 1);
+                return new QueryResult<>(List.of(), QueryOutcome.EMPTY);
+            }
+            List<Object> arguments = new ArrayList<>(ids);
+            String scope = "";
+            if (trackId != null) {
+                scope = " AND ((r.source_kind NOT IN ('track','transcript')) OR (r.source_kind IN ('track','transcript') AND r.source_id=?))";
+                arguments.add(trackId);
+            }
+            var rows = jdbc.queryForList(baseQuery(false) + visibilityClause() + " AND c.id IN ("
+                    + String.join(",", Collections.nCopies(ids.size(), "?")) + ")" + scope, arguments.toArray());
+            var verified = currentCandidates(rows, null);
+            Map<Long, Integer> positions = new HashMap<>();
+            for (int position = 0; position < ids.size(); position++) positions.putIfAbsent(ids.get(position), position);
+            var candidates = verified.stream().sorted(Comparator.comparingInt(candidate -> positions.getOrDefault(candidate.getChunkId(), Integer.MAX_VALUE)))
+                    .limit(bounded).toList();
+            metrics.add("retrieval.bm25_hits", candidates.size());
+            return new QueryResult<>(candidates, candidates.isEmpty() ? QueryOutcome.SOURCE_INVALID : QueryOutcome.MATCH);
+        } catch (KnowledgeSourceException failure) {
+            throw failure;
+        } catch (RuntimeException failure) {
+            QueryOutcome.checkCancellation();
+            metrics.add("retrieval.bm25_unavailable", 1);
+            log.warn("BM25召回分支暂不可用");
+            return new QueryResult<>(List.of(), QueryOutcome.DEPENDENCY_UNAVAILABLE);
+        }
+    }
+
+    public Map<Long, List<ChunkCandidate>> neighboringChunks(List<ChunkCandidate> centers, int radius) {
+        if (centers == null || centers.isEmpty() || radius < 1) return Map.of();
+        List<Long> centerIds = centers.stream().map(ChunkCandidate::getChunkId).distinct().toList();
+        String query = "SELECT DISTINCT center.id AS center_id,c.*,r.title,r.source_kind,r.source_id,r.content_hash AS document_hash,d.source_album_id,d.source_track_id"
+                + " FROM ai_kb_revision_chunk center JOIN ai_kb_revision_chunk c ON c.revision_id=center.revision_id"
+                + " AND c.chunk_no BETWEEN center.chunk_no-? AND center.chunk_no+?"
+                + " JOIN ai_kb_revision r ON r.id=c.revision_id"
+                + " JOIN ai_kb_source_state s ON s.source_kind=r.source_kind AND s.source_id=r.source_id"
+                + " LEFT JOIN ai_kb_document d ON r.source_kind='faq' AND d.id=r.source_id"
+                + " WHERE center.id IN (" + String.join(",", Collections.nCopies(centerIds.size(), "?")) + ")"
+                + " AND s.active_revision=r.id AND s.desired_revision=r.id AND r.state='active' AND r.withdrawn=0 AND s.withdrawn=0"
+                + " AND (r.source_kind<>'faq' OR d.owner_user_id IS NULL)"
+                + " ORDER BY center.id,c.chunk_no";
+        List<Object> arguments = new ArrayList<>();
+        arguments.add(radius);
+        arguments.add(radius);
+        arguments.addAll(centerIds);
+        List<Map<String, Object>> rows = jdbc.queryForList(query, arguments.toArray());
+        if (rows.isEmpty()) return Map.of();
+        Map<Long, ChunkCandidate> verified = currentCandidates(rows, null).stream()
+                .collect(Collectors.toMap(ChunkCandidate::getChunkId, candidate -> candidate, (first, second) -> first));
+        Map<Long, List<ChunkCandidate>> result = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            long centerId = ((Number) row.get("center_id")).longValue();
+            long neighborId = ((Number) row.get("id")).longValue();
+            ChunkCandidate candidate = verified.get(neighborId);
+            if (candidate != null) result.computeIfAbsent(centerId, ignored -> new ArrayList<>()).add(candidate);
+        }
+        result.replaceAll((ignored, values) -> values.stream().collect(Collectors.toMap(ChunkCandidate::getChunkId,
+                candidate -> candidate, (first, second) -> first, LinkedHashMap::new)).values().stream().toList());
+        return result;
     }
 
     private List<ChunkCandidate> keywordCandidates(String question, int limit, Long trackId, Set<String> categories) {
@@ -233,9 +311,19 @@ public class KnowledgeBaseService {
     public Set<Long> currentIds(List<ChunkCandidate> candidates) {
         if (candidates.isEmpty()) return Set.of();
         List<Long> ids = candidates.stream().map(ChunkCandidate::getChunkId).distinct().toList();
+        var rows = jdbc.queryForList(baseQuery(false) + " AND c.id IN ("
+                + String.join(",", Collections.nCopies(ids.size(), "?")) + ")" + visibilityClause(), ids.toArray());
+        return currentCandidates(rows, null).stream().map(ChunkCandidate::getChunkId).collect(Collectors.toSet());
+    }
+
+    public Map<Long, String> currentContentGroups(List<ChunkCandidate> candidates) {
+        if (candidates.isEmpty()) return Map.of();
+        List<Long> ids = candidates.stream().map(ChunkCandidate::getChunkId).distinct().toList();
         List<Object> args = new ArrayList<>(ids);
         List<Map<String, Object>> rows = jdbc.queryForList(baseQuery(false) + " AND c.id IN (" + String.join(",", Collections.nCopies(ids.size(), "?")) + ")" + visibilityClause(), args.toArray());
-        return currentCandidates(rows, null).stream().map(ChunkCandidate::getChunkId).collect(Collectors.toSet());
+        Map<Long, String> groups = new LinkedHashMap<>();
+        currentCandidates(rows, null, groups);
+        return groups;
     }
 
     public List<ChunkCandidate> transcriptContext(long trackId) {
@@ -253,7 +341,12 @@ public class KnowledgeBaseService {
     }
 
     private List<ChunkCandidate> currentCandidates(List<Map<String, Object>> rows, Map<Long, QdrantClient.Hit> hits) {
+        return currentCandidates(rows, hits, null);
+    }
+
+    private List<ChunkCandidate> currentCandidates(List<Map<String, Object>> rows, Map<Long, QdrantClient.Hit> hits, Map<Long, String> groups) {
         Map<String, KnowledgeSourceSnapshot> sources = new HashMap<>();
+        Map<String, String> sourceGroups = new HashMap<>();
         Set<String> failed = new HashSet<>();
         List<Long> linkedTracks = rows.stream().filter(row -> row.get("source_track_id") != null)
                 .map(row -> ((Number) row.get("source_track_id")).longValue()).distinct().toList();
@@ -339,6 +432,9 @@ public class KnowledgeBaseService {
                 candidate.setSourceKind(kind);
                 candidate.setSourceId(sourceId);
                 result.add(candidate);
+                if (groups != null) groups.put(id, kind + ":" + sourceGroups.computeIfAbsent(key,
+                                ignored -> KnowledgeText.contentGroupKey(source.title(), source.content()))
+                        + ":" + KnowledgeText.contentGroupKey(source.title(), candidate.getContent()));
             } catch (RuntimeException failure) {
                 QueryOutcome.checkCancellation();
                 failed.add(key);

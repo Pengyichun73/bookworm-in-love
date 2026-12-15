@@ -15,6 +15,12 @@ import java.util.Map;
 public class AiKnowledgeMetrics {
     private final JdbcTemplate jdbc;
     private final KnowledgeSyncProperties prices;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<RemoteRerankGate> remoteRerank;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<PublicReadSingleflight> publicReads;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<RetrievalDagExecutor> retrievalDag;
     private final ThreadLocal<Usage> request = new ThreadLocal<>();
     private final java.util.concurrent.atomic.AtomicLong droppedSamples = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.ThreadPoolExecutor writer = new java.util.concurrent.ThreadPoolExecutor(1, 1, 0,
@@ -37,14 +43,28 @@ public class AiKnowledgeMetrics {
         request.set(new Usage());
     }
 
+    public UsageContext captureRequestContext() {
+        return new UsageContext(request.get());
+    }
+
+    public UsageScope useRequestContext(UsageContext context) {
+        Usage previous = request.get();
+        if (context.usage == null) request.remove();
+        else request.set(context.usage);
+        return () -> {
+            if (previous == null) request.remove();
+            else request.set(previous);
+        };
+    }
+
     public Map<String, Object> endRequest() {
         Usage usage = request.get();
         request.remove();
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("providerCalls", usage == null ? 0 : usage.calls);
-        result.put("reportedTokens", usage == null ? 0 : usage.tokens);
-        result.put("usageComplete", usage != null && usage.complete);
-        result.put("estimatedCost", usage != null && usage.complete && usage.costComplete ? usage.cost : null);
+        result.put("providerCalls", usage == null ? 0 : usage.snapshot().calls);
+        result.put("reportedTokens", usage == null ? 0 : usage.snapshot().tokens);
+        result.put("usageComplete", usage != null && usage.snapshot().complete);
+        result.put("estimatedCost", usage != null && usage.snapshot().complete && usage.snapshot().costComplete ? usage.snapshot().cost : null);
         return result;
     }
 
@@ -53,14 +73,14 @@ public class AiKnowledgeMetrics {
         if (execution != null) execution.providerCall();
         add(operation + ".calls", 1);
         Usage usage = request.get();
-        if (usage != null) usage.calls++;
+        if (usage != null) usage.addCall();
     }
 
     public void usage(String operation, Long inputTokens, Long outputTokens) {
         Usage usage = request.get();
         if (inputTokens == null) {
             add(operation + ".usage_unknown", 1);
-            if (usage != null) usage.complete = false;
+            if (usage != null) usage.markIncomplete(true);
             return;
         }
         long output = outputTokens == null ? 0 : outputTokens;
@@ -71,21 +91,23 @@ public class AiKnowledgeMetrics {
             default -> prices.getChatInputPricePerMillion();
         };
         BigDecimal outputPrice = "chat".equals(operation) ? prices.getChatOutputPricePerMillion() : BigDecimal.ZERO;
-        if (usage != null) usage.tokens += inputTokens + output;
+        if (usage != null) usage.addTokens(inputTokens + output);
         if (inputPrice == null || outputPrice == null || ("chat".equals(operation) && outputTokens == null)) {
             add(operation + ".cost_unknown", 1);
-            if (usage != null) usage.costComplete = false;
-            if (usage != null && "chat".equals(operation) && outputTokens == null) usage.complete = false;
+            if (usage != null) usage.markIncomplete("chat".equals(operation) && outputTokens == null);
             return;
         }
         BigDecimal cost = inputPrice.multiply(BigDecimal.valueOf(inputTokens)).add(outputPrice.multiply(BigDecimal.valueOf(output)))
                 .divide(BigDecimal.valueOf(1_000_000), 8, RoundingMode.HALF_UP);
         add(operation + ".estimated_cost", cost.doubleValue());
-        if (usage != null) usage.cost = usage.cost.add(cost);
+        if (usage != null) usage.addCost(cost);
     }
 
     public Map<String, Object> snapshot() {
         Map<String, Object> result = new LinkedHashMap<>();
+        if (remoteRerank != null && remoteRerank.getIfAvailable() != null) result.put("remoteRerankControl", remoteRerank.getObject().snapshot());
+        if (publicReads != null && publicReads.getIfAvailable() != null) result.put("publicReadControl", publicReads.getObject().snapshot());
+        if (retrievalDag != null && retrievalDag.getIfAvailable() != null) result.put("retrievalDagControl", retrievalDag.getObject().snapshot());
         result.put("droppedMetricSamples", droppedSamples.get());
         result.put("pendingMetricSamples", writer.getQueue().size());
         result.put("daily", jdbc.queryForList("SELECT * FROM ai_kb_metric_daily ORDER BY metric_day DESC,metric_name LIMIT 500"));
@@ -142,11 +164,33 @@ public class AiKnowledgeMetrics {
         }
     }
 
+    public static final class UsageContext {
+        private final Usage usage;
+        private UsageContext(Usage usage) { this.usage = usage; }
+    }
+
+    @FunctionalInterface
+    public interface UsageScope extends AutoCloseable {
+        @Override
+        void close();
+    }
+
     private static class Usage {
         long calls;
         long tokens;
         boolean complete = true;
         boolean costComplete = true;
         BigDecimal cost = BigDecimal.ZERO;
+
+        synchronized void addCall() { calls++; }
+        synchronized void addTokens(long value) { tokens += value; }
+        synchronized void addCost(BigDecimal value) { cost = cost.add(value); }
+        synchronized void markIncomplete(boolean requestIncomplete) {
+            costComplete = false;
+            if (requestIncomplete) complete = false;
+        }
+        synchronized UsageSnapshot snapshot() { return new UsageSnapshot(calls, tokens, complete, costComplete, cost); }
     }
+
+    private record UsageSnapshot(long calls, long tokens, boolean complete, boolean costComplete, BigDecimal cost) { }
 }

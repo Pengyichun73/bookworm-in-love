@@ -32,6 +32,17 @@ public class TranscriptIsolationChecks {
         System.out.println("PASS " + name);
     }
 
+    private static void rejectsSource(java.lang.reflect.Method filter, Object knowledge, Map<String, Object> row,
+                                      Map<Long, com.peng.tingshu.ai.client.QdrantClient.Hit> hits, String outcome, String name) throws Exception {
+        try {
+            filter.invoke(knowledge, List.of(row), hits);
+            throw new AssertionError(name);
+        } catch (java.lang.reflect.InvocationTargetException failure) {
+            check(failure.getCause().getClass().getName().equals("com.peng.tingshu.ai.service.KnowledgeSourceException")
+                    && failure.getCause().getMessage().equals(outcome), name);
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private static <Type> Type proxy(Class<Type> type, java.lang.reflect.InvocationHandler handler) {
         return (Type) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler);
@@ -124,7 +135,7 @@ public class TranscriptIsolationChecks {
             check(!redis.cache.isEmpty(), "baseline-populates-isolated-cache");
             jdbc.update("UPDATE track_info SET media_file_id=? WHERE id=?", "isolated-media-version-v2", trackId);
             check(!source.knowledge(trackId).eligible(), "T16-old-publication-media-mismatch-ineligible");
-            check(((List<?>) filter.invoke(knowledge, List.of(staleRow), hits)).isEmpty(), "T16-stale-vector-candidate-rejected");
+            rejectsSource(filter, knowledge, staleRow, hits, "SOURCE_INVALID", "T16-stale-vector-candidate-rejected");
             var changed = audio.query("字幕概览", trackId, "summary", null);
             check("empty".equals(changed.getQueryStatus()) && changed.getCitations().isEmpty(), "T16-no-stale-cached-answer");
             jdbc.update("UPDATE track_info SET media_file_id=? WHERE id=?", originalMedia, trackId);
@@ -132,13 +143,13 @@ public class TranscriptIsolationChecks {
             sourceUnavailable.set(true);
             var unavailable = audio.query("字幕概览", trackId, "summary", null);
             check("unavailable".equals(unavailable.getQueryStatus()) && unavailable.getCitations().isEmpty(), "U10-source-outage-does-not-reuse-cache");
-            check(((List<?>) filter.invoke(knowledge, List.of(staleRow), hits)).isEmpty(), "U10-source-outage-rejects-vector-candidate");
+            rejectsSource(filter, knowledge, staleRow, hits, "SOURCE_UNAVAILABLE", "U10-source-outage-rejects-vector-candidate");
             sourceUnavailable.set(false);
             repository.review(revisionId, trackId, 11L, "withdrawn", "仅限数据库连接内临时表的隔离验收");
             check(jdbc.queryForObject("SELECT revision_id FROM track_transcript_publication WHERE track_id=?", Long.class, trackId) == null, "T17-publication-pointer-cleared");
             check("withdrawn".equals(jdbc.queryForObject("SELECT status FROM track_transcript_revision WHERE id=?", String.class, revisionId)), "T17-revision-withdrawn");
             check(!source.knowledge(trackId).eligible(), "T17-withdrawn-source-ineligible");
-            check(((List<?>) filter.invoke(knowledge, List.of(staleRow), hits)).isEmpty(), "T17-stale-vector-candidate-rejected");
+            rejectsSource(filter, knowledge, staleRow, hits, "SOURCE_INVALID", "T17-stale-vector-candidate-rejected");
             var withdrawn = audio.query("字幕概览", trackId, "summary", null);
             check("empty".equals(withdrawn.getQueryStatus()) && withdrawn.getCitations().isEmpty(), "T17-no-stale-cached-answer");
             var grouping = AudioContentService.class.getDeclaredMethod("summaryEvidence", List.class);

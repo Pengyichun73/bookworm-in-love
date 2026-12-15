@@ -30,12 +30,19 @@ public class ChatClient {
 
     private final AiProperties properties;
     private final HttpClient httpClient;
+    private final java.util.concurrent.Semaphore slots = new java.util.concurrent.Semaphore(4);
+    private final java.util.concurrent.ScheduledThreadPoolExecutor deadlines = new java.util.concurrent.ScheduledThreadPoolExecutor(1, task -> {
+        Thread thread = new Thread(task, "ai-stream-deadline");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics;
 
     public ChatClient(AiProperties properties, com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics) {
         this.properties = properties;
         this.metrics = metrics;
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        deadlines.setRemoveOnCancelPolicy(true);
     }
 
     public boolean isConfigured() {
@@ -51,8 +58,25 @@ public class ChatClient {
         return chat(systemPrompt, userPrompt, 320);
     }
 
+    public String verifyClaims(String systemPrompt, String userPrompt) {
+        return chat(systemPrompt, userPrompt, 1024);
+    }
+
     private String chat(String systemPrompt, String userPrompt, Integer planningTokens) {
+        if (!slots.tryAcquire()) {
+            if (planningTokens != null) log.warn("字幕核验模型调用不可用 reason=concurrency_limit");
+            return null;
+        }
+        try {
+            return complete(systemPrompt, userPrompt, planningTokens);
+        } finally {
+            slots.release();
+        }
+    }
+
+    private String complete(String systemPrompt, String userPrompt, Integer planningTokens) {
         if (!isConfigured()) {
+            if (planningTokens != null) log.warn("字幕核验模型调用不可用 reason=not_configured");
             return null;
         }
         AiProperties.Chat config = properties.getChat();
@@ -74,7 +98,8 @@ public class ChatClient {
         java.util.concurrent.CompletableFuture<HttpResponse<String>> future = null;
         Runnable cancellation = null;
         try {
-            int seconds = planningTokens == null ? (config.getTimeoutSeconds() == null ? 30 : config.getTimeoutSeconds()) : 8;
+            int seconds = planningTokens == null ? (config.getTimeoutSeconds() == null ? 30 : config.getTimeoutSeconds())
+                    : planningTokens > 320 ? 60 : 8;
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(config.getBaseUrl() + "/chat/completions"))
                     .timeout(Duration.ofSeconds(seconds))
@@ -100,14 +125,32 @@ public class ChatClient {
             usageRecorded = true;
             JSONArray choices = json.getJSONArray("choices");
             if (choices == null || choices.isEmpty()) {
+                if (planningTokens != null) log.warn("字幕核验模型调用不可用 reason=empty_choices");
                 return null;
             }
-            if (planningTokens != null && !"stop".equals(choices.getJSONObject(0).getString("finish_reason"))) return null;
+            if (planningTokens != null && !"stop".equals(choices.getJSONObject(0).getString("finish_reason"))) {
+                String finishReason = switch (choices.getJSONObject(0).getString("finish_reason") == null
+                        ? "" : choices.getJSONObject(0).getString("finish_reason")) {
+                    case "length" -> "length";
+                    case "content_filter" -> "content_filter";
+                    case "" -> "missing";
+                    default -> "other";
+                };
+                log.warn("字幕核验模型调用不可用 reason=finish_not_stop finishCategory={}", finishReason);
+                return null;
+            }
             JSONObject message = choices.getJSONObject(0).getJSONObject("message");
-            return message == null ? null : message.getString("content");
+            String content = message == null ? null : message.getString("content");
+            if (planningTokens != null && content == null) log.warn("字幕核验模型调用不可用 reason=empty_content");
+            return content;
         } catch (Exception e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             if (execution != null) execution.check();
+            if (planningTokens != null) {
+                String reason = e instanceof java.util.concurrent.TimeoutException || e instanceof java.net.http.HttpTimeoutException
+                        ? "timeout" : e instanceof java.io.IOException ? "transport" : "response_error";
+                log.warn("字幕核验模型调用不可用 reason={} failureType={}", reason, e.getClass().getSimpleName());
+            }
             log.warn("模型网关调用失败", e);
             return null;
         } finally {
@@ -123,6 +166,15 @@ public class ChatClient {
     }
 
     public String stream(String systemPrompt, String userPrompt, Consumer<String> delta) {
+        if (!slots.tryAcquire()) throw new ChatGenerationException(ChatGenerationException.Reason.PROVIDER_REJECTED, null);
+        try {
+            return streamAnswer(systemPrompt, userPrompt, delta);
+        } finally {
+            slots.release();
+        }
+    }
+
+    private String streamAnswer(String systemPrompt, String userPrompt, Consumer<String> delta) {
         if (!isConfigured()) throw new IllegalStateException("Chat not configured");
         AiProperties.Chat config = properties.getChat();
         JSONObject body = new JSONObject();
@@ -151,16 +203,13 @@ public class ChatClient {
         var responseFuture = httpClient.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
         Runnable cancelFuture = () -> responseFuture.cancel(true);
         if (execution != null) execution.onCancel(cancelFuture);
-        var timer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task -> {
-            Thread thread = new Thread(task, "ai-stream-deadline"); thread.setDaemon(true); return thread;
-        });
         try {
             var response = responseFuture.get(seconds, TimeUnit.SECONDS);
             stage = "stream";
             try (var stream = response.body()) {
                 Runnable close = () -> { try { stream.close(); } catch (java.io.IOException ignored) { } };
                 if (execution != null) execution.onCancel(close);
-                var deadline = timer.schedule(() -> { timedOut.set(true); close.run(); },
+                var deadline = deadlines.schedule(() -> { timedOut.set(true); close.run(); },
                         Math.max(0, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
                 try {
                     if (response.statusCode() / 100 != 2) throw new ChatGenerationException(ChatGenerationException.Reason.PROVIDER_REJECTED, null);
@@ -227,10 +276,14 @@ public class ChatClient {
             throw new ChatGenerationException(reason, failure);
         } finally {
             responseFuture.cancel(true);
-            timer.shutdownNow();
             if (execution != null) execution.removeCancellation(cancelFuture);
             metrics.usage("chat", inputTokens, outputTokens);
         }
+    }
+
+    @jakarta.annotation.PreDestroy
+    public void close() {
+        deadlines.shutdownNow();
     }
 
     private JSONObject message(String role, String content) {

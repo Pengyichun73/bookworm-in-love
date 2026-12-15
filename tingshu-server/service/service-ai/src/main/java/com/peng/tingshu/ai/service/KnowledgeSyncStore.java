@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 public class KnowledgeSyncStore {
@@ -23,16 +24,21 @@ public class KnowledgeSyncStore {
     private final TransactionTemplate transactions;
     private final KnowledgeSyncProperties config;
     private final AiProperties ai;
+    private final KnowledgeChunker chunker;
+    private static final List<String> SOURCE_KINDS = List.of("faq", "album", "track", "transcript");
+    private int sourceCursor;
 
-    public KnowledgeSyncStore(JdbcTemplate jdbc, PlatformTransactionManager manager, KnowledgeSyncProperties config, AiProperties ai) {
+    public KnowledgeSyncStore(JdbcTemplate jdbc, PlatformTransactionManager manager, KnowledgeSyncProperties config, AiProperties ai, KnowledgeChunker chunker) {
         this.jdbc = jdbc;
         this.transactions = new TransactionTemplate(manager);
         this.config = config;
         this.ai = ai;
+        this.chunker = chunker;
     }
 
     public String embeddingKey() {
-        return KnowledgeText.hash(ai.getEmbedding().getBaseUrl() + "|" + ai.getEmbedding().getModel() + "|" + ai.getEmbedding().getDimensions());
+        String original = ai.getEmbedding().getBaseUrl() + "|" + ai.getEmbedding().getModel() + "|" + ai.getEmbedding().getDimensions();
+        return KnowledgeText.hash(original + (chunker.strategy().isEmpty() ? "" : "|chunking=" + chunker.strategy()));
     }
 
     public String stage(String kind, KnowledgeSourceSnapshot source) {
@@ -42,6 +48,12 @@ public class KnowledgeSyncStore {
         String body = source.content() == null ? "" : source.content();
         String hash = KnowledgeText.fingerprint(source.title(), body, source.eligible());
         String embeddingKey = embeddingKey();
+        boolean oversized = source.eligible() && source.title().length() + body.length() > ("transcript".equals(kind) ? 1_000_000 : 100_000);
+        var previous = jdbc.queryForList("SELECT s.content_hash,r.embedding_key FROM ai_kb_source_state s"
+                + " JOIN ai_kb_revision r ON r.id=s.desired_revision WHERE s.source_kind=? AND s.source_id=?", kind, source.id());
+        boolean unchanged = previous.size() == 1 && hash.equals(previous.get(0).get("content_hash"))
+                && embeddingKey.equals(previous.get(0).get("embedding_key"));
+        List<String> prepared = source.eligible() && !oversized && !unchanged ? chunker.split(kind, source.title(), body) : List.of();
         return transactions.execute(status -> {
             jdbc.update("INSERT IGNORE INTO ai_kb_source_state(source_kind,source_id,source_time) VALUES (?,?,?)", kind, source.id(), source.updatedAt());
             Map<String, Object> current = jdbc.queryForMap("SELECT *,DATE_FORMAT(source_time,'%Y-%m-%d %H:%i:%s.%f') AS time_text FROM ai_kb_source_state WHERE source_kind=? AND source_id=? FOR UPDATE", kind, source.id());
@@ -53,14 +65,14 @@ public class KnowledgeSyncStore {
                     return "hash_skipped";
                 }
             }
+            if (unchanged) throw new IllegalStateException("Knowledge source changed while preparing chunks; retry source");
             long revision = insertRevision(kind, source, hash, embeddingKey, current.get("desired_revision") == null);
             int chunkNo = 0;
-            boolean oversized = source.eligible() && source.title().length() + body.length() > ("transcript".equals(kind) ? 1_000_000 : 100_000);
             if (oversized) {
                 jdbc.update("UPDATE ai_kb_revision SET state='dead',attempts=?,last_error='document_too_large' WHERE id=?", config.getMaxAttempts(), revision);
             }
             if (source.eligible() && !oversized) {
-                for (String chunk : "transcript".equals(kind) ? KnowledgeText.splitTranscript(source.title(), body) : KnowledgeText.split(source.title() + "\n" + body)) {
+                for (String chunk : prepared) {
                     jdbc.update("INSERT INTO ai_kb_revision_chunk(revision_id,chunk_no,content,content_hash,point_id) VALUES (?,?,?,?,?)",
                             revision, chunkNo++, chunk, KnowledgeText.hash(chunk), UUID.randomUUID().toString());
                 }
@@ -97,7 +109,11 @@ public class KnowledgeSyncStore {
 
     public Map<String, Object> claim(boolean allowEmbedding, String kind, Long sourceId) {
         return transactions.execute(status -> {
-            jdbc.update("UPDATE ai_kb_revision SET state=IF(attempts>=?,'dead','pending'),last_error='lease_expired' WHERE state='working' AND lease_until<CURRENT_TIMESTAMP(6)", config.getMaxAttempts());
+            recoverExpired(null);
+            if (config.isFairSchedulingEnabled()) {
+                var jobs = claimFair(1, allowEmbedding, kind, sourceId);
+                return jobs.isEmpty() ? null : jobs.get(0);
+            }
             List<Map<String, Object>> rows = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? OR r.withdrawn=1) AND (? IS NULL OR r.source_kind=?) AND (? IS NULL OR r.source_id=?) ORDER BY CASE WHEN r.source_kind='faq' THEN 0 ELSE 1 END, r.id DESC LIMIT 1 FOR UPDATE SKIP LOCKED", config.getMaxAttempts(), allowEmbedding, kind, kind, sourceId, sourceId);
             if (rows.isEmpty()) return null;
             Map<String, Object> row = rows.get(0);
@@ -109,6 +125,7 @@ public class KnowledgeSyncStore {
     }
 
     public void renew(Map<String, Object> job) {
+        if (config.getRetry().isEnabled()) KnowledgeAttemptBudget.remainingNanos();
         if (jdbc.update("UPDATE ai_kb_revision SET lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE id=? AND state='working' AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)", config.getLeaseSeconds(), job.get("id"), job.get("lease_token")) != 1) {
             throw new IllegalStateException("Knowledge lease lost");
         }
@@ -123,7 +140,10 @@ public class KnowledgeSyncStore {
             throw new IllegalArgumentException("Invalid batch source kind");
         }
         return transactions.execute(status -> {
-            jdbc.update("UPDATE ai_kb_revision SET state=IF(attempts>=?,'dead','pending'),last_error='lease_expired' WHERE state='working' AND lease_until<CURRENT_TIMESTAMP(6) AND (? IS NULL OR source_kind=?)", config.getMaxAttempts(), kind, kind);
+            recoverExpired(kind);
+            if (config.isFairSchedulingEnabled()) {
+                return claimFair(Math.min(16, Math.max(1, limit)), true, kind, null);
+            }
             var jobs = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? IS NULL OR r.source_kind=?) ORDER BY r.withdrawn,CASE WHEN r.source_kind='faq' THEN 0 ELSE 1 END,r.id DESC LIMIT ? FOR UPDATE SKIP LOCKED", config.getMaxAttempts(), kind, kind, Math.min(16, Math.max(1, limit)));
             if (jobs.isEmpty()) return jobs;
             String token = UUID.randomUUID().toString();
@@ -141,8 +161,38 @@ public class KnowledgeSyncStore {
         });
     }
 
+    private synchronized List<Map<String, Object>> claimFair(int limit, boolean allowEmbedding, String kind, Long sourceId) {
+        var jobs = new java.util.ArrayList<Map<String, Object>>();
+        String token = UUID.randomUUID().toString();
+        for (int slot = 0; slot < limit; slot++) {
+            boolean selected = false;
+            int start = sourceCursor;
+            for (int offset = 0; offset < (kind == null ? SOURCE_KINDS.size() : 1); offset++) {
+                int position = (start + offset) % SOURCE_KINDS.size();
+                String candidate = kind == null ? SOURCE_KINDS.get(position) : kind;
+                var rows = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id"
+                                + " WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? OR r.withdrawn=1)"
+                                + " AND r.source_kind=? AND (? IS NULL OR r.source_id=?) ORDER BY r.create_time,r.id LIMIT 1 FOR UPDATE SKIP LOCKED",
+                        config.getMaxAttempts(), allowEmbedding, candidate, sourceId, sourceId);
+                if (rows.isEmpty()) continue;
+                var row = rows.get(0);
+                int changed = jdbc.update("UPDATE ai_kb_revision SET state='working',attempts=attempts+1,lease_token=?,lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE id=? AND state='pending'",
+                        token, config.getLeaseSeconds(), row.get("id"));
+                if (changed != 1) throw new IllegalStateException("Fair claim lost");
+                row.put("lease_token", token);
+                jobs.add(row);
+                if (kind == null) sourceCursor = (position + 1) % SOURCE_KINDS.size();
+                selected = true;
+                break;
+            }
+            if (!selected) break;
+        }
+        return jobs;
+    }
+
     public void renewBatch(List<Map<String, Object>> jobs) {
         if (jobs.isEmpty()) return;
+        if (config.getRetry().isEnabled()) KnowledgeAttemptBudget.remainingNanos();
         var arguments = new java.util.ArrayList<Object>();
         arguments.add(config.getLeaseSeconds());
         arguments.add(jobs.get(0).get("lease_token"));
@@ -157,6 +207,7 @@ public class KnowledgeSyncStore {
     }
 
     public boolean activate(Map<String, Object> job) {
+        if (config.getRetry().isEnabled()) KnowledgeAttemptBudget.remainingNanos();
         return Boolean.TRUE.equals(transactions.execute(status -> {
             Map<String, Object> source = jdbc.queryForMap("SELECT * FROM ai_kb_source_state WHERE source_kind=? AND source_id=? FOR UPDATE", job.get("source_kind"), job.get("source_id"));
             if (!Objects.equals(source.get("desired_revision"), job.get("id"))) return false;
@@ -170,7 +221,42 @@ public class KnowledgeSyncStore {
     }
 
     public void fail(Map<String, Object> job, Exception failure) {
+        if (config.getRetry().isEnabled()) {
+            var decision = KnowledgeFailurePolicy.classify(failure);
+            transactions.executeWithoutResult(status -> {
+                var rows = jdbc.queryForList("SELECT attempts FROM ai_kb_revision WHERE id=? AND state='working'"
+                        + " AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6) FOR UPDATE", job.get("id"), job.get("lease_token"));
+                if (rows.isEmpty()) return;
+                int attempt = ((Number) rows.get(0).get("attempts")).intValue();
+                boolean retry = decision.retryable() && attempt < config.getMaxAttempts();
+                int delay = KnowledgeFailurePolicy.delaySeconds(attempt, decision, config.getRetry());
+                jdbc.update("UPDATE ai_kb_revision SET state=?,retry_at=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)),last_error=?"
+                                + " WHERE id=? AND state='working' AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)",
+                        retry ? "pending" : "dead", delay, decision.code(), job.get("id"), job.get("lease_token"));
+            });
+            return;
+        }
+        if (config.isFairSchedulingEnabled()) {
+            jdbc.update("UPDATE ai_kb_revision SET state=IF(attempts>=?,'dead','pending'),"
+                            + "retry_at=TIMESTAMPADD(SECOND,FLOOR(LEAST(300,10*POW(2,LEAST(attempts,5)))*?),CURRENT_TIMESTAMP(6)),last_error=?"
+                            + " WHERE id=? AND state='working' AND lease_token=?", config.getMaxAttempts(),
+                    ThreadLocalRandom.current().nextDouble(0.5, 1.0), failure.getClass().getSimpleName(), job.get("id"), job.get("lease_token"));
+            return;
+        }
         jdbc.update("UPDATE ai_kb_revision SET state=IF(attempts>=?,'dead','pending'),retry_at=TIMESTAMPADD(SECOND,LEAST(300,10*POW(2,attempts)),CURRENT_TIMESTAMP(6)),last_error=? WHERE id=? AND state='working' AND lease_token=?", config.getMaxAttempts(), failure.getClass().getSimpleName(), job.get("id"), job.get("lease_token"));
+    }
+
+    private void recoverExpired(String kind) {
+        if (config.getRetry().isEnabled()) {
+            jdbc.update("UPDATE ai_kb_revision SET state=IF(attempts>=?,'dead','pending'),"
+                            + "retry_at=TIMESTAMPADD(SECOND,GREATEST(1,FLOOR(LEAST(?,?*POW(2,LEAST(attempts,10)))*?)),CURRENT_TIMESTAMP(6)),"
+                            + "last_error='lease_expired' WHERE state='working' AND lease_until<CURRENT_TIMESTAMP(6) AND (? IS NULL OR source_kind=?)",
+                    config.getMaxAttempts(), config.getRetry().getMaxDelaySeconds(), config.getRetry().getBaseDelaySeconds(),
+                    ThreadLocalRandom.current().nextDouble(0.5, 1.0), kind, kind);
+            return;
+        }
+        jdbc.update("UPDATE ai_kb_revision SET state=IF(attempts>=?,'dead','pending'),last_error='lease_expired'"
+                + " WHERE state='working' AND lease_until<CURRENT_TIMESTAMP(6) AND (? IS NULL OR source_kind=?)", config.getMaxAttempts(), kind, kind);
     }
 
     public List<Map<String, Object>> cleanupJobs() {
@@ -178,6 +264,23 @@ public class KnowledgeSyncStore {
     }
 
     public void cleanupResult(Object revision, boolean success, Exception failure) {
+        if (config.getRetry().isEnabled()) {
+            transactions.executeWithoutResult(status -> {
+                var rows = jdbc.queryForList("SELECT cleanup_attempts FROM ai_kb_revision WHERE id=?"
+                        + " AND cleanup_state='pending' AND state IN ('retired','withdrawn') FOR UPDATE", revision);
+                if (rows.isEmpty()) return;
+                int attempt = ((Number) rows.get(0).get("cleanup_attempts")).intValue() + 1;
+                var decision = success ? null : KnowledgeFailurePolicy.classify(failure);
+                boolean retry = !success && decision.retryable() && attempt < config.getMaxAttempts();
+                int delay = success ? 0 : KnowledgeFailurePolicy.delaySeconds(attempt, decision, config.getRetry());
+                jdbc.update("UPDATE ai_kb_revision SET cleanup_state=?,cleanup_attempts=?,"
+                                + "cleanup_after=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)),last_error=?"
+                                + " WHERE id=? AND cleanup_state='pending' AND state IN ('retired','withdrawn')",
+                        success ? "done" : retry ? "pending" : "dead", attempt, delay,
+                        success ? null : decision.code(), revision);
+            });
+            return;
+        }
         jdbc.update("UPDATE ai_kb_revision SET cleanup_state=IF(?,'done',IF(cleanup_attempts+1>=?,'dead','pending')),cleanup_attempts=cleanup_attempts+1,cleanup_after=TIMESTAMPADD(SECOND,60,CURRENT_TIMESTAMP(6)),last_error=? WHERE id=? AND cleanup_state='pending' AND state IN ('retired','withdrawn')",
                 success, config.getMaxAttempts(), failure == null ? null : failure.getClass().getSimpleName(), revision);
     }

@@ -27,7 +27,12 @@ public class SiliconFlowClient {
 
     private final AiProperties properties;
     private final HttpClient httpClient;
+    private final java.util.concurrent.Semaphore embeddingSlots = new java.util.concurrent.Semaphore(2);
+    private final java.util.concurrent.Semaphore backgroundSlots = new java.util.concurrent.Semaphore(1);
+    private final java.util.concurrent.Semaphore rerankSlots = new java.util.concurrent.Semaphore(2);
     private final com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.peng.tingshu.ai.service.RemoteRerankGate remoteRerank;
 
     public SiliconFlowClient(AiProperties properties, com.peng.tingshu.ai.service.AiKnowledgeMetrics metrics,
                              @Value("${ai.provider-proxy.host:}") String proxyHost,
@@ -53,7 +58,16 @@ public class SiliconFlowClient {
     }
 
     public List<float[]> embed(List<String> texts) {
+        return embed(texts, false);
+    }
+
+    public List<float[]> embedForIndexing(List<String> texts, boolean classifiedFailures) {
+        return embed(texts, classifiedFailures);
+    }
+
+    private List<float[]> embed(List<String> texts, boolean classifiedFailures) {
         if (!isEmbeddingConfigured() || texts == null || texts.isEmpty()) {
+            if (classifiedFailures && !isEmbeddingConfigured()) throw DependencyFailure.permanent("remote_embedding_configuration", null);
             return new ArrayList<>();
         }
 
@@ -64,7 +78,7 @@ public class SiliconFlowClient {
         body.put("dimensions", config.getDimensions());
         body.put("encoding_format", "float");
 
-        JSONObject response = post(config.getBaseUrl() + "/embeddings", config.getApiKey(), body, config.getTimeoutSeconds());
+        JSONObject response = post(config.getBaseUrl() + "/embeddings", config.getApiKey(), body, config.getTimeoutSeconds(), classifiedFailures);
         List<float[]> vectors = new ArrayList<>();
         JSONArray data = response == null ? null : response.getJSONArray("data");
         if (data == null) {
@@ -97,6 +111,14 @@ public class SiliconFlowClient {
         if (!isRerankConfigured() || candidates == null || candidates.isEmpty()) {
             return new ArrayList<>();
         }
+        var sample = remoteRerank == null ? null : remoteRerank.acquire();
+        if (remoteRerank != null && sample == null) return List.of();
+        try (sample) {
+            return rerank(query, candidates, sample);
+        }
+    }
+
+    private List<ScoredChunk> rerank(String query, List<ChunkCandidate> candidates, com.peng.tingshu.ai.service.RemoteRerankGate.Sample sample) {
 
         AiProperties.Rerank config = properties.getRerank();
         JSONObject body = new JSONObject();
@@ -108,7 +130,7 @@ public class SiliconFlowClient {
         body.put("top_n", Math.min(config.getTopN(), candidates.size()));
         body.put("return_documents", false);
 
-        JSONObject response = post(config.getBaseUrl() + "/rerank", config.getApiKey(), body, config.getTimeoutSeconds());
+        JSONObject response = post(config.getBaseUrl() + "/rerank", config.getApiKey(), body, config.getTimeoutSeconds(), false, sample);
         JSONArray results = response == null ? null : response.getJSONArray("results");
         if (results == null) {
             return new ArrayList<>();
@@ -129,11 +151,44 @@ public class SiliconFlowClient {
             scored.add(new ScoredChunk(candidate, score));
         }
         scored.sort(Comparator.comparingDouble(ScoredChunk::getScore).reversed());
+        if (sample != null && !scored.isEmpty()) sample.outcome(com.peng.tingshu.ai.service.RemoteRerankGate.Outcome.VALID);
         return scored;
     }
 
     private JSONObject post(String url, String apiKey, JSONObject body, Integer timeoutSeconds) {
+        return post(url, apiKey, body, timeoutSeconds, false);
+    }
+
+    private JSONObject post(String url, String apiKey, JSONObject body, Integer timeoutSeconds, boolean classifiedFailures) {
+        return post(url, apiKey, body, timeoutSeconds, classifiedFailures, null);
+    }
+
+    private JSONObject post(String url, String apiKey, JSONObject body, Integer timeoutSeconds, boolean classifiedFailures,
+                            com.peng.tingshu.ai.service.RemoteRerankGate.Sample sample) {
         String operation = url.endsWith("/embeddings") ? "embedding" : "rerank";
+        boolean background = "embedding".equals(operation) && com.peng.tingshu.ai.service.AiExecution.current() == null;
+        if (background && !backgroundSlots.tryAcquire()) {
+            if (classifiedFailures) throw DependencyFailure.temporary("remote_embedding_capacity");
+            return null;
+        }
+        var slots = "embedding".equals(operation) ? embeddingSlots : rerankSlots;
+        if (!slots.tryAcquire()) {
+            if (background) backgroundSlots.release();
+            metrics.add(operation + ".capacity_rejected", 1);
+            if (sample != null) sample.outcome(com.peng.tingshu.ai.service.RemoteRerankGate.Outcome.REJECTED);
+            if (classifiedFailures) throw DependencyFailure.temporary("remote_embedding_capacity");
+            return null;
+        }
+        try {
+            return postWithPermit(url, apiKey, body, timeoutSeconds, operation, classifiedFailures, sample);
+        } finally {
+            slots.release();
+            if (background) backgroundSlots.release();
+        }
+    }
+
+    private JSONObject postWithPermit(String url, String apiKey, JSONObject body, Integer timeoutSeconds, String operation, boolean classifiedFailures,
+                                      com.peng.tingshu.ai.service.RemoteRerankGate.Sample sample) {
         metrics.attempted(operation);
         boolean usageRecorded = false;
         try {
@@ -144,8 +199,12 @@ public class SiliconFlowClient {
                     .header("Authorization", "Bearer " + apiKey)
                     .POST(HttpRequest.BodyPublishers.ofString(body.toJSONString(), StandardCharsets.UTF_8))
                     .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response = CancellableHttp.send(httpClient, request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() / 100 != 2) {
+                if (sample != null) sample.outcome(response.statusCode() == 429
+                        ? com.peng.tingshu.ai.service.RemoteRerankGate.Outcome.RATE_LIMITED : response.statusCode() >= 500
+                        ? com.peng.tingshu.ai.service.RemoteRerankGate.Outcome.SERVER_ERROR : com.peng.tingshu.ai.service.RemoteRerankGate.Outcome.INVALID);
+                if (classifiedFailures) throw DependencyFailure.http("remote_embedding", response);
                 log.warn("硅基流动请求失败, status={}, url={}", response.statusCode(), url);
                 return null;
             }
@@ -154,7 +213,22 @@ public class SiliconFlowClient {
             metrics.usage(operation, usage == null ? null : usage.getLong("total_tokens"), 0L);
             usageRecorded = true;
             return result;
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            if (sample != null) sample.outcome(com.peng.tingshu.ai.service.RemoteRerankGate.Outcome.CANCELLED);
+            throw cancelled;
+        } catch (InterruptedException interrupted) {
+            if (sample != null) sample.outcome(com.peng.tingshu.ai.service.RemoteRerankGate.Outcome.CANCELLED);
+            Thread.currentThread().interrupt();
+            throw new java.util.concurrent.CancellationException("Remote inference interrupted");
+        } catch (DependencyFailure failure) {
+            throw failure;
+        } catch (java.io.IOException failure) {
+            if (sample != null) sample.outcome(failure instanceof java.net.http.HttpTimeoutException
+                    ? com.peng.tingshu.ai.service.RemoteRerankGate.Outcome.TIMEOUT : com.peng.tingshu.ai.service.RemoteRerankGate.Outcome.TRANSPORT);
+            if (classifiedFailures) throw DependencyFailure.transport("remote_embedding", failure);
+            return null;
         } catch (Exception e) {
+            if (classifiedFailures) throw DependencyFailure.permanent("remote_embedding_contract", e);
             log.warn("硅基流动请求异常, url={}", url, e);
             return null;
         } finally {

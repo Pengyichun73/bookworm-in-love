@@ -5,6 +5,8 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.text.Normalizer;
+import java.util.Locale;
 
 public final class KnowledgeText {
     public static String hash(String value) {
@@ -18,6 +20,18 @@ public final class KnowledgeText {
     public static String fingerprint(String title, String content, boolean eligible) {
         String body = content == null ? "" : content;
         return hash(title.length() + ":" + title + body.length() + ":" + body + ":" + eligible);
+    }
+
+    public static String contentGroupKey(String title, String content) {
+        String body = content == null ? "" : content;
+        if (title != null && !title.isBlank()) {
+            String prefix = title + "\n";
+            if (body.startsWith(prefix)) body = body.substring(prefix.length());
+        }
+        body = body.replaceFirst("^审核字幕；专辑ID=\\d+；声音ID=\\d+；版本=\\d+\\r?\\n", "");
+        String normalized = Normalizer.normalize((title == null ? "" : title) + "\n" + body, Normalizer.Form.NFC)
+                .replaceAll("[\\t ]+", " ").replace("\r\n", "\n").trim();
+        return hash(normalized);
     }
 
     public static List<String> split(String content) {

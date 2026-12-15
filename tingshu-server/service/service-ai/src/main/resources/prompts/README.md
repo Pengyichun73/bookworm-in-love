@@ -15,12 +15,13 @@
 | `audio/system.txt`、`audio/user.txt` | 已审核字幕的语义回答规则与输入模板 | `AudioContentService` |
 | `audio/scope-published.txt`、`audio/scope-cutoff.txt` | 完整发布范围或防剧透时间边界 | `AudioContentService` |
 | `audio/overview.txt`、`audio/highlights.txt`、`audio/question.txt` | 概览、亮点、问答三种任务指令 | `AudioContentService` |
+| `audio/verify-system.txt`、`audio/verify-user.txt` | 逐行核对每个事实子句是否由该行引用证据支持；失败时禁止发布生成稿 | `AudioClaimVerifier` |
 | `retrieval/hyde-system.txt`、`retrieval/hyde-user.txt` | HyDE 假设性查询扩展；输出不作为事实证据 | `RetrievalService` |
 | `retrieval/embedding-query.txt` | BGE 查询侧既有检索指令 | `LocalEmbeddingClient.embedQuery` |
 | `knowledge/evidence.txt` | 来源标识、适用范围、标题与正文包装 | `KnowledgeGovernance.describe` |
 | `knowledge/*-scope.txt` | FAQ、专辑、字幕与未知来源的适用范围 | `KnowledgeGovernance.describe` |
 
-共 22 个模板。统一注册与加载入口为 `com.peng.tingshu.ai.prompt.PromptTemplate`。
+共 24 个模板。统一注册与加载入口为 `com.peng.tingshu.ai.prompt.PromptTemplate`。
 
 ## 调用与维护
 

@@ -1,4 +1,6 @@
 import com.peng.tingshu.ai.config.AiProperties;
+import com.peng.tingshu.ai.config.AiRuntimeProperties;
+import com.peng.tingshu.ai.config.KnowledgeRetrievalProperties;
 import com.peng.tingshu.ai.config.KnowledgeSyncProperties;
 import com.peng.tingshu.ai.service.*;
 import com.peng.tingshu.album.client.AssistantFeignClient;
@@ -33,7 +35,8 @@ public class PublicKnowledgeChecks {
         album.setAlbumTitle("第一道晚风");
         album.setIncludeTrackCount(6);
         RankingFeignClient rankings = (categoryId, dimension) -> Result.ok(List.of(album));
-        var service = new RankingQueryService(categories, rankings);
+        var service = new RankingQueryService(new PublicRankingReads(categories, rankings,
+                new PublicReadSingleflight(new AiRuntimeProperties(), null)));
         check(service.supports("不分分类，告诉我全站第一名。"), "global-first-is-ranking");
         check(service.query("不分分类，告诉我全站第一名。", null, null).status().equals("clarification"), "global-needs-scope");
         check(service.query("全站第一名", 1L, "playStatNum").status().equals("clarification"), "explicit-global-overrides-old-category");
@@ -47,6 +50,16 @@ public class PublicKnowledgeChecks {
         check(missing.status().equals("empty") && missing.answer().contains("前10名") && missing.answer().contains("不能据此"), "outside-top-ten-not-zero-plays");
         check(service.query("今天音乐的榜首是谁？", null, null).answer().contains("累计指标榜"), "daily-request-not-fake-daily-rank");
         check(service.query("音乐评论榜第十一名是谁？", null, null).status().equals("clarification"), "rank-eleven-stays-out-of-range");
+        var emptyRanking = new RankingQueryService(new PublicRankingReads(categories, (categoryId, dimension) -> Result.ok(List.of()),
+                new PublicReadSingleflight(new AiRuntimeProperties(), null)))
+                .query("当前分类的榜首是谁？", 1L, "playStatNum");
+        check(emptyRanking.status().equals("empty") && emptyRanking.snapshot().entries().isEmpty(), "U08-successful-empty-chart-not-outage");
+        var failedRanking = new RankingQueryService(new PublicRankingReads(categories,
+                (categoryId, dimension) -> { throw new IllegalStateException("isolated upstream outage"); },
+                new PublicReadSingleflight(new AiRuntimeProperties(), null)))
+                .query("当前排行榜第一名是谁？", 1L, "playStatNum");
+        check(failedRanking.status().equals("unavailable") && failedRanking.snapshot() == null
+                && failedRanking.evidence().isEmpty(), "B19-upstream-outage-not-empty-or-stale-ranking");
         check(KnowledgeKeywords.groups("要传哪种格式的歌词文件？").stream().anyMatch(group -> group.contains("字幕")), "lyrics-recalls-transcript-synonym");
         check(KnowledgeKeywords.groups("要传哪种格式的歌词文件？").stream().anyMatch(group -> group.contains("srt")), "format-recalls-format-evidence");
         check(KnowledgeKeywords.groups("退钱可以吗").stream().anyMatch(group -> group.contains("退款")), "refund-synonym");
@@ -70,8 +83,9 @@ public class PublicKnowledgeChecks {
         var sync = new KnowledgeSyncProperties();
         var metrics = new AiKnowledgeMetrics(capture, sync);
         try {
-            var store = new KnowledgeSyncStore(capture, manager, sync, properties);
-            var knowledge = new KnowledgeBaseService(store, null, null, manager, metrics, null);
+            var store = new KnowledgeSyncStore(capture, manager, sync, properties,
+                    new KnowledgeChunker(new KnowledgeRetrievalProperties(), null));
+            var knowledge = new KnowledgeBaseService(store, null, null, manager, metrics, null, null, null);
             knowledge.keywordCandidates("要传哪种格式的歌词文件？", 16, 99L);
         } finally {
             metrics.close();

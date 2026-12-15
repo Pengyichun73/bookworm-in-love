@@ -1,14 +1,10 @@
 package com.peng.tingshu.ai.service;
 
 import com.peng.tingshu.ai.vo.RankingSnapshot;
-import com.peng.tingshu.album.client.AssistantFeignClient;
-import com.peng.tingshu.search.client.RankingFeignClient;
 import com.peng.tingshu.vo.album.CatalogCategory;
 import com.peng.tingshu.vo.album.CatalogEvidence;
-import com.peng.tingshu.vo.search.AlbumInfoIndexVo;
 import org.springframework.stereotype.Service;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,12 +18,10 @@ public class RankingQueryService {
     private static final Pattern TOP = Pattern.compile("(?:前|top\\s*)([0-9零〇一二三四五六七八九十百两]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern QUOTED = Pattern.compile("[《“\"]([^》”\"]{1,200})[》”\"]");
     private static final Pattern RANK_REQUEST = Pattern.compile("第[0-9零〇一二三四五六七八九十百两几]+名|榜首|冠军|前[0-9零〇一二三四五六七八九十百两]+名?");
-    private final AssistantFeignClient categories;
-    private final RankingFeignClient rankings;
+    private final PublicRankingReads reads;
 
-    public RankingQueryService(AssistantFeignClient categories, RankingFeignClient rankings) {
-        this.categories = categories;
-        this.rankings = rankings;
+    public RankingQueryService(PublicRankingReads reads) {
+        this.reads = reads;
     }
 
     public boolean supports(String question) {
@@ -36,6 +30,8 @@ public class RankingQueryService {
 
     public boolean supports(String question, Long categoryId) {
         question = QUOTED.matcher(question).replaceAll("");
+        if (contains(question, "创作者", "主播", "用户排名", "粉丝", "月听众")
+                && !contains(question, "专辑", "播放榜", "播放量榜", "热度榜", "订阅榜", "购买榜", "评论榜")) return false;
         return contains(question, "排行", "榜单", "榜首", "热榜", "播放榜", "播放量榜", "热度榜", "订阅榜", "购买榜", "评论榜",
                 "播放最多", "评论最多", "订阅最多", "购买最多", "销量最高", "排名", "热门", "热度")
                 || RANK_REQUEST.matcher(question).find()
@@ -47,9 +43,7 @@ public class RankingQueryService {
         List<String> tools = new ArrayList<>();
         try {
             tools.add("getPublicCategories");
-            var categoryResult = categories.categories();
-            if (categoryResult == null || !Integer.valueOf(200).equals(categoryResult.getCode()) || categoryResult.getData() == null) throw new IllegalStateException();
-            List<CatalogCategory> choices = categoryResult.getData();
+            List<CatalogCategory> choices = reads.categories();
             String categoryQuestion = QUOTED.matcher(question).replaceAll("");
             var explicit = choices.stream().filter(category -> categoryQuestion.contains(category.name())).toList();
             if (explicit.size() > 1 || contains(categoryQuestion, "全站", "所有分类", "不分分类")) {
@@ -82,15 +76,14 @@ public class RankingQueryService {
             }
 
             tools.add("getRankingList");
-            var rankingResult = rankings.ranking(category.id(), dimension);
-            if (rankingResult == null || !Integer.valueOf(200).equals(rankingResult.getCode()) || rankingResult.getData() == null) throw new IllegalStateException();
-            List<AlbumInfoIndexVo> albums = rankingResult.getData();
+            var rankingResult = reads.ranking(category.id(), dimension);
+            var albums = rankingResult.rows();
             String scope = category.name() + (defaultCategory ? "（默认分类）" : "") + "的" + LABELS.get(dimension);
             List<RankingSnapshot.Entry> entries = new ArrayList<>();
             for (int index = 0; index < albums.size(); index++) {
                 var album = albums.get(index);
-                entries.add(new RankingSnapshot.Entry(index + 1, album.getId(), album.getAlbumTitle(), album.getAnnouncerName(),
-                        album.getIncludeTrackCount(), value(album, dimension), "/album/" + album.getId()));
+                entries.add(new RankingSnapshot.Entry(index + 1, album.id(), album.title(), album.creator(),
+                        album.trackCount(), album.value(), "/album/" + album.id()));
             }
             String status = "ok";
             String answer;
@@ -119,9 +112,10 @@ public class RankingQueryService {
                 shown = entries.stream().limit(requestedCount).toList();
                 answer = scope + "当前前" + shown.size() + "名：\n" + shown.stream().map(entry -> entry.rank() + ". 《" + entry.title() + "》").collect(java.util.stream.Collectors.joining("\n"));
             }
-            var snapshot = new RankingSnapshot(category.id(), category.name(), dimension, LABELS.get(dimension), Instant.now().toString(), defaultCategory, entries.size(), shown);
+            var snapshot = new RankingSnapshot(category.id(), category.name(), dimension, LABELS.get(dimension), rankingResult.retrievedAt(), defaultCategory, entries.size(), shown);
             return outcome(status, answer, snapshot, tools);
         } catch (RuntimeException failure) {
+            QueryOutcome.checkCancellation();
             return outcome("unavailable", "排行榜接口暂时无法读取，请稍后重试；这次没有取得有效榜单，无法确认名次。", null, tools);
         }
     }
@@ -130,16 +124,6 @@ public class RankingQueryService {
         List<CatalogEvidence> evidence = snapshot == null ? List.of() : snapshot.entries().stream().map(entry -> new CatalogEvidence(entry.albumId(), entry.title(), entry.path(),
                 snapshot.categoryName() + " · " + snapshot.dimensionLabel() + " 第" + entry.rank() + "名；来源：排行榜接口；查询时间=" + snapshot.retrievedAt(), "ranking")).toList();
         return new Outcome(status, answer, snapshot, List.copyOf(tools), evidence);
-    }
-
-    private Integer value(AlbumInfoIndexVo album, String dimension) {
-        return switch (dimension) {
-            case "playStatNum" -> album.getPlayStatNum();
-            case "subscribeStatNum" -> album.getSubscribeStatNum();
-            case "buyStatNum" -> album.getBuyStatNum();
-            case "commentStatNum" -> album.getCommentStatNum();
-            default -> null;
-        };
     }
 
     private int number(String value) {

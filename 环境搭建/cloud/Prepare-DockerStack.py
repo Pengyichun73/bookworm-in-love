@@ -2,6 +2,7 @@ import json
 import os
 import zipfile
 from pathlib import Path
+from ai_features import apply_ai_features
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,13 +69,7 @@ def main():
             feature_path = OUTPUT / 'features.json'
             if feature_path.is_file():
                 features = json.loads(feature_path.read_text(encoding='utf-8-sig'))
-                for key in ['ai.ingestion.enabled', 'ai.ingestion.events-enabled', 'ai.ingestion.local-batch-enabled', 'ai.embedding.local-only']:
-                    if isinstance(features.get(key), bool):
-                        config[key] = features[key]
-                scope = features.get('ai.ingestion.local-batch-source-kind', 'all')
-                if scope not in ('all', 'transcript'):
-                    raise ValueError('Invalid local GPU backfill source kind')
-                config['ai.ingestion.local-batch-source-kind'] = scope
+                apply_ai_features(config, features)
         path = OUTPUT / (name + '.properties')
         path.write_text('\n'.join(key + '=' + property_value(value) for key, value in config.items()) + '\n', encoding='ascii')
         environment = {'TRACE_LOG_DIR': '/app/logs'}

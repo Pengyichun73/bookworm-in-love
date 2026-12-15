@@ -36,11 +36,19 @@ public class KnowledgeScanService {
     }
 
     public void scan(String kind, int pages) {
+        scanPage(kind, pages, config.getBatchSize());
+    }
+
+    public boolean scanBounded(String kind, int limit) {
+        return scanPage(kind, 1, limit);
+    }
+
+    private boolean scanPage(String kind, int pages, int batchSize) {
         String token = UUID.randomUUID().toString();
         jdbc.update("INSERT IGNORE INTO ai_kb_scan_cursor(source_kind) VALUES (?)", kind);
-        if (jdbc.update("UPDATE ai_kb_scan_cursor SET lease_token=?,lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE source_kind=? AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP(6))", token, config.getLeaseSeconds(), kind) != 1) return;
+        if (jdbc.update("UPDATE ai_kb_scan_cursor SET lease_token=?,lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE source_kind=? AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP(6))", token, config.getLeaseSeconds(), kind) != 1) return false;
         try {
-            int limit = Math.min("transcript".equals(kind) || "track".equals(kind) ? 100 : 500, Math.max(1, config.getBatchSize()));
+            int limit = Math.min("transcript".equals(kind) || "track".equals(kind) ? 100 : 500, Math.max(1, batchSize));
             for (int pageNo = 0; pageNo < Math.min(100, Math.max(1, pages)); pageNo++) {
                 Map<String, Object> cursor = jdbc.queryForMap("SELECT DATE_FORMAT(cursor_time,'%Y-%m-%d %H:%i:%s.%f') AS after_time,cursor_id,DATE_FORMAT(upper_time,'%Y-%m-%d %H:%i:%s.%f') AS upper_time FROM ai_kb_scan_cursor WHERE source_kind=? AND lease_token=?", kind, token);
                 cursor.put("source_kind", kind);
@@ -57,8 +65,9 @@ public class KnowledgeScanService {
                 String next = finished ? LocalDateTime.parse(page.upperTime(), TIME).minusSeconds(Math.max(5, config.getLookbackSeconds())).format(TIME) : last.updatedAt();
                 long nextId = finished ? 0 : last.id();
                 if (jdbc.update("UPDATE ai_kb_scan_cursor SET cursor_time=?,cursor_id=?,upper_time=? WHERE source_kind=? AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)", next, nextId, finished ? null : page.upperTime(), kind, token) != 1) throw new IllegalStateException("Knowledge scan checkpoint lease lost");
-                if (finished) return;
+                if (finished) return true;
             }
+            return true;
         } finally {
             jdbc.update("UPDATE ai_kb_scan_cursor SET lease_until=NULL WHERE source_kind=? AND lease_token=?", kind, token);
         }

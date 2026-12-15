@@ -155,9 +155,7 @@ public class AudioContentService {
                     QueryOutcome.checkCancellation();
                     if (AiExecution.current() != null && AiExecution.current().emitted()) throw failure;
                     metrics.add("audio.semantic.fallback", 1);
-                    String reason = failure instanceof ChatGenerationException generated
-                            ? generated.reason().name().toLowerCase(Locale.ROOT)
-                            : "validation";
+                    String reason = semanticFailureReason(failure);
                     log.warn("音频语义生成不可用，尝试字幕摘录 trackId={} reason={} failureType={}",
                             trackId, reason, failure.getClass().getSimpleName());
                     semanticFallback = true;
@@ -240,13 +238,67 @@ public class AudioContentService {
         return List.copyOf(evidence);
     }
 
+    private String semanticFailureReason(RuntimeException failure) {
+        if (failure instanceof ChatGenerationException generated) {
+            return generated.reason().name().toLowerCase(Locale.ROOT);
+        }
+        if (failure instanceof AudioClaimVerifier.VerificationFailure verification) {
+            return verification.reason();
+        }
+        return switch (failure.getMessage() == null ? "" : failure.getMessage()) {
+            case "Unknown subtitle reference" -> "unknown_reference";
+            case "Missing subtitle reference" -> "missing_reference";
+            case "Unsupported numeric claim" -> "unsupported_number";
+            case "Unvalidated analysis line too long" -> "analysis_line_too_long";
+            case "No validated analysis answer" -> "no_validated_answer";
+            case "Audio source changed" -> "source_changed";
+            default -> "validation_other";
+        };
+    }
+
+    private String retainSupportedClaims(String candidate, List<AudioClaimVerifier.ClaimDecision> decisions,
+                                         List<TranscriptCue> cues, LinkedHashSet<Integer> used) {
+        Map<Integer, AudioClaimVerifier.ClaimDecision> byId = decisions.stream()
+                .collect(java.util.stream.Collectors.toMap(AudioClaimVerifier.ClaimDecision::id, decision -> decision));
+        StringBuilder retained = new StringBuilder();
+        used.clear();
+        int claimId = 0;
+        for (String line : candidate.lines().filter(value -> !value.isBlank()).toList()) {
+            var matcher = Pattern.compile("【([1-9][0-9]*)】").matcher(line);
+            LinkedHashSet<Integer> references = new LinkedHashSet<>();
+            while (matcher.find()) {
+                long number = Long.parseLong(matcher.group(1));
+                if (number > cues.size()) throw new AudioClaimVerifier.VerificationFailure("unknown_reference");
+                references.add((int) number - 1);
+            }
+            if (references.isEmpty()) {
+                if (!line.trim().matches("未查到确切信息[。.!！]?")) {
+                    throw new AudioClaimVerifier.VerificationFailure("missing_reference");
+                }
+                retained.append(line).append('\n');
+                continue;
+            }
+            claimId++;
+            var decision = byId.get(claimId);
+            if (decision == null) throw new AudioClaimVerifier.VerificationFailure("verifier_schema_mismatch");
+            if (decision.supported()) {
+                retained.append(line).append('\n');
+                used.addAll(references);
+            }
+        }
+        if (claimId != decisions.size()) throw new AudioClaimVerifier.VerificationFailure("verifier_schema_mismatch");
+        if (retained.isEmpty()) throw new AudioClaimVerifier.VerificationFailure("no_supported_claims");
+        return retained.toString();
+    }
+
     private ChatResponse semanticEvidence(ChatResponse response, KnowledgeSourceSnapshot source, long revision, List<TranscriptCue> cues,
                                   String fingerprint, String mode, long cutoff, String task) {
         String modelKey = properties.getChat().getBaseUrl() + "|" + properties.getChat().getModel() + "|" + properties.getChat().getStreamMaxTokens();
         String promptVersion = PromptTemplate.fingerprint(PromptTemplate.AUDIO_SYSTEM, PromptTemplate.AUDIO_USER,
                 PromptTemplate.AUDIO_SCOPE_PUBLISHED, PromptTemplate.AUDIO_SCOPE_CUTOFF,
-                PromptTemplate.AUDIO_OVERVIEW, PromptTemplate.AUDIO_HIGHLIGHTS, PromptTemplate.AUDIO_QUESTION);
-        String key = "ai:audio:semantic:" + KnowledgeText.hash("semantic-v3-bounded-lines|" + source.id() + "|" + revision + "|" + fingerprint + "|" + mode + "|" + cutoff + "|" + task + "|" + modelKey + "|" + promptVersion);
+                PromptTemplate.AUDIO_OVERVIEW, PromptTemplate.AUDIO_HIGHLIGHTS, PromptTemplate.AUDIO_QUESTION,
+                PromptTemplate.AUDIO_VERIFY_SYSTEM, PromptTemplate.AUDIO_VERIFY_USER);
+        String key = "ai:audio:semantic:" + KnowledgeText.hash("semantic-v4-verified-claims|" + source.id() + "|" + revision + "|" + fingerprint + "|" + mode + "|" + cutoff + "|" + task + "|" + modelKey + "|" + promptVersion);
         boolean cacheable = !"auto".equalsIgnoreCase(properties.getChat().getModel());
         Runnable validate = () -> {
             AiExecution execution = AiExecution.current(); if (execution != null) execution.check();
@@ -312,14 +364,6 @@ public class AudioContentService {
                 used.addAll(lineUsed);
                 lines[0]++;
                 String text = (lineUsed.isEmpty() ? "这次还没找到足够可靠的依据来回答。可以补充一句原文，或缩小到具体片段，我再帮你核对。" : line.strip()) + "\n";
-                AiExecution execution = AiExecution.current();
-                if (execution != null) {
-                    if (!lineUsed.isEmpty() && response.getCitations().isEmpty()) {
-                        addCitations(response, source, revision, cues, List.of(lineUsed.iterator().next()));
-                        execution.mediaEvidence(response);
-                    }
-                    execution.emit(text);
-                }
                 answer.append(text);
             };
             chat.stream(system, PromptTemplate.AUDIO_USER.render(Map.of(
@@ -331,10 +375,29 @@ public class AudioContentService {
             });
             if (!pending.isEmpty()) flush.accept(pending.toString());
             if (answer.isEmpty()) throw new IllegalStateException("No validated analysis answer");
+            List<AudioClaimVerifier.ClaimDecision> decisions = AudioClaimVerifier.verify(answer.toString(), cues, chat, json);
+            List<AudioClaimVerifier.ClaimDecision> rejected = decisions.stream().filter(decision -> !decision.supported()).toList();
+            if (!rejected.isEmpty()) {
+                String diagnostic = rejected.stream().map(decision -> "claim=" + decision.id()
+                        + ",evidenceRefs=" + decision.evidenceRefs()
+                        + ",evidenceRangesMs=" + decision.evidenceRefs().stream()
+                        .map(index -> cues.get(index - 1).startMs() + "-" + cues.get(index - 1).endMs()).toList()
+                        + ",reasonCodes=" + decision.reasons())
+                        .collect(java.util.stream.Collectors.joining(";"));
+                log.warn("音频摘要主张核验未通过 trackId={} rejectedClaims={}", source.id(), diagnostic);
+            }
+            String candidateAnswer = answer.toString();
+            answer.setLength(0);
+            answer.append(retainSupportedClaims(candidateAnswer, decisions, cues, used));
             validate.run();
             response.setAnswer(answer.toString()); response.setQueryStatus(used.isEmpty() ? "empty" : "ok"); response.setRetrievalMode("audio-semantic");
             response.getCitations().clear();
             addCitations(response, source, revision, cues, new ArrayList<>(used));
+            AiExecution execution = AiExecution.current();
+            if (execution != null) {
+                execution.mediaEvidence(response);
+                answer.toString().lines().forEach(line -> execution.emit(line + "\n"));
+            }
             if (cacheable && !used.isEmpty()) {
                 try { redis.opsForValue().set(key, json.writeValueAsString(java.util.Map.of("answer", answer.toString(), "used", used)), Duration.ofSeconds(ttlSeconds)); }
                 catch (Exception failure) { metrics.add("audio.semantic.cache_unavailable", 1); }

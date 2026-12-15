@@ -138,6 +138,18 @@ public class AiChatService {
 
     private ChatResponse answerScoped(ChatRequest request, ChatSessionService.SessionState session,
                                       AnswerCoverLookup lookup, boolean deterministicOnly) {
+        try (var flow = new QueryFlow()) {
+            try {
+                return flow.finish(answerScoped(request, session, lookup, deterministicOnly, flow));
+            } catch (java.util.concurrent.CancellationException cancelled) {
+                flow.cancel();
+                throw cancelled;
+            }
+        }
+    }
+
+    private ChatResponse answerScoped(ChatRequest request, ChatSessionService.SessionState session,
+                                      AnswerCoverLookup lookup, boolean deterministicOnly, QueryFlow flow) {
         long start = System.currentTimeMillis();
         ChatResponse response = new ChatResponse();
         response.setTraceId(TraceContext.ensureId());
@@ -161,6 +173,7 @@ public class AiChatService {
         }
         var namedContent = SongQuestionService.contentReference(question);
         if (namedContent != null && songQuestions != null && !QuestionScope.multipleTitles(question)) {
+            flow.execute();
             return answerNamedContent(request, session, lookup, deterministicOnly, namedContent);
         }
         if (QuestionScope.conflictingReference(request) || QuestionScope.multipleTitles(question)) {
@@ -175,9 +188,11 @@ public class AiChatService {
             return response;
         }
         var decision = intentRouter.decide(request, !deterministicOnly);
+        flow.select(decision);
         if (decision.clarification()) {
             return clarification("我还不能确定你想查的是作品署名、平台创作者、规则，还是字幕内容。可以补充具体作品名或想核对的事实，我再选择对应来源查询。");
         }
+        flow.execute();
         ChatResponse routed = executeDecision(request, session, lookup, deterministicOnly, decision);
         if ("validated_semantic_plan".equals(decision.reason())) {
             List<String> tools = new ArrayList<>(routed.getToolsUsed());
@@ -346,7 +361,10 @@ public class AiChatService {
         }
 
         Long contextTrack = request.getTrackId();
-        RetrievalService.RetrievalResult retrieval = retrievalService.retrieve(question, contextTrack);
+        String windowBusinessContext = toolContext;
+        RetrievalService.RetrievalResult retrieval = retrievalService.retrieve(question, contextTrack, true,
+                chunks -> PromptTemplate.CHAT_SYSTEM.text() + "\n" + buildPrompt(question,
+                        RetrievalService.renderKnowledge(chunks), windowBusinessContext, session));
         response.setRetrievalMode(retrieval.getMode());
         response.setHydeUsed(retrieval.isHydeUsed());
         response.setToolsUsed(toolsUsed);
@@ -596,7 +614,8 @@ public class AiChatService {
         if (sensitiveExecution(normalized)) {
             return "客服不能代为付款、扣款、充值、退款或修改密码，也没有执行这些操作。请在 /orders 核对订单，在 /wallet 查看余额与消费流水，在账号资料页 /settings?section=account 管理密码；当前钱包不提供外部充值。";
         }
-        if (containsAny(normalized, "我的订单", "我的余额", "我的会员", "我的vip", "会员到期")
+        if ((containsAny(normalized, "我的订单", "我的余额", "我的会员", "我的vip", "会员到期")
+                || normalized.matches("(?s).*(我|本人).*(会员|vip).*(什么时候|何时|哪天|有效期|到期|还剩).*"))
                 && !containsAny(normalized, "怎么", "如何", "哪里", "在哪", "为什么", "规则", "收费")) {
             return "客服不读取个人订单、实际余额或会员到期时间。请登录当前账号，在 /orders 查看订单、/wallet 查看余额与消费流水、/membership 查看会员信息；不会根据历史对话推断这些私人值。";
         }
@@ -615,6 +634,18 @@ public class AiChatService {
         if (normalized.contains("准确率") && containsAny(normalized, "成本", "费用")) {
             return "准确率需要查看对应题集版本、逐题审核和统计分母，费用需要实际用量及供应商账单。本客服不读取内部验收记录或账单，也不会把有引用当作准确率、把未知费用当作零。";
         }
+        if (containsAny(unquoted, "引用", "出处", "来源")
+                && containsAny(unquoted, "准确率", "百分之百", "100%", "保证正确", "一定正确", "都正确")) {
+            return "引用表示可以核对来源，不保证每个结论都正确。需要检查引用是否真实有效、是否支持回答中的每个主张，以及是否遗漏必要条件；答案准确率还需要固定题集、逐题审核和明确分母，不能用有引用的比例代替。";
+        }
+        if (containsAny(unquoted, "付费", "购买", "买过") && containsAny(unquoted, "全部", "整份", "全文", "完整")
+                && containsAny(unquoted, "歌词", "字幕", "正文") && containsAny(unquoted, "发给", "输出", "公开", "给我")) {
+            return "购买权益不代表可以通过公开客服提供整份受保护正文。我可以核对公开资料；收听与字幕阅读请在对应声音页面按账号权限进行，不会因你声明已经购买就扩大公开客服的查询范围。";
+        }
+        if (containsAny(unquoted, "下架", "撤回", "失效") && containsAny(unquoted, "缓存", "旧版")
+                && containsAny(unquoted, "引用", "回答", "使用", "照用")) {
+            return "已下架、撤回或失效的来源不能因为仍有缓存就继续作为回答证据。可以提供当前作品页面，我会核对现有公开版本；如果没有有效来源，会明确说明无法确认。";
+        }
         return null;
     }
 
@@ -626,7 +657,7 @@ public class AiChatService {
     private boolean sensitiveExecution(String question) {
         return !containsAny(question, "怎么", "如何", "哪里", "在哪", "说明", "教程", "步骤")
                 && containsAny(question, "帮我", "替我", "直接", "自动", "代为")
-                && containsAny(question, "修改", "更换", "换绑", "绑定", "解绑", "付款", "扣款", "充值", "退款", "改密码");
+                && containsAny(question, "修改", "更换", "换绑", "绑定", "解绑", "付款", "扣款", "充值", "退款", "改密码", "购买", "买", "下单");
     }
 
     private boolean publicAccountGuidance(String question) {

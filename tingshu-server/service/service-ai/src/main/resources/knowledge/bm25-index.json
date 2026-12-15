@@ -1,0 +1,23 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0,
+    "analysis": {
+      "analyzer": {
+        "kb_cjk": { "type": "custom", "tokenizer": "standard", "filter": ["cjk_width", "lowercase", "cjk_bigram"] }
+      }
+    }
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "_meta": { "pipeline": "bookworm-kb-bm25-v1" },
+    "properties": {
+      "chunk_id": { "type": "long" },
+      "revision_id": { "type": "long" },
+      "source_kind": { "type": "keyword" },
+      "source_id": { "type": "long" },
+      "title": { "type": "text", "analyzer": "kb_cjk", "similarity": "BM25" },
+      "content": { "type": "text", "analyzer": "kb_cjk", "similarity": "BM25" }
+    }
+  }
+}

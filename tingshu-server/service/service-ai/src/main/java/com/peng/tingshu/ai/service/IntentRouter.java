@@ -12,6 +12,7 @@ import java.text.Normalizer;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.Map;
+import java.util.List;
 
 @Slf4j
 @Component
@@ -42,6 +43,12 @@ public class IntentRouter {
     }
 
     public record Decision(QuestionIntent intent, String question, String reason, boolean clarification) { }
+    private record Rule(String id, boolean matches, QuestionIntent intent) { }
+
+    private Decision first(String question, List<Rule> rules) {
+        return rules.stream().filter(Rule::matches).findFirst()
+                .map(rule -> decision(rule.intent(), question, rule.id(), false)).orElse(null);
+    }
 
     public Decision decide(ChatRequest request, boolean allowPlanning) {
         String question = request.getQuestion().trim();
@@ -51,19 +58,18 @@ public class IntentRouter {
                 && (request.getAnalysisMode() == null || "question".equals(request.getAnalysisMode()));
         Set<QuestionIntent> candidates = new LinkedHashSet<>();
         if (songAllowed && songs.supports(question)) candidates.add(QuestionIntent.SONG);
-        if (AudioContentService.performanceQuestion(question) && !candidates.contains(QuestionIntent.SONG)) {
-            return decision(QuestionIntent.AUDIO_CONTENT, question, "unsupported_audio_capability", false);
-        }
-        if (explicitAnalysis && !candidates.contains(QuestionIntent.SONG)) {
-            return decision(QuestionIntent.AUDIO_ANALYSIS, question, "explicit_scope", false);
-        }
+        Decision explicit = first(question, List.of(
+                new Rule("unsupported_audio_capability", AudioContentService.performanceQuestion(question) && !candidates.contains(QuestionIntent.SONG), QuestionIntent.AUDIO_CONTENT),
+                new Rule("explicit_scope", explicitAnalysis && !candidates.contains(QuestionIntent.SONG), QuestionIntent.AUDIO_ANALYSIS)));
+        if (explicit != null) return explicit;
         if (creators.supports(question, request.getCreatorId())) candidates.add(QuestionIntent.CREATOR);
         if (rankings.supports(question, request.getRankingCategoryId())) candidates.add(QuestionIntent.RANKING);
         if (faqs.supports(question)) candidates.add(QuestionIntent.FAQ);
         if (audio.supports(question) || request.getTrackId() != null && "question".equals(request.getAnalysisMode())) {
             candidates.add(QuestionIntent.AUDIO_CONTENT);
         }
-        if (catalog.isDirectQuestion(question, request.getAlbumId(), request.getTrackId())) candidates.add(QuestionIntent.CATALOG_OR_KNOWLEDGE);
+        if (catalog.isDirectQuestion(question, request.getAlbumId(), request.getTrackId())
+                || catalog.isCommentQuestion(question, request.getAlbumId())) candidates.add(QuestionIntent.CATALOG_OR_KNOWLEDGE);
         if (candidates.contains(QuestionIntent.SONG)) {
             var song = SongQuestionService.parse(question);
             if (song != null && Set.of("performer", "titlePerformer", "lyric", "count").contains(song.mode())) {
@@ -74,13 +80,24 @@ public class IntentRouter {
                 candidates.remove(QuestionIntent.CATALOG_OR_KNOWLEDGE);
             }
         }
+        String intentText = QuestionScope.withoutTitles(question);
+        boolean scopedRanking = candidates.contains(QuestionIntent.RANKING)
+                && rankings.supports(question, request.getRankingCategoryId());
+        boolean scopedCreator = candidates.contains(QuestionIntent.CREATOR)
+                && intentText.matches("(?s).*(创作者|主播|用户主页|用户排名).*");
         boolean ambiguousTitle = QuestionScope.title(question) != null && !songs.supports(question)
-                && !QuestionScope.withoutTitles(question).matches("(?s).*(专辑|合集|有声书).*");
+                && !intentText.matches("(?s).*(专辑|合集|有声书).*") && !scopedRanking && !scopedCreator
+                && !catalog.isCommentQuestion(question, request.getAlbumId());
         boolean contextualRule = request.getTrackId() != null && candidates.contains(QuestionIntent.FAQ);
-        if (candidates.size() == 1 && !ambiguousTitle && !contextualRule && !candidates.contains(QuestionIntent.CREATOR)
-                && !candidates.contains(QuestionIntent.AUDIO_CONTENT)) {
-            return decision(candidates.iterator().next(), question, "literal_capability", false);
-        }
+        Decision literal = first(question, List.of(
+                new Rule("scoped_chart_capability", scopedRanking && !candidates.contains(QuestionIntent.SONG)
+                        && !candidates.contains(QuestionIntent.FAQ) && !candidates.contains(QuestionIntent.AUDIO_CONTENT), QuestionIntent.RANKING),
+                new Rule("single_scoped_content_capability", candidates.equals(Set.of(QuestionIntent.AUDIO_CONTENT))
+                        && request.getTrackId() != null && "question".equals(request.getAnalysisMode()) && !ambiguousTitle, QuestionIntent.AUDIO_CONTENT),
+                new Rule("literal_capability", candidates.size() == 1 && !ambiguousTitle && !contextualRule
+                        && (!candidates.contains(QuestionIntent.CREATOR) || scopedCreator) && !candidates.contains(QuestionIntent.AUDIO_CONTENT),
+                        candidates.size() == 1 ? candidates.iterator().next() : QuestionIntent.CATALOG_OR_KNOWLEDGE)));
+        if (literal != null) return literal;
         if (allowPlanning && chat.isConfigured()) {
             Decision planned = planned(request, candidates);
             if (planned != null) return planned;
@@ -91,17 +108,22 @@ public class IntentRouter {
 
     private Decision planned(ChatRequest request, Set<QuestionIntent> candidates) {
         String question = request.getQuestion();
+        Set<String> allowedTools = planningTools(request, candidates);
         String context = PromptTemplate.INTENT_USER.render(Map.of(
                 "question", question,
                 "hasTrack", String.valueOf(request.getTrackId() != null),
                 "hasCreator", String.valueOf(request.getCreatorId() != null),
-                "candidates", String.valueOf(candidates)));
+                "candidates", candidates + "; allowedTools=" + allowedTools));
         String raw = chat.plan(PromptTemplate.INTENT_SYSTEM.text(), context);
         if (raw == null || raw.length() > 2048) return null;
         try {
             JsonNode plan = json.readTree(raw);
             if (!plan.isObject() || plan.size() != 2 || !plan.path("tool").isTextual() || !plan.path("term").isTextual()) return null;
             String tool = plan.path("tool").asText();
+            if (!allowedTools.contains(tool)) {
+                log.info("AI 查询规划拒绝 reason=outside_candidate_tools");
+                return null;
+            }
             String term = plan.path("term").asText().strip();
             if (term.length() > 180 || term.chars().anyMatch(Character::isISOControl)) return null;
             if (!term.isEmpty() && !normalize(question).contains(normalize(term))) return null;
@@ -150,6 +172,21 @@ public class IntentRouter {
             QueryOutcome.checkCancellation();
             return null;
         }
+    }
+
+    private Set<String> planningTools(ChatRequest request, Set<QuestionIntent> candidates) {
+        Set<String> tools = new LinkedHashSet<>(Set.of("clarify"));
+        if (candidates.contains(QuestionIntent.SONG) && request.getSpoilerUntilMs() == null
+                && (request.getAnalysisMode() == null || "question".equals(request.getAnalysisMode()))) {
+            tools.addAll(List.of("song_title", "song_count", "lyric_lookup", "song_performer"));
+        }
+        if (candidates.contains(QuestionIntent.CATALOG_OR_KNOWLEDGE) || candidates.isEmpty()) tools.add("album_lookup");
+        if (candidates.contains(QuestionIntent.AUDIO_CONTENT) && request.getTrackId() != null) tools.add("audio_question");
+        if (candidates.contains(QuestionIntent.CREATOR)) tools.add("creator_profile");
+        if (candidates.contains(QuestionIntent.RANKING)) tools.add("ranking");
+        if (candidates.contains(QuestionIntent.FAQ)) tools.add("faq");
+        if (candidates.isEmpty() || candidates.equals(Set.of(QuestionIntent.CATALOG_OR_KNOWLEDGE))) tools.add("knowledge");
+        return tools;
     }
 
     private String normalize(String value) {

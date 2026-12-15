@@ -5,6 +5,7 @@ import com.peng.tingshu.ai.client.ChatClient;
 import com.peng.tingshu.ai.client.QdrantClient;
 import com.peng.tingshu.ai.client.SiliconFlowClient;
 import com.peng.tingshu.ai.config.AiProperties;
+import com.peng.tingshu.ai.config.KnowledgeRetrievalProperties;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.function.Function;
 
 @Slf4j
 @Service
@@ -25,19 +27,30 @@ public class RetrievalService {
     private final QdrantClient qdrantClient;
     private final ChatClient chatClient;
     private final KnowledgeBaseService knowledgeBaseService;
+    private final RetrievalDagExecutor dagExecutor;
+    private final KnowledgeRetrievalProperties knowledgeConfig;
+    private final KnowledgeChunker chunker;
     @org.springframework.beans.factory.annotation.Autowired
     private com.peng.tingshu.ai.client.LocalEmbeddingClient localEmbeddingClient;
+    @org.springframework.beans.factory.annotation.Autowired
+    private KnowledgeDiversity diversity;
 
     public RetrievalService(AiProperties properties,
                             SiliconFlowClient siliconFlowClient,
                             QdrantClient qdrantClient,
                             ChatClient chatClient,
-                            KnowledgeBaseService knowledgeBaseService) {
+                            KnowledgeBaseService knowledgeBaseService,
+                            RetrievalDagExecutor dagExecutor,
+                            KnowledgeRetrievalProperties knowledgeConfig,
+                            KnowledgeChunker chunker) {
         this.properties = properties;
         this.siliconFlowClient = siliconFlowClient;
         this.qdrantClient = qdrantClient;
         this.chatClient = chatClient;
         this.knowledgeBaseService = knowledgeBaseService;
+        this.dagExecutor = dagExecutor;
+        this.knowledgeConfig = knowledgeConfig;
+        this.chunker = chunker;
     }
 
     public RetrievalResult retrieve(String question) {
@@ -49,26 +62,41 @@ public class RetrievalService {
     }
 
     public RetrievalResult retrieve(String question, Long trackId, boolean allowHyde) {
+        return retrieve(question, trackId, allowHyde, chunks -> PromptTemplate.CHAT_SYSTEM.text() + "\n"
+                + PromptTemplate.CHAT_USER.render(Map.of("history", "", "business", "（无）", "question", question,
+                "knowledge", renderKnowledge(chunks))));
+    }
+
+    public RetrievalResult retrieve(String question, Long trackId, boolean allowHyde,
+                                    Function<List<SiliconFlowClient.ScoredChunk>, String> promptRenderer) {
         AiProperties.Retrieval config = properties.getRetrieval();
         int limit = Math.min(100, Math.max(1, config.getCandidateK()));
         Map<String, QueryOutcome> stages = new LinkedHashMap<>();
-        var vectorResult = vectorRecall(question, limit, trackId);
-        var keywordResult = keywordRecall(question, limit, trackId);
+        var branchesResult = dagExecutor.run(() -> vectorRecall(question, limit, trackId),
+                () -> bm25Recall(question, limit, trackId), () -> keywordRecall(question, limit, trackId));
+        var vectorResult = branchesResult.vector();
+        var bm25Result = branchesResult.bm25();
+        var keywordResult = branchesResult.keyword();
         stages.put("vector", vectorResult.outcome());
+        stages.put("bm25", bm25Result.outcome());
         stages.put("keyword", keywordResult.outcome());
         List<SiliconFlowClient.ChunkCandidate> vectors = vectorResult.value();
+        List<SiliconFlowClient.ChunkCandidate> bm25 = bm25Result.value();
         List<SiliconFlowClient.ChunkCandidate> keywords = keywordResult.value();
-        String mode = vectors.isEmpty() ? "keyword" : keywords.isEmpty() ? "vector" : "hybrid";
-        List<List<SiliconFlowClient.ChunkCandidate>> branches = new ArrayList<>();
-        branches.add(vectors);
-        branches.add(keywords);
-        List<SiliconFlowClient.ScoredChunk> fused = fuse(branches, limit);
+        int matchedBranches = (vectors.isEmpty() ? 0 : 1) + (bm25.isEmpty() ? 0 : 1) + (keywords.isEmpty() ? 0 : 1);
+        String mode = matchedBranches > 1 ? "hybrid" : !vectors.isEmpty() ? "vector" : !bm25.isEmpty() ? "bm25" : "keyword";
+        List<RankedBranch> branches = new ArrayList<>();
+        var rrf = knowledgeConfig.getRrf();
+        branches.add(new RankedBranch(vectors, rrf.getVectorWeight()));
+        branches.add(new RankedBranch(bm25, rrf.getBm25Weight()));
+        branches.add(new RankedBranch(keywords, rrf.getKeywordWeight()));
+        List<SiliconFlowClient.ScoredChunk> fused = fuseWeighted(branches, limit);
         if (fused.isEmpty() && trackId != null && trackId > 0) {
             try {
                 var excerpt = knowledgeBaseService.transcriptContext(trackId);
                 stages.put("transcript", excerpt.isEmpty() ? QueryOutcome.EMPTY : QueryOutcome.MATCH);
                 if (!excerpt.isEmpty()) {
-                    fused = fuse(List.of(excerpt), limit);
+                    fused = fuseWeighted(List.of(new RankedBranch(excerpt, 1.0)), limit);
                     mode = "transcript-excerpt";
                 }
             } catch (RuntimeException failure) {
@@ -97,8 +125,8 @@ public class RetrievalService {
                 stages.put("hyde-vector", hydeResult.outcome());
                 List<SiliconFlowClient.ChunkCandidate> hydeCandidates = hydeResult.value();
                 if (!hydeCandidates.isEmpty()) {
-                    branches.add(hydeCandidates);
-                    Ranking expanded = rank(question, fuse(branches, limit));
+                    branches.add(new RankedBranch(hydeCandidates, rrf.getVectorWeight()));
+                    Ranking expanded = rank(question, fuseWeighted(branches, limit));
                     stages.put("hyde-rerank", expanded.outcome());
                     if (expanded.reranked()) ranking = expanded;
                 }
@@ -108,8 +136,10 @@ public class RetrievalService {
         List<SiliconFlowClient.ScoredChunk> available = ranking.chunks();
         if (trackId != null) available = available.stream().filter(item -> (!"transcript".equals(item.getCandidate().getSourceKind()) && !"track".equals(item.getCandidate().getSourceKind()))
                 || trackId.equals(item.getCandidate().getSourceId())).toList();
+        Map<Long, String> contentGroups = Map.of();
         try {
-            var current = knowledgeBaseService.currentIds(available.stream().map(SiliconFlowClient.ScoredChunk::getCandidate).toList());
+            contentGroups = knowledgeBaseService.currentContentGroups(available.stream().map(SiliconFlowClient.ScoredChunk::getCandidate).toList());
+            var current = contentGroups.keySet();
             stages.put("source", available.isEmpty() ? QueryOutcome.NOT_APPLICABLE
                     : current.size() < available.size() ? QueryOutcome.SOURCE_INVALID : QueryOutcome.MATCH);
             available = available.stream().filter(item -> current.contains(item.getCandidate().getChunkId())).toList();
@@ -125,6 +155,46 @@ public class RetrievalService {
             top = dynamicTopK(available, config);
         } else {
             top = available.stream().limit(Math.max(1, config.getFinalTopK())).toList();
+        }
+        int selectionLimit = top.size();
+        List<SiliconFlowClient.ScoredChunk> diversityPool = available.stream()
+                .limit(knowledgeConfig.getDiversity().isEnabled() ? 200 : selectionLimit).toList();
+        top = diversity.select(diversityPool, selectionLimit, contentGroups);
+        stages.put("diversity", knowledgeConfig.getDiversity().isEnabled()
+                ? top.isEmpty() ? QueryOutcome.EMPTY : QueryOutcome.MATCH : QueryOutcome.NOT_APPLICABLE);
+        log.info("知识候选选择 fused={}, verified={}, selectionPool={}, selected={}, diversityEnabled={}",
+                fused.size(), available.size(), diversityPool.size(), top.size(), knowledgeConfig.getDiversity().isEnabled());
+        var windowSettings = knowledgeConfig.getWindowExpansion();
+        if (windowSettings.isEnabled() && !top.isEmpty()) {
+            if (!chunker.tokenizerAvailable()) {
+                stages.put("context-window", QueryOutcome.CONFIGURATION_MISSING);
+            } else {
+                try {
+                    var originalTop = top;
+                    var windowResult = expandWindows(originalTop, windowSettings.getNeighborsPerSide(), windowSettings.getMaxTokens(),
+                            windowSettings.getMaxTokenChecks(), promptRenderer);
+                    stages.put("context-window", windowResult.expanded() == 0 ? QueryOutcome.EMPTY : QueryOutcome.MATCH);
+                    try {
+                        var current = knowledgeBaseService.currentIds(windowResult.chunks().stream()
+                                .map(SiliconFlowClient.ScoredChunk::getCandidate).toList());
+                        top = windowResult.chunks().stream().filter(item -> current.contains(item.getCandidate().getChunkId())).toList();
+                        if (top.size() < windowResult.chunks().size()) stages.put("source", QueryOutcome.SOURCE_INVALID);
+                    } catch (RuntimeException failure) {
+                        QueryOutcome.checkCancellation();
+                        stages.put("source", sourceFailure(failure));
+                        top = List.of();
+                    }
+                } catch (KnowledgeSourceException failure) {
+                    stages.put("source", failure.outcome());
+                    stages.put("context-window", failure.outcome());
+                    top = List.of();
+                } catch (RuntimeException failure) {
+                    QueryOutcome.checkCancellation();
+                    stages.put("context-window", QueryOutcome.DEPENDENCY_UNAVAILABLE);
+                    log.warn("检索上下文窗口暂不可用，保留原始命中片段");
+                    top = diversity.select(diversityPool, selectionLimit, contentGroups);
+                }
+            }
         }
         QueryOutcome outcome = outcome(top, ranking, stages);
         log.info("知识检索完成 outcome={}, stages={}", outcome, stages);
@@ -205,6 +275,138 @@ public class RetrievalService {
         }
     }
 
+    private QueryResult<List<SiliconFlowClient.ChunkCandidate>> bm25Recall(String question, int limit, Long trackId) {
+        try {
+            return knowledgeBaseService.bm25Candidates(question, limit, trackId);
+        } catch (RuntimeException failure) {
+            QueryOutcome.checkCancellation();
+            log.warn("BM25知识来源校验暂不可用");
+            return new QueryResult<>(List.of(), sourceFailure(failure));
+        }
+    }
+
+    public static String renderKnowledge(List<SiliconFlowClient.ScoredChunk> chunks) {
+        StringBuilder knowledge = new StringBuilder();
+        for (int index = 0; index < chunks.size(); index++) {
+            knowledge.append('【').append('K').append(index + 1).append("】")
+                    .append(KnowledgeGovernance.describe(chunks.get(index).getCandidate())).append("\n\n");
+        }
+        return knowledge.toString();
+    }
+
+    private WindowResult expandWindows(List<SiliconFlowClient.ScoredChunk> ranked, int radius, int maxTokens,
+                                       int maximumChecks, Function<List<SiliconFlowClient.ScoredChunk>, String> promptRenderer) {
+        if (!chunker.fitsTokenBudget(promptRenderer.apply(ranked), maxTokens - 64)) return new WindowResult(ranked, 0);
+        var centers = ranked.stream().map(SiliconFlowClient.ScoredChunk::getCandidate).toList();
+        var neighbors = knowledgeBaseService.neighboringChunks(centers, radius);
+        List<SiliconFlowClient.ScoredChunk> expanded = new ArrayList<>(ranked);
+        int changed = 0;
+        int checks = 1;
+        for (int centerPosition = 0; centerPosition < ranked.size() && checks < maximumChecks; centerPosition++) {
+            var scored = ranked.get(centerPosition);
+            var center = scored.getCandidate();
+            var window = neighbors.getOrDefault(center.getChunkId(), List.of());
+            int centerIndex = -1;
+            for (int index = 0; index < window.size(); index++) {
+                if (center.getChunkId().equals(window.get(index).getChunkId())) {
+                    centerIndex = index;
+                    break;
+                }
+            }
+            if (centerIndex < 0) {
+                continue;
+            }
+            String content = windowBody(center);
+            boolean leftAvailable = true;
+            boolean rightAvailable = true;
+            for (int distance = 1; distance <= radius && checks < maximumChecks; distance++) {
+                if (leftAvailable && checks < maximumChecks) {
+                    int index = centerIndex - distance;
+                    if (index < 0) leftAvailable = false;
+                    else {
+                        String candidate = merge(windowBody(window.get(index)), content, "transcript".equals(center.getSourceKind()));
+                        expanded.set(centerPosition, replaceContent(scored, candidate));
+                        checks++;
+                        if (chunker.fitsTokenBudget(promptRenderer.apply(expanded), maxTokens - 64)) content = candidate;
+                        else {
+                            expanded.set(centerPosition, replaceContent(scored, content));
+                            leftAvailable = false;
+                        }
+                    }
+                }
+                if (rightAvailable && checks < maximumChecks) {
+                    int index = centerIndex + distance;
+                    if (index >= window.size()) rightAvailable = false;
+                    else {
+                        String candidate = merge(content, windowBody(window.get(index)), "transcript".equals(center.getSourceKind()));
+                        expanded.set(centerPosition, replaceContent(scored, candidate));
+                        checks++;
+                        if (chunker.fitsTokenBudget(promptRenderer.apply(expanded), maxTokens - 64)) content = candidate;
+                        else {
+                            expanded.set(centerPosition, replaceContent(scored, content));
+                            rightAvailable = false;
+                        }
+                    }
+                }
+            }
+            if (content.equals(windowBody(center))) {
+                expanded.set(centerPosition, scored);
+                continue;
+            }
+            changed++;
+        }
+        return new WindowResult(expanded, changed);
+    }
+
+    private static String stripTitle(SiliconFlowClient.ChunkCandidate candidate) {
+        String content = candidate.getContent();
+        String prefix = candidate.getTitle() == null ? "" : candidate.getTitle() + "\n";
+        return !prefix.isEmpty() && content.startsWith(prefix) ? content.substring(prefix.length()) : content;
+    }
+
+    private static String windowBody(SiliconFlowClient.ChunkCandidate candidate) {
+        String content = stripTitle(candidate);
+        return "transcript".equals(candidate.getSourceKind())
+                ? content.replaceFirst("^审核字幕；专辑ID=\\d+；声音ID=\\d+；版本=\\d+\\r?\\n", "") : content;
+    }
+
+    private static SiliconFlowClient.ScoredChunk replaceContent(SiliconFlowClient.ScoredChunk scored, String content) {
+        var candidate = scored.getCandidate();
+        String originalBody = stripTitle(candidate);
+        String body = windowBody(candidate);
+        String header = originalBody.substring(0, originalBody.length() - body.length());
+        String title = candidate.getTitle() == null || candidate.getTitle().isBlank() ? "" : candidate.getTitle() + "\n";
+        var replacement = new SiliconFlowClient.ChunkCandidate(candidate.getChunkId(), title + header + content,
+                candidate.getTitle(), candidate.getVectorScore());
+        replacement.setSourceKind(candidate.getSourceKind());
+        replacement.setSourceId(candidate.getSourceId());
+        return new SiliconFlowClient.ScoredChunk(replacement, scored.getScore());
+    }
+
+    private static String merge(String before, String after, boolean preserveLines) {
+        if (before.isEmpty()) return after;
+        if (after.isEmpty()) return before;
+        int[] prefix = new int[after.length()];
+        for (int index = 1, length = 0; index < after.length();) {
+            if (after.charAt(index) == after.charAt(length)) prefix[index++] = ++length;
+            else if (length > 0) length = prefix[length - 1];
+            else prefix[index++] = 0;
+        }
+        int matched = 0;
+        int start = Math.max(0, before.length() - after.length());
+        for (int index = start; index < before.length(); index++) {
+            char value = before.charAt(index);
+            while (matched > 0 && value != after.charAt(matched)) matched = prefix[matched - 1];
+            if (value == after.charAt(matched)) matched++;
+            if (matched == after.length() && index + 1 < before.length()) matched = prefix[matched - 1];
+        }
+        if (preserveLines && matched > 0 && (after.charAt(matched - 1) != '\n'
+                || before.length() > matched && before.charAt(before.length() - matched - 1) != '\n')) matched = 0;
+        String suffix = after.substring(matched);
+        if (suffix.isEmpty()) return before;
+        return before + (matched > 0 || before.endsWith("\n") || suffix.startsWith("\n") ? "" : "\n") + suffix;
+    }
+
     private Ranking rank(String question, List<SiliconFlowClient.ScoredChunk> fused) {
         if (fused.isEmpty()) return new Ranking(fused, false, QueryOutcome.NOT_APPLICABLE);
         if (!siliconFlowClient.isRerankConfigured()) return new Ranking(fused, false, QueryOutcome.CONFIGURATION_MISSING);
@@ -252,17 +454,23 @@ public class RetrievalService {
     }
 
     private List<SiliconFlowClient.ScoredChunk> fuse(List<List<SiliconFlowClient.ChunkCandidate>> branches, int limit) {
+        return fuseWeighted(branches.stream().map(branch -> new RankedBranch(branch, 1.0)).toList(), limit);
+    }
+
+    private List<SiliconFlowClient.ScoredChunk> fuseWeighted(List<RankedBranch> branches, int limit) {
         Map<String, SiliconFlowClient.ChunkCandidate> candidates = new LinkedHashMap<>();
         Map<String, Double> scores = new LinkedHashMap<>();
+        int rankConstant = knowledgeConfig.getRrf().getRankConstant();
         for (var branch : branches) {
+            if (branch.weight() <= 0) continue;
             var seen = new HashSet<String>();
             int position = 0;
-            for (var candidate : branch) {
+            for (var candidate : branch.candidates()) {
                 String key = candidate.getSourceKind() + ":" + candidate.getSourceId() + ":" + KnowledgeText.hash(candidate.getContent());
                 if (!seen.add(key)) continue;
                 position++;
                 candidates.putIfAbsent(key, candidate);
-                scores.merge(key, 1.0 / (60 + position), Double::sum);
+                scores.merge(key, branch.weight() / (rankConstant + position), Double::sum);
             }
         }
         return scores.entrySet().stream().sorted(Map.Entry.<String, Double>comparingByValue().reversed()).limit(limit)
@@ -316,4 +524,6 @@ public class RetrievalService {
     }
 
     private record Ranking(List<SiliconFlowClient.ScoredChunk> chunks, boolean reranked, QueryOutcome outcome) {}
+    private record RankedBranch(List<SiliconFlowClient.ChunkCandidate> candidates, double weight) {}
+    private record WindowResult(List<SiliconFlowClient.ScoredChunk> chunks, int expanded) {}
 }

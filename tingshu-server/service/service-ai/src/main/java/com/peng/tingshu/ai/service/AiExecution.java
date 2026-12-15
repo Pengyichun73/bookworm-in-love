@@ -13,6 +13,7 @@ public final class AiExecution {
     private static final ThreadLocal<AiExecution> CURRENT = new ThreadLocal<>();
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final AtomicBoolean userCancelled = new AtomicBoolean();
+    private final AtomicBoolean timedOut = new AtomicBoolean();
     private final AtomicBoolean emitted = new AtomicBoolean();
     private final CopyOnWriteArrayList<Runnable> cancellations = new CopyOnWriteArrayList<>();
     private final Consumer<String> delta;
@@ -58,6 +59,8 @@ public final class AiExecution {
     public String token() { return token; }
     public boolean isCancelled() { return cancelled.get(); }
     public boolean isUserCancelled() { return userCancelled.get(); }
+    public boolean isTimedOut() { return timedOut.get(); }
+    public void expire() { timedOut.set(true); cancel(); }
     public synchronized boolean isCompleted() { return completed; }
     public synchronized void acceptQuestion() { check(); questionAccepted = true; }
     public synchronized boolean hasQuestion() { return questionAccepted; }
@@ -70,7 +73,7 @@ public final class AiExecution {
     public boolean emitted() { return emitted.get(); }
     public boolean streaming() { return delta != null; }
     public boolean providersAllowed() { check(); return maxProviderCalls > 0; }
-    public void providerCall() { check(); if (++providerCalls > maxProviderCalls) throw new IllegalStateException("Per-request model budget exceeded"); }
+    public synchronized void providerCall() { check(); if (++providerCalls > maxProviderCalls) throw new IllegalStateException("Per-request model budget exceeded"); }
     public void onCancel(Runnable action) { cancellations.add(action); if (cancelled.get()) action.run(); }
     public void removeCancellation(Runnable action) { cancellations.remove(action); }
     public void cancel() { cancel(false); }

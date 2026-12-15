@@ -172,9 +172,16 @@ public class QdrantClient {
             HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(config.getBaseUrl().replaceAll("/$", "") + "/collections/" + config.getCollection() + suffix))
                     .timeout(Duration.ofSeconds(config.getTimeoutSeconds())).header("Content-Type", "application/json");
             if (config.getApiKey() != null && !config.getApiKey().isBlank()) request.header("api-key", config.getApiKey());
-            return http.send(request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return CancellableHttp.send(http, request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            throw cancelled;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new java.util.concurrent.CancellationException("Qdrant request interrupted");
+        } catch (java.io.IOException failure) {
+            collectionReady = false;
+            throw DependencyFailure.transport("qdrant", failure);
         } catch (Exception failure) {
-            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
             collectionReady = false;
             throw new IllegalStateException("Qdrant transport failure", failure);
         }
@@ -183,7 +190,7 @@ public class QdrantClient {
     private JSONObject checked(HttpResponse<String> response) {
         if (response.statusCode() / 100 != 2) {
             collectionReady = false;
-            throw new IllegalStateException("Qdrant HTTP " + response.statusCode());
+            throw DependencyFailure.http("qdrant", response);
         }
         JSONObject body = JSON.parseObject(response.body());
         if (body == null || !"ok".equals(body.getString("status"))) throw new IllegalStateException("Qdrant operation rejected");
@@ -192,7 +199,9 @@ public class QdrantClient {
 
     private void requireCompleted(JSONObject body) {
         JSONObject result = body.getJSONObject("result");
-        if (result == null || !"completed".equals(result.getString("status"))) throw new IllegalStateException("Qdrant write not completed");
+        if (result == null) throw DependencyFailure.permanent("qdrant_write_contract", null);
+        if ("acknowledged".equals(result.getString("status"))) throw DependencyFailure.temporary("qdrant_write_incomplete");
+        if (!"completed".equals(result.getString("status"))) throw DependencyFailure.permanent("qdrant_write_contract", null);
     }
 
     @Getter

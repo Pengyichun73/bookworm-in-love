@@ -22,6 +22,8 @@ public enum PromptTemplate {
     AUDIO_OVERVIEW("audio/overview"),
     AUDIO_HIGHLIGHTS("audio/highlights"),
     AUDIO_QUESTION("audio/question"),
+    AUDIO_VERIFY_SYSTEM("audio/verify-system"),
+    AUDIO_VERIFY_USER("audio/verify-user", "claims"),
     HYDE_SYSTEM("retrieval/hyde-system"),
     HYDE_USER("retrieval/hyde-user", "question"),
     EMBEDDING_QUERY("retrieval/embedding-query", "question"),

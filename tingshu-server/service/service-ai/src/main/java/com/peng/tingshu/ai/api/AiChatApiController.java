@@ -33,12 +33,15 @@ public class AiChatApiController {
     private final AiKnowledgeMetrics metrics;
     private final ChatSessionService sessions;
     private final AiStreamRegistry registry;
+    private final com.peng.tingshu.ai.service.AiRequestCapacity capacity;
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 4, 30, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(16), task -> { Thread thread = new Thread(task, "ai-stream-worker"); thread.setDaemon(true); return thread; }, new ThreadPoolExecutor.AbortPolicy());
     private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(task -> { Thread thread = new Thread(task, "ai-stream-heartbeat"); thread.setDaemon(true); return thread; });
 
-    public AiChatApiController(AiChatService aiChatService, AiKnowledgeMetrics metrics, ChatSessionService sessions, AiStreamRegistry registry) {
+    public AiChatApiController(AiChatService aiChatService, AiKnowledgeMetrics metrics, ChatSessionService sessions, AiStreamRegistry registry,
+                              com.peng.tingshu.ai.service.AiRequestCapacity capacity) {
         this.aiChatService = aiChatService; this.metrics = metrics; this.sessions = sessions; this.registry = registry;
+        this.capacity = capacity;
     }
 
     @PostMapping("/chat")
@@ -53,9 +56,12 @@ public class AiChatApiController {
         AiExecution execution = new AiExecution(null, servletRequest.getHeader("token"));
         AiExecution.install(execution);
         ChatResponse response = null;
-        try {
+        try (var permit = capacity.acquire(execution)) {
             response = aiChatService.chat(request, userId, servletRequest.getRemoteAddr());
             return Result.ok(response);
+        } catch (CancellationException failure) {
+            if (execution.isTimedOut()) throw new com.peng.tingshu.common.execption.GuiguException(504, "咨询处理超时，请稍后重试。");
+            throw failure;
         } finally {
             try {
                 recordInterrupted(request, userId, traceId, execution, "");
@@ -114,7 +120,10 @@ public class AiChatApiController {
             try {
                 recordInterrupted(request, userId, traceId, execution, active.partialAnswer());
                 if (execution.isCancelled() && !closed.get()) {
-                    try { send.accept("cancelled", Map.of("traceId", traceId, "reason", execution.isUserCancelled() ? "user_cancelled" : "client_disconnected")); }
+                    try {
+                        if (execution.isTimedOut()) send.accept("error", Map.of("traceId", traceId, "code", "AI_TIMEOUT", "message", "咨询处理超时，已停止输出，请稍后重试。"));
+                        else send.accept("cancelled", Map.of("traceId", traceId, "reason", execution.isUserCancelled() ? "user_cancelled" : "client_disconnected"));
+                    }
                     catch (RuntimeException ignored) { }
                 }
             } finally {
@@ -132,7 +141,7 @@ public class AiChatApiController {
                 AuthContextHolder.setUserId(userId);
                 AiExecution.install(execution);
                 metrics.beginRequest();
-                try {
+                try (var permit = capacity.acquire(execution)) {
                     execution.check();
                     send.accept("status", Map.of("stage", "retrieving"));
                     answer = aiChatService.chat(request, userId, ip);
@@ -142,6 +151,10 @@ public class AiChatApiController {
                     send.accept("done", Map.of("traceId", traceId));
                 } catch (Exception failure) {
                     if (failure instanceof CancellationException || execution.isCancelled()) execution.cancel();
+                    else if (failure instanceof com.peng.tingshu.common.execption.GuiguException rejected && Integer.valueOf(429).equals(rejected.getCode())) {
+                        try { send.accept("error", Map.of("traceId", traceId, "code", "AI_CAPACITY", "message", "咨询服务繁忙，请稍后再试。")); }
+                        catch (RuntimeException ignoredFailure) { }
+                    }
                     else {
                         try { send.accept("error", Map.of("traceId", traceId, "code", "AI_STREAM_INCOMPLETE", "message", "回答未完成，已停止输出。请保留追溯号核对，不自动重试。")); }
                         catch (RuntimeException ignoredFailure) { }

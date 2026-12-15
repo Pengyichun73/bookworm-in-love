@@ -5,6 +5,7 @@ import com.alibaba.fastjson.JSONObject;
 import com.peng.tingshu.ai.client.QdrantClient;
 import com.peng.tingshu.ai.client.SiliconFlowClient;
 import com.peng.tingshu.ai.client.LocalEmbeddingClient;
+import com.peng.tingshu.ai.client.DependencyFailure;
 import com.peng.tingshu.ai.config.AiProperties;
 import com.peng.tingshu.ai.config.KnowledgeSyncProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -22,10 +23,12 @@ public class KnowledgeIndexWorker {
     private final AiProperties ai;
     private final KnowledgeSyncProperties config;
     private final AiKnowledgeMetrics metrics;
+    private final KnowledgeLexicalProjection lexical;
+    private volatile long legacyCleanupNotBefore;
 
     public KnowledgeIndexWorker(KnowledgeSyncStore store, SiliconFlowClient silicon, QdrantClient qdrant,
                                  AiProperties ai, KnowledgeSyncProperties config, AiKnowledgeMetrics metrics,
-                                 LocalEmbeddingClient localEmbed) {
+                                 LocalEmbeddingClient localEmbed, KnowledgeLexicalProjection lexical) {
         this.store = store;
         this.jdbc = store.jdbc();
         this.silicon = silicon;
@@ -34,6 +37,7 @@ public class KnowledgeIndexWorker {
         this.ai = ai;
         this.config = config;
         this.metrics = metrics;
+        this.lexical = lexical;
     }
 
     public void process() {
@@ -49,7 +53,8 @@ public class KnowledgeIndexWorker {
         if (!ai.getEmbedding().isLocalOnly() || !localEmbed.isConfigured()) {
             throw new IllegalStateException("Local-only embedding must be configured");
         }
-        var eligible = jdbc.queryForList("SELECT r.source_kind,r.source_id FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.withdrawn=0 AND s.withdrawn=0 AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? ORDER BY r.id DESC LIMIT 1", config.getMaxAttempts());
+        var eligible = config.isFairSchedulingEnabled() ? List.<Map<String, Object>>of()
+                : jdbc.queryForList("SELECT r.source_kind,r.source_id FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.withdrawn=0 AND s.withdrawn=0 AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? ORDER BY r.id DESC LIMIT 1", config.getMaxAttempts());
         Map<String, Object> job = eligible.isEmpty() ? store.claim(true)
                 : store.claim(true, (String) eligible.get(0).get("source_kind"), ((Number) eligible.get(0).get("source_id")).longValue());
         if (job == null) return Map.of();
@@ -86,7 +91,7 @@ public class KnowledgeIndexWorker {
         var jobs = store.claimLocalBatch(16, kind);
         if (jobs.isEmpty()) return List.of();
         List<Map<String, Object>> receipts = new ArrayList<>();
-        try {
+        try (var budget = KnowledgeAttemptBudget.open(config)) {
             String ids = String.join(",", Collections.nCopies(jobs.size(), "?"));
             var chunks = jdbc.queryForList("SELECT * FROM ai_kb_revision_chunk WHERE revision_id IN (" + ids + ") ORDER BY revision_id,chunk_no", jobs.stream().map(job -> job.get("id")).toArray());
             Map<Object, Map<String, Object>> owners = new HashMap<>();
@@ -108,7 +113,7 @@ public class KnowledgeIndexWorker {
                 for (var row : cached) byKey.put((String) row.get("cache_key"), JSON.parseObject((String) row.get("vector_json"), float[].class));
                 var missing = hashes.keySet().stream().filter(hash -> !byKey.containsKey(KnowledgeText.hash(space + hash))).toList();
                 if (!missing.isEmpty()) {
-                    var encoded = localEmbed.embed(missing.stream().map(hashes::get).toList());
+                    var encoded = localEmbed.embedForIndexing(missing.stream().map(hashes::get).toList(), config.getRetry().isEnabled());
                     if (encoded.size() != missing.size()) throw new IllegalStateException("Local GPU unavailable; remote prohibited");
                     List<Object[]> writes = new ArrayList<>();
                     for (int index = 0; index < missing.size(); index++) {
@@ -139,6 +144,7 @@ public class KnowledgeIndexWorker {
             }
             store.renewBatch(jobs);
             for (var job : jobs) {
+                lexical.index(job);
                 if (store.activate(job)) {
                     receipts.add(Map.of("revisionId", job.get("id"), "kind", job.get("source_kind"),
                             "sourceId", job.get("source_id"), "state", ((Number) job.get("withdrawn")).intValue() == 1 ? "withdrawn" : "active",
@@ -149,6 +155,7 @@ public class KnowledgeIndexWorker {
         } catch (Exception failure) {
             for (var job : jobs) store.fail(job, failure);
             metrics.add("sync.failed_attempts", jobs.size());
+            recordFailure(failure, jobs.size());
             throw failure;
         }
         return receipts;
@@ -160,7 +167,7 @@ public class KnowledgeIndexWorker {
     }
 
     private void process(Map<String, Object> job) {
-            try {
+            try (var budget = KnowledgeAttemptBudget.open(config)) {
                 List<Map<String, Object>> chunks = store.chunks(job.get("id"));
                 boolean useLocal = shouldUseLocal();
                 int batch = Math.min(64, Math.max(1, ai.getEmbedding().getBatchSize()));
@@ -181,12 +188,14 @@ public class KnowledgeIndexWorker {
                     }
                     metrics.add(result.local() ? "embedding.local_chunks" : "embedding.remote_chunks", page.size());
                 }
+                lexical.index(job);
                 if (store.activate(job)) {
                     metrics.add("sync.activated", 1);
                 }
             } catch (Exception failure) {
                 store.fail(job, failure);
                 metrics.add("sync.failed_attempts", 1);
+                recordFailure(failure, 1);
             }
     }
 
@@ -208,9 +217,17 @@ public class KnowledgeIndexWorker {
         if (!missing.isEmpty()) {
             List<Map<String, Object>> rows = new ArrayList<>(missing.values());
             List<String> contents = rows.stream().map(c -> (String) c.get("content")).toList();
-            List<float[]> embedded = useLocal
-                    ? localEmbed.embed(contents)
-                    : silicon.embed(contents);
+            List<float[]> embedded;
+            try {
+                embedded = useLocal
+                        ? localEmbed.embedForIndexing(contents, config.getRetry().isEnabled())
+                        : silicon.embedForIndexing(contents, config.getRetry().isEnabled());
+            } catch (DependencyFailure failure) {
+                if (!useLocal || ai.getEmbedding().isLocalOnly() || !failure.retryable()
+                        || "task_deadline".equals(failure.code())) throw failure;
+                metrics.add("embedding.local_fallback", 1);
+                return vectors(chunks, embeddingKey, false);
+            }
             if (useLocal && embedded.size() != rows.size()) {
                 if (ai.getEmbedding().isLocalOnly()) throw new IllegalStateException("Local-only embedding unavailable; remote fallback prohibited");
                 metrics.add("embedding.local_fallback", 1);
@@ -234,6 +251,13 @@ public class KnowledgeIndexWorker {
     }
 
     private record VectorBatch(Map<String, float[]> vectors, boolean local) {}
+
+    private void recordFailure(Exception failure, int count) {
+        if (!config.getRetry().isEnabled()) return;
+        var decision = KnowledgeFailurePolicy.classify(failure);
+        metrics.add("sync.failure." + decision.code(), count);
+        metrics.add(decision.retryable() ? "sync.failure.retryable" : "sync.failure.permanent", count);
+    }
 
     private boolean shouldUseLocal() {
         if (ai.getEmbedding().isLocalOnly()) {
@@ -263,22 +287,56 @@ public class KnowledgeIndexWorker {
     public void cleanup() {
         if (!qdrant.isAvailable()) return;
         for (var job : store.cleanupJobs()) {
-            try {
+            try (var budget = KnowledgeAttemptBudget.open(config)) {
                 qdrant.deleteRevision(((Number) job.get("id")).longValue());
+                lexical.delete(((Number) job.get("id")).longValue());
                 store.cleanupResult(job.get("id"), true, null);
                 metrics.add("cleanup.completed", 1);
             } catch (Exception failure) {
                 store.cleanupResult(job.get("id"), false, failure);
                 metrics.add("cleanup.failed_attempts", 1);
+                recordFailure(failure, 1);
             }
         }
-        for (var row : jdbc.queryForList("SELECT source_id FROM ai_kb_source_state WHERE source_kind='faq' AND (synced_at IS NOT NULL OR withdrawn=1) AND legacy_cleanup_state='pending' LIMIT 20")) {
-            try {
+        if (config.getRetry().isEnabled() && legacyCleanupNotBefore != 0 && System.nanoTime() - legacyCleanupNotBefore < 0) return;
+        for (var row : jdbc.queryForList("SELECT source_id,legacy_cleanup_attempts FROM ai_kb_source_state WHERE source_kind='faq' AND (synced_at IS NOT NULL OR withdrawn=1) AND legacy_cleanup_state='pending' LIMIT 20")) {
+            try (var budget = KnowledgeAttemptBudget.open(config)) {
                 qdrant.deleteLegacyDocument(((Number) row.get("source_id")).longValue());
                 jdbc.update("UPDATE ai_kb_source_state SET legacy_cleanup_state='done' WHERE source_kind='faq' AND source_id=?", row.get("source_id"));
             } catch (Exception failure) {
+                if (config.getRetry().isEnabled()) {
+                    var decision = KnowledgeFailurePolicy.classify(failure);
+                    int attempt = ((Number) row.get("legacy_cleanup_attempts")).intValue() + 1;
+                    int delay = KnowledgeFailurePolicy.delaySeconds(attempt, decision, config.getRetry());
+                    jdbc.update("UPDATE ai_kb_source_state SET legacy_cleanup_attempts=legacy_cleanup_attempts+1,"
+                                    + "legacy_cleanup_state=IF(? OR legacy_cleanup_attempts>=?,'dead','pending')"
+                                    + " WHERE source_kind='faq' AND source_id=? AND legacy_cleanup_state='pending'",
+                            !decision.retryable(), config.getMaxAttempts(), row.get("source_id"));
+                    recordFailure(failure, 1);
+                    legacyCleanupNotBefore = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(delay);
+                    break;
+                }
                 jdbc.update("UPDATE ai_kb_source_state SET legacy_cleanup_attempts=legacy_cleanup_attempts+1,legacy_cleanup_state=IF(legacy_cleanup_attempts>=?,'dead','pending') WHERE source_kind='faq' AND source_id=?", config.getMaxAttempts(), row.get("source_id"));
             }
+        }
+    }
+
+    public boolean cleanupRevision(long revisionId) {
+        if (revisionId <= 0) throw new IllegalArgumentException("Invalid revision");
+        var jobs = jdbc.queryForList("SELECT r.id FROM ai_kb_revision r LEFT JOIN ai_kb_source_state s ON s.active_revision=r.id WHERE r.id=? AND r.state IN ('retired','withdrawn') AND r.cleanup_state='pending' AND r.cleanup_after<=CURRENT_TIMESTAMP(6) AND s.active_revision IS NULL", revisionId);
+        if (jobs.isEmpty()) return false;
+        if (!qdrant.isAvailable()) throw new IllegalStateException("Qdrant cleanup unavailable");
+        try (var budget = KnowledgeAttemptBudget.open(config)) {
+            qdrant.deleteRevision(revisionId);
+            lexical.delete(revisionId);
+            store.cleanupResult(revisionId, true, null);
+            metrics.add("cleanup.completed", 1);
+            return true;
+        } catch (Exception failure) {
+            store.cleanupResult(revisionId, false, failure);
+            metrics.add("cleanup.failed_attempts", 1);
+            recordFailure(failure, 1);
+            throw failure;
         }
     }
 }

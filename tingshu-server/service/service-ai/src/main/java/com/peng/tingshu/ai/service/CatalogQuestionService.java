@@ -71,6 +71,13 @@ public class CatalogQuestionService {
         return identified && contains(intent, "介绍", "简介", "几个声音", "多少集", "分类", "标签", "完结", "属于", "上架", "作者", "有没有", "是否收录");
     }
 
+    public boolean isCommentQuestion(String question, Long albumId) {
+        String intent = QUOTED.matcher(question).replaceAll("");
+        return (QuestionScope.title(question) != null || albumId != null)
+                && contains(intent, "评论", "评价", "口碑", "听众反馈")
+                && !contains(intent, "歌曲", "这首", "歌手", "创作者", "字幕", "歌词", "旋律", "唱功");
+    }
+
     private boolean contains(String text, String... terms) {
         return java.util.Arrays.stream(terms).anyMatch(text::contains);
     }
