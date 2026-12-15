@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CreatorCertificationBadge from '../components/CreatorCertificationBadge.vue';
 import ContentUnavailable from '../components/ContentUnavailable.vue';
 import { useSupportPage } from '../composables/usePageSupport';
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
@@ -87,6 +88,7 @@ onBeforeUnmount(() => { version++; albumVersion++; });
   <template v-if="creator">
     <header class="creator-hero" :style="{ '--creator-accent': palette.accent }"><MediaHeroBackdrop class="creator-backdrop" :url="creator.heroBgUrl" :type="creator.heroBgType" :album-id="creator.id" :cover="avatarFailed ? '' : creator.avatarUrl || ''" /><div class="creator-portrait"><img v-if="creator.avatarUrl && !avatarFailed" :src="creator.avatarUrl" :alt="creator.nickname" width="180" height="180" decoding="async" @error="avatarFailed = true" /><AppIcon v-else name="User" :size="76" /></div><div><span class="eyebrow">PUBLIC CREATOR / 创作者</span><h1>{{ creator.nickname || '未命名创作者' }}</h1><p>{{ Number(creator.playCount).toLocaleString('zh-CN') }} 次累计播放 <span>·</span> {{ creator.albumCount }} 张公开专辑 <span>·</span> {{ creator.trackCount }} 个公开声音</p></div></header>
     <nav class="creator-actions" aria-label="创作者作品操作">
+      <CreatorCertificationBadge :user-id="creator.id" />
       <span ref="primaryAction" class="creator-primary-entry"><button v-if="isFeaturedCurrent" class="creator-primary-play" :disabled="player.loading" :aria-label="player.playing ? '暂停当前热门声音' : '继续当前热门声音'" @click="player.toggle"><AppIcon :name="player.playing ? 'Pause' : 'Play'" :size="24" /></button><RouterLink v-else-if="firstTrack" class="creator-primary-play" :to="`/track/${firstTrack.trackId}`" aria-label="打开热门声音详情并选择收听"><AppIcon name="Play" :size="24" /></RouterLink></span>
       <ReelPreviewButton :cover="creator.avatarUrl || ''" :disabled="!tracks.length" @click="previewTracks" />
       <span v-if="!isFeaturedCurrent && firstTrack" class="creator-entry-note">进入声音页选择收听</span>

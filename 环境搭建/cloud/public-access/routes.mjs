@@ -1,4 +1,6 @@
 const routes = [
+  ['GET', '/api/user/certifications/(?:me|review|public/[0-9]+)'],
+  ['POST', '/api/user/certifications/(?:me|review/[0-9]+)'],
   ['GET', '/api/user/creators(?:/[0-9]+(?:/(?:albums|tracks))?)?'],
   ['GET', '/api/user/creators/tracks/search'],
   ['GET', '/api/user/bookshelves'],

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CreatorCertificationPanel from '../components/CreatorCertificationPanel.vue';
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { order } from '../api';
@@ -140,6 +141,7 @@ function changePage(next: number) {
     <section class="settings-panel"><h2>关于此版本</h2><p>恋上听书 Web · Vue 3 + TypeScript</p><p class="soft-note">界面沿用本项目的 Stitch 与 Figma 设计。离线内容不代表真实媒体；演示音源未配置时不提供演示播放。账号、会员与支付以实际服务端状态为准。</p></section>
   </template>
   <template v-else-if="route.path === '/settings' && route.query.section === 'account'">
+    <CreatorCertificationPanel v-if="auth.isAuthenticated" />
     <section class="profile-banner">
       <MediaHeroBackdrop :url="auth.profile?.heroBgUrl" :type="auth.profile?.heroBgType" :cover="auth.profile?.avatarUrl" :album-id="auth.profile?.id" />
       <span class="avatar large"><img v-if="auth.profile?.avatarUrl && !avatarFailed" :src="resolveMediaUrl(auth.profile.avatarUrl)" alt="个人头像" width="88" height="88" decoding="async" @error="avatarFailed = true" /><AppIcon v-else name="User" :size="36" /></span>
