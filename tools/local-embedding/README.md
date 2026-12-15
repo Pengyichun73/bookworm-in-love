@@ -1,5 +1,11 @@
 # 本地向量样例与编译修复
 
+## 2026-12-15 P1 源码能力（未启用）
+
+新增可关闭的 GPU 长度分桶：`BOOKWORM_EMBEDDING_LENGTH_BUCKETING_ENABLED=false`，需同时启用原微批开关才生效；默认每桶 64 Token、最多 8 桶、最老输入重排等待上限 50 ms。复用原 tokenizer 锁和公平槽位，桶不匹配就提前派发，不新增 GPU 线程或等待窗口。鉴权 health 增加长度测量开销和 padding 估算指标。
+
+Java 知识任务增加独立分类退避开关 `AI_KNOWLEDGE_CLASSIFIED_RETRY_ENABLED=false`，支持有界 Retry-After、永久失败终止和单次尝试预算；本地回填仍通过同一任务租约/重试时间领取，不在 HTTP 客户端叠加重试。详见 `backend/算法优化P1实施记录-20261215.md`。本次仅离线编译/静态检查，未调用模型、回填或重启；下文历史验证记录不代表本次验收。
+
 ## 全库仅本地 GPU 后台导入
 
 ### 批量加速版

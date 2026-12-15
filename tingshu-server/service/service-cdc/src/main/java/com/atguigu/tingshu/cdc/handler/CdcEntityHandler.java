@@ -9,8 +9,9 @@ import org.springframework.stereotype.Component;
 import top.javatool.canal.client.annotation.CanalTable;
 import top.javatool.canal.client.handler.EntryHandler;
 
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import javax.annotation.PreDestroy;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -24,6 +25,13 @@ import java.util.concurrent.TimeUnit;
 public class CdcEntityHandler implements EntryHandler<CdcEntity> {
     @Autowired
     private StringRedisTemplate redisTemplate;
+
+    private final Semaphore pendingInvalidations = new Semaphore(256);
+    private final ScheduledThreadPoolExecutor invalidations = new ScheduledThreadPoolExecutor(2, task -> {
+        Thread thread = new Thread(task, "cdc-cache-invalidation");
+        thread.setDaemon(true);
+        return thread;
+    });
 
 //    @Autowired
 //    private RabbitService rabbitService;
@@ -44,18 +52,23 @@ public class CdcEntityHandler implements EntryHandler<CdcEntity> {
 
         String cacheKey = "cache:info:" + after.getId();
 
-        ScheduledExecutorService scheduledExecutorService = Executors.newScheduledThreadPool(2);
-
+        if (!pendingInvalidations.tryAcquire()) {
+            redisTemplate.delete(cacheKey);
+            return;
+        }
         try {
-            scheduledExecutorService.schedule(new Runnable(){
-                @Override
-                public void run() {
+            invalidations.schedule(() -> {
+                try {
                     redisTemplate.delete(cacheKey);
+                } catch (RuntimeException failure) {
+                    log.error("延迟缓存失效失败，key={}", cacheKey, failure);
+                } finally {
+                    pendingInvalidations.release();
                 }
             }, 300, TimeUnit.MICROSECONDS);
-        } catch (Exception e) {
-            //  TODO  重试删除操作
-//            rabbitService.sendMessage("tingshu.album","tingshu.album.cache.delete",cacheKey);
+        } catch (RuntimeException failure) {
+            pendingInvalidations.release();
+            redisTemplate.delete(cacheKey);
         }
 
     }
@@ -66,6 +79,17 @@ public class CdcEntityHandler implements EntryHandler<CdcEntity> {
      *
      * @param cdcEntity
      */
+    @PreDestroy
+    public void close() {
+        invalidations.shutdown();
+        try {
+            if (!invalidations.awaitTermination(5, TimeUnit.SECONDS)) invalidations.shutdownNow();
+        } catch (InterruptedException interrupted) {
+            invalidations.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
+
     @Override
     public void delete(CdcEntity cdcEntity) {
         log.info("canal客户端监听到了album_info表中有数据的删除，删除的数据的id：{}", cdcEntity.getId());
