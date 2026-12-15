@@ -57,9 +57,11 @@ export const useContentStore = defineStore('content', () => {
     const version = ++discoveryVersion;
     loading.value = true;
     try {
-      await loadCategories();
+      const [categoriesResult] = await Promise.allSettled([loadCategories(), loadCategory()]);
       if (version !== discoveryVersion) return;
-      await loadCategory();
+      if (categoriesResult.status === 'rejected' && !error.value) {
+        error.value = '分类暂时无法加载，仍可浏览已返回的内容。';
+      }
       if (version === discoveryVersion) initialized = !error.value;
     } catch (failure) { if (version === discoveryVersion) error.value = failure instanceof Error ? failure.message : '分类暂时无法加载'; }
     finally { if (version === discoveryVersion) loading.value = false; }
