@@ -33,10 +33,7 @@ def request(path, method='GET', body=None, management=True, timeout=115):
     try:
         payload = json.loads(content)
     except json.JSONDecodeError as failure:
-        diagnostic = PRIVATE / 'ai-complete-acceptance/u0-u2/response-format-error.txt'
-        diagnostic.parent.mkdir(parents=True, exist_ok=True)
-        diagnostic.write_text(content, encoding='utf-8')
-        raise RuntimeError('AI response is not valid JSON; private evidence: ' + str(diagnostic)) from failure
+        raise RuntimeError('AI response is not valid JSON; response body discarded') from failure
     if payload.get('code') != 200:
         raise RuntimeError('Existing AI request business status: ' + str(payload.get('code')))
     return payload

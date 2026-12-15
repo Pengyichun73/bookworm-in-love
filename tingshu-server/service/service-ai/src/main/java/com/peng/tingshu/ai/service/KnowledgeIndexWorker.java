@@ -145,6 +145,7 @@ public class KnowledgeIndexWorker {
             store.renewBatch(jobs);
             for (var job : jobs) {
                 lexical.index(job);
+                lexical.verifyForActivation(job);
                 if (store.activate(job)) {
                     receipts.add(Map.of("revisionId", job.get("id"), "kind", job.get("source_kind"),
                             "sourceId", job.get("source_id"), "state", ((Number) job.get("withdrawn")).intValue() == 1 ? "withdrawn" : "active",
@@ -189,6 +190,7 @@ public class KnowledgeIndexWorker {
                     metrics.add(result.local() ? "embedding.local_chunks" : "embedding.remote_chunks", page.size());
                 }
                 lexical.index(job);
+                lexical.verifyForActivation(job);
                 if (store.activate(job)) {
                     metrics.add("sync.activated", 1);
                 }
@@ -280,7 +282,7 @@ public class KnowledgeIndexWorker {
         int threshold = Math.max(0, ai.getEmbedding().getLocalThreshold());
         return Map.of("pendingEmbeddingJobs", pending, "threshold", threshold,
                 "localConfigured", ai.isLocalEmbeddingConfigured(), "workerEnabled", config.isEnabled(),
-                "selected", ai.isLocalEmbeddingConfigured() && pending > threshold ? "local" : "remote",
+                "selected", ai.getEmbedding().isLocalOnly() || ai.isLocalEmbeddingConfigured() && pending > threshold ? "local" : "remote",
                 "localCollection", ai.getEmbedding().getLocalCollection());
     }
 

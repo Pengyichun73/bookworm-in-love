@@ -219,7 +219,7 @@ public class KnowledgeBaseService {
                 + " JOIN ai_kb_source_state s ON s.source_kind=r.source_kind AND s.source_id=r.source_id"
                 + " LEFT JOIN ai_kb_document d ON r.source_kind='faq' AND d.id=r.source_id"
                 + " WHERE center.id IN (" + String.join(",", Collections.nCopies(centerIds.size(), "?")) + ")"
-                + " AND s.active_revision=r.id AND s.desired_revision=r.id AND r.state='active' AND r.withdrawn=0 AND s.withdrawn=0"
+                + " AND s.active_revision=r.id AND r.content_hash=s.content_hash AND r.state='active' AND r.withdrawn=0 AND s.withdrawn=0"
                 + " AND (r.source_kind<>'faq' OR d.owner_user_id IS NULL)"
                 + " ORDER BY center.id,c.chunk_no";
         List<Object> arguments = new ArrayList<>();
@@ -267,7 +267,7 @@ public class KnowledgeBaseService {
         String scope = "";
         if (categories != null) {
             scope += " AND r.source_kind='faq' AND d.source_type='faq' AND d.source_album_id IS NULL AND d.source_track_id IS NULL"
-                    + " AND s.active_revision=r.id AND r.state='active' AND d.category IN ("
+                    + " AND s.active_revision=r.id AND r.content_hash=s.content_hash AND r.state='active' AND d.category IN ("
                     + String.join(",", Collections.nCopies(categories.size(), "?")) + ")";
             args.addAll(categories);
         }
@@ -301,7 +301,7 @@ public class KnowledgeBaseService {
         List<Long> revisions = jdbc.queryForList("SELECT r.id FROM ai_kb_revision_chunk c JOIN ai_kb_revision r ON r.id=c.revision_id"
                 + " JOIN ai_kb_source_state s ON s.source_kind=r.source_kind AND s.source_id=r.source_id"
                 + " JOIN ai_kb_document d ON d.id=r.source_id WHERE c.id=? AND r.source_id=? AND r.source_kind='faq'"
-                + " AND s.active_revision=r.id AND s.desired_revision=r.id AND r.state='active' AND r.withdrawn=0 AND s.withdrawn=0"
+                + " AND s.active_revision=r.id AND r.content_hash=s.content_hash AND r.state='active' AND r.withdrawn=0 AND s.withdrawn=0"
                 + " AND d.status='active' AND d.is_deleted=0 AND d.source_type='faq' AND d.owner_user_id IS NULL"
                 + " AND d.source_album_id IS NULL AND d.source_track_id IS NULL AND d.category IN ("
                 + String.join(",", Collections.nCopies(categories.size(), "?")) + ")", Long.class, args.toArray());
@@ -333,7 +333,7 @@ public class KnowledgeBaseService {
 
     private String baseQuery(boolean vectors) {
         return "SELECT c.*,r.title,r.source_kind,r.source_id,r.content_hash AS document_hash,d.source_album_id,d.source_track_id FROM ai_kb_revision_chunk c JOIN ai_kb_revision r ON r.id=c.revision_id JOIN ai_kb_source_state s ON s.source_kind=r.source_kind AND s.source_id=r.source_id LEFT JOIN ai_kb_document d ON r.source_kind='faq' AND d.id=r.source_id WHERE s.withdrawn=0 AND r.withdrawn=0 AND "
-                + (vectors ? "s.active_revision=r.id AND r.state='active'" : "s.desired_revision=r.id AND r.state IN ('pending','working','active','dead')");
+                + (vectors ? "s.active_revision=r.id AND r.state='active'" : "((s.desired_revision=r.id AND r.state IN ('pending','working','active','dead')) OR (s.active_revision=r.id AND r.state='active' AND r.content_hash=s.content_hash))");
     }
 
     private String visibilityClause() {
@@ -428,7 +428,8 @@ public class KnowledgeBaseService {
                     metrics.add("retrieval.stale_rejected", 1);
                     continue;
                 }
-                var candidate = new ChunkCandidate(id, (String) row.get("content"), source.title(), hit == null ? 0.0 : hit.getScore());
+                var candidate = new ChunkCandidate(id, ((Number) row.get("revision_id")).longValue(),
+                        (String) row.get("content"), source.title(), hit == null ? 0.0 : hit.getScore());
                 candidate.setSourceKind(kind);
                 candidate.setSourceId(sourceId);
                 result.add(candidate);

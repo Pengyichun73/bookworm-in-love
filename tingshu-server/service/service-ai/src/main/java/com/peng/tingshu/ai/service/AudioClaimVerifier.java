@@ -35,6 +35,13 @@ final class AudioClaimVerifier {
 
     record ClaimDecision(int id, boolean supported, List<Integer> evidenceRefs, List<String> reasons) { }
 
+    static int referenceNumber(String digits, int count) {
+        if (digits.length() > 10) throw new VerificationFailure("unknown_reference");
+        long number = Long.parseLong(digits);
+        if (number < 1 || number > count) throw new VerificationFailure("unknown_reference");
+        return (int) number;
+    }
+
     static List<ClaimDecision> verify(String answer, List<TranscriptCue> cues, ChatClient chat, ObjectMapper json) {
         QueryOutcome.checkCancellation();
         List<Map<String, Object>> claims = new ArrayList<>();
@@ -43,9 +50,7 @@ final class AudioClaimVerifier {
             var matcher = REFERENCE.matcher(line);
             var references = new LinkedHashSet<Integer>();
             while (matcher.find()) {
-                long number = Long.parseLong(matcher.group(1));
-                if (number > cues.size()) throw new VerificationFailure("unknown_reference");
-                references.add((int) number);
+                references.add(referenceNumber(matcher.group(1), cues.size()));
             }
             if (references.isEmpty()) continue;
             int id = claims.size() + 1;
@@ -70,7 +75,8 @@ final class AudioClaimVerifier {
             for (int index = 0; index < rows.size(); index++) {
                 var row = rows.get(index);
                 var reasons = row.path("reasons");
-                if (!row.isObject() || row.size() != 3 || !row.path("id").canConvertToInt()
+                if (!row.isObject() || row.size() != 3 || !row.path("id").isIntegralNumber()
+                        || !row.path("id").canConvertToInt()
                         || row.path("id").asInt() != index + 1 || !row.path("supported").isBoolean()
                         || !reasons.isArray() || reasons.size() > REASONS.size()) {
                     throw new VerificationFailure("verifier_schema_mismatch");

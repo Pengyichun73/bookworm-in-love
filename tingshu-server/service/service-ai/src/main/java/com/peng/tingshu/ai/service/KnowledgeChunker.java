@@ -2,6 +2,7 @@ package com.peng.tingshu.ai.service;
 
 import com.peng.tingshu.ai.client.LocalEmbeddingClient;
 import com.peng.tingshu.ai.config.KnowledgeRetrievalProperties;
+import com.peng.tingshu.ai.config.AiProperties;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
@@ -10,15 +11,17 @@ import java.util.*;
 public class KnowledgeChunker {
     private final KnowledgeRetrievalProperties config;
     private final LocalEmbeddingClient local;
+    private final AiProperties ai;
 
-    public KnowledgeChunker(KnowledgeRetrievalProperties config, LocalEmbeddingClient local) {
+    public KnowledgeChunker(KnowledgeRetrievalProperties config, LocalEmbeddingClient local, AiProperties ai) {
         this.config = config;
         this.local = local;
+        this.ai = ai;
     }
 
     public String strategy() {
         var settings = config.getChunking();
-        return settings.isEnabled() ? "bge-offset-v1:BAAI/bge-large-zh-v1.5:" + settings.getMaxTokens() + ":" + settings.getOverlapTokens() : "";
+        return settings.isEnabled() ? "bge-offset-v1:" + ai.getEmbedding().getLocalModel() + ":" + settings.getMaxTokens() + ":" + settings.getOverlapTokens() : "";
     }
 
     public boolean tokenizerAvailable() {
@@ -56,5 +59,9 @@ public class KnowledgeChunker {
     public boolean fitsTokenBudget(String text, int maxTokens) {
         if (text == null || text.isBlank() || !local.isConfigured()) return false;
         return local.countTokens(text) <= maxTokens;
+    }
+
+    public int countTokens(String text) {
+        return local.countTokens(text);
     }
 }

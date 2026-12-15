@@ -240,6 +240,7 @@ public class SiliconFlowClient {
     @lombok.RequiredArgsConstructor
     public static class ChunkCandidate {
         private final Long chunkId;
+        private final Long revisionId;
         private final String content;
         private final String title;
         private final Double vectorScore;

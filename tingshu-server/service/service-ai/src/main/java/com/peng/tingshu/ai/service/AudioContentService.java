@@ -267,9 +267,7 @@ public class AudioContentService {
             var matcher = Pattern.compile("【([1-9][0-9]*)】").matcher(line);
             LinkedHashSet<Integer> references = new LinkedHashSet<>();
             while (matcher.find()) {
-                long number = Long.parseLong(matcher.group(1));
-                if (number > cues.size()) throw new AudioClaimVerifier.VerificationFailure("unknown_reference");
-                references.add((int) number - 1);
+                references.add(AudioClaimVerifier.referenceNumber(matcher.group(1), cues.size()) - 1);
             }
             if (references.isEmpty()) {
                 if (!line.trim().matches("未查到确切信息[。.!！]?")) {
@@ -298,7 +296,7 @@ public class AudioContentService {
                 PromptTemplate.AUDIO_SCOPE_PUBLISHED, PromptTemplate.AUDIO_SCOPE_CUTOFF,
                 PromptTemplate.AUDIO_OVERVIEW, PromptTemplate.AUDIO_HIGHLIGHTS, PromptTemplate.AUDIO_QUESTION,
                 PromptTemplate.AUDIO_VERIFY_SYSTEM, PromptTemplate.AUDIO_VERIFY_USER);
-        String key = "ai:audio:semantic:" + KnowledgeText.hash("semantic-v4-verified-claims|" + source.id() + "|" + revision + "|" + fingerprint + "|" + mode + "|" + cutoff + "|" + task + "|" + modelKey + "|" + promptVersion);
+        String key = "ai:audio:semantic:" + KnowledgeText.hash("semantic-v5-strict-claims|" + source.id() + "|" + revision + "|" + fingerprint + "|" + mode + "|" + cutoff + "|" + task + "|" + modelKey + "|" + promptVersion);
         boolean cacheable = !"auto".equalsIgnoreCase(properties.getChat().getModel());
         Runnable validate = () -> {
             AiExecution execution = AiExecution.current(); if (execution != null) execution.check();
@@ -310,7 +308,7 @@ public class AudioContentService {
             try {
                 var node = json.readTree(cached);
                 List<Integer> used = new ArrayList<>();
-                for (JsonNode value : node.path("used")) { if (!value.isIntegralNumber() || value.asInt() < 0 || value.asInt() >= cues.size()) throw new IllegalStateException("Invalid analysis cache"); used.add(value.asInt()); }
+                for (JsonNode value : node.path("used")) { if (!value.isIntegralNumber() || !value.canConvertToInt() || value.asInt() < 0 || value.asInt() >= cues.size()) throw new IllegalStateException("Invalid analysis cache"); used.add(value.asInt()); }
                 if (!node.path("answer").isTextual() || used.size() > 4) throw new IllegalStateException("Invalid analysis cache");
                 validate.run();
                 response.setAnswer(node.path("answer").asText());
@@ -346,9 +344,7 @@ public class AudioContentService {
                 var references = Pattern.compile("【([1-9][0-9]*)】").matcher(line);
                 LinkedHashSet<Integer> lineUsed = new LinkedHashSet<>();
                 while (references.find()) {
-                    long number = Long.parseLong(references.group(1));
-                    if (number > cues.size()) throw new IllegalStateException("Unknown subtitle reference");
-                    lineUsed.add((int) number - 1);
+                    lineUsed.add(AudioClaimVerifier.referenceNumber(references.group(1), cues.size()) - 1);
                 }
                 if (lineUsed.isEmpty() && !line.trim().matches("未查到确切信息[。.!！]?")) throw new IllegalStateException("Missing subtitle reference");
                 String grounded = lineUsed.stream().map(index -> cues.get(index).text()).collect(java.util.stream.Collectors.joining("\n"));
@@ -363,7 +359,7 @@ public class AudioContentService {
                 validate.run();
                 used.addAll(lineUsed);
                 lines[0]++;
-                String text = (lineUsed.isEmpty() ? "这次还没找到足够可靠的依据来回答。可以补充一句原文，或缩小到具体片段，我再帮你核对。" : line.strip()) + "\n";
+                String text = line.strip() + "\n";
                 answer.append(text);
             };
             chat.stream(system, PromptTemplate.AUDIO_USER.render(Map.of(
@@ -389,6 +385,10 @@ public class AudioContentService {
             String candidateAnswer = answer.toString();
             answer.setLength(0);
             answer.append(retainSupportedClaims(candidateAnswer, decisions, cues, used));
+            if (used.isEmpty()) {
+                answer.setLength(0);
+                answer.append("这次还没找到足够可靠的依据来回答。可以补充一句原文，或缩小到具体片段，我再帮你核对。\n");
+            }
             validate.run();
             response.setAnswer(answer.toString()); response.setQueryStatus(used.isEmpty() ? "empty" : "ok"); response.setRetrievalMode("audio-semantic");
             response.getCitations().clear();

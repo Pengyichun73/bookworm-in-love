@@ -26,6 +26,20 @@ public class KnowledgeLexicalProjection {
         project(List.of(((Number) revision.get("id")).longValue()), false);
     }
 
+    public void verifyForActivation(Map<String, Object> revision) {
+        if (((Number) revision.get("withdrawn")).intValue() != 0) return;
+        var rows = store.jdbc().queryForList("SELECT c.*,r.title,r.source_kind,r.source_id,r.content_hash AS document_hash,d.source_album_id,d.source_track_id"
+                + " FROM ai_kb_revision_chunk c JOIN ai_kb_revision r ON r.id=c.revision_id"
+                + " JOIN ai_kb_source_state s ON s.desired_revision=r.id AND s.source_kind=r.source_kind AND s.source_id=r.source_id"
+                + " LEFT JOIN ai_kb_document d ON r.source_kind='faq' AND d.id=r.source_id"
+                + " WHERE r.id=? AND r.state='working' AND r.withdrawn=0 AND s.withdrawn=0"
+                + " AND r.content_hash=s.content_hash AND (r.source_kind<>'faq' OR (d.owner_user_id IS NULL AND d.status='active' AND d.is_deleted=0))",
+                revision.get("id"));
+        if (rows.isEmpty() || knowledge.verifyLexicalRows(rows).size() != rows.size()) {
+            throw new KnowledgeSourceException(QueryOutcome.SOURCE_INVALID);
+        }
+    }
+
     public Map<String, Object> projectActiveBatch(long afterRevisionId, int limit) {
         if (!config.getBm25().isProjectionEnabled()) throw new IllegalStateException("BM25 projection is disabled");
         if (afterRevisionId < 0 || limit < 1 || limit > 100) throw new IllegalArgumentException("Invalid BM25 projection page");

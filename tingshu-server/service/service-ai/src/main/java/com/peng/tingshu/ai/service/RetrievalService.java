@@ -30,6 +30,7 @@ public class RetrievalService {
     private final RetrievalDagExecutor dagExecutor;
     private final KnowledgeRetrievalProperties knowledgeConfig;
     private final KnowledgeChunker chunker;
+    private final AiKnowledgeMetrics metrics;
     @org.springframework.beans.factory.annotation.Autowired
     private com.peng.tingshu.ai.client.LocalEmbeddingClient localEmbeddingClient;
     @org.springframework.beans.factory.annotation.Autowired
@@ -42,7 +43,8 @@ public class RetrievalService {
                             KnowledgeBaseService knowledgeBaseService,
                             RetrievalDagExecutor dagExecutor,
                             KnowledgeRetrievalProperties knowledgeConfig,
-                            KnowledgeChunker chunker) {
+                            KnowledgeChunker chunker,
+                            AiKnowledgeMetrics metrics) {
         this.properties = properties;
         this.siliconFlowClient = siliconFlowClient;
         this.qdrantClient = qdrantClient;
@@ -51,6 +53,7 @@ public class RetrievalService {
         this.dagExecutor = dagExecutor;
         this.knowledgeConfig = knowledgeConfig;
         this.chunker = chunker;
+        this.metrics = metrics;
     }
 
     public RetrievalResult retrieve(String question) {
@@ -174,6 +177,12 @@ public class RetrievalService {
                     var windowResult = expandWindows(originalTop, windowSettings.getNeighborsPerSide(), windowSettings.getMaxTokens(),
                             windowSettings.getMaxTokenChecks(), promptRenderer);
                     stages.put("context-window", windowResult.expanded() == 0 ? QueryOutcome.EMPTY : QueryOutcome.MATCH);
+                    metrics.add("retrieval.window.calls", 1);
+                    metrics.add("retrieval.window.expanded", windowResult.expanded());
+                    metrics.add("retrieval.window.token_checks", windowResult.checks());
+                    metrics.add("retrieval.window.prompt_tokens_before", windowResult.tokensBefore());
+                    metrics.add("retrieval.window.prompt_tokens_after", windowResult.tokensAfter());
+                    if (windowResult.budgetExceeded()) metrics.add("retrieval.window.budget_exceeded", 1);
                     try {
                         var current = knowledgeBaseService.currentIds(windowResult.chunks().stream()
                                 .map(SiliconFlowClient.ScoredChunk::getCandidate).toList());
@@ -296,12 +305,16 @@ public class RetrievalService {
 
     private WindowResult expandWindows(List<SiliconFlowClient.ScoredChunk> ranked, int radius, int maxTokens,
                                        int maximumChecks, Function<List<SiliconFlowClient.ScoredChunk>, String> promptRenderer) {
-        if (!chunker.fitsTokenBudget(promptRenderer.apply(ranked), maxTokens - 64)) return new WindowResult(ranked, 0);
+        int budget = maxTokens - 64;
+        int tokensBefore = chunker.countTokens(promptRenderer.apply(ranked));
+        if (tokensBefore > budget) return new WindowResult(ranked, 0, 1, tokensBefore, tokensBefore, true);
         var centers = ranked.stream().map(SiliconFlowClient.ScoredChunk::getCandidate).toList();
         var neighbors = knowledgeBaseService.neighboringChunks(centers, radius);
         List<SiliconFlowClient.ScoredChunk> expanded = new ArrayList<>(ranked);
         int changed = 0;
         int checks = 1;
+        int currentTokens = tokensBefore;
+        boolean budgetExceeded = false;
         for (int centerPosition = 0; centerPosition < ranked.size() && checks < maximumChecks; centerPosition++) {
             var scored = ranked.get(centerPosition);
             var center = scored.getCandidate();
@@ -327,8 +340,13 @@ public class RetrievalService {
                         String candidate = merge(windowBody(window.get(index)), content, "transcript".equals(center.getSourceKind()));
                         expanded.set(centerPosition, replaceContent(scored, candidate));
                         checks++;
-                        if (chunker.fitsTokenBudget(promptRenderer.apply(expanded), maxTokens - 64)) content = candidate;
+                        int tokenCount = chunker.countTokens(promptRenderer.apply(expanded));
+                        if (tokenCount <= budget) {
+                            content = candidate;
+                            currentTokens = tokenCount;
+                        }
                         else {
+                            budgetExceeded = true;
                             expanded.set(centerPosition, replaceContent(scored, content));
                             leftAvailable = false;
                         }
@@ -341,8 +359,13 @@ public class RetrievalService {
                         String candidate = merge(content, windowBody(window.get(index)), "transcript".equals(center.getSourceKind()));
                         expanded.set(centerPosition, replaceContent(scored, candidate));
                         checks++;
-                        if (chunker.fitsTokenBudget(promptRenderer.apply(expanded), maxTokens - 64)) content = candidate;
+                        int tokenCount = chunker.countTokens(promptRenderer.apply(expanded));
+                        if (tokenCount <= budget) {
+                            content = candidate;
+                            currentTokens = tokenCount;
+                        }
                         else {
+                            budgetExceeded = true;
                             expanded.set(centerPosition, replaceContent(scored, content));
                             rightAvailable = false;
                         }
@@ -355,7 +378,7 @@ public class RetrievalService {
             }
             changed++;
         }
-        return new WindowResult(expanded, changed);
+        return new WindowResult(expanded, changed, checks, tokensBefore, currentTokens, budgetExceeded);
     }
 
     private static String stripTitle(SiliconFlowClient.ChunkCandidate candidate) {
@@ -376,7 +399,7 @@ public class RetrievalService {
         String body = windowBody(candidate);
         String header = originalBody.substring(0, originalBody.length() - body.length());
         String title = candidate.getTitle() == null || candidate.getTitle().isBlank() ? "" : candidate.getTitle() + "\n";
-        var replacement = new SiliconFlowClient.ChunkCandidate(candidate.getChunkId(), title + header + content,
+        var replacement = new SiliconFlowClient.ChunkCandidate(candidate.getChunkId(), candidate.getRevisionId(), title + header + content,
                 candidate.getTitle(), candidate.getVectorScore());
         replacement.setSourceKind(candidate.getSourceKind());
         replacement.setSourceId(candidate.getSourceId());
@@ -525,5 +548,6 @@ public class RetrievalService {
 
     private record Ranking(List<SiliconFlowClient.ScoredChunk> chunks, boolean reranked, QueryOutcome outcome) {}
     private record RankedBranch(List<SiliconFlowClient.ChunkCandidate> candidates, double weight) {}
-    private record WindowResult(List<SiliconFlowClient.ScoredChunk> chunks, int expanded) {}
+    private record WindowResult(List<SiliconFlowClient.ScoredChunk> chunks, int expanded, int checks,
+                                int tokensBefore, int tokensAfter, boolean budgetExceeded) {}
 }

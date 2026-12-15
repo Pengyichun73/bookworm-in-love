@@ -51,113 +51,101 @@ public class ChatClient {
     }
 
     public String chat(String systemPrompt, String userPrompt) {
-        return chat(systemPrompt, userPrompt, null);
+        return chat(systemPrompt, userPrompt, null, "chat");
     }
 
     public String plan(String systemPrompt, String userPrompt) {
-        return chat(systemPrompt, userPrompt, 320);
+        return chat(systemPrompt, userPrompt, 320, "plan");
     }
 
     public String verifyClaims(String systemPrompt, String userPrompt) {
-        return chat(systemPrompt, userPrompt, 1024);
+        return chat(systemPrompt, userPrompt, 1024, "verify_claims");
     }
 
-    private String chat(String systemPrompt, String userPrompt, Integer planningTokens) {
+    private String chat(String systemPrompt, String userPrompt, Integer planningTokens, String purpose) {
         if (!slots.tryAcquire()) {
-            if (planningTokens != null) log.warn("字幕核验模型调用不可用 reason=concurrency_limit");
+            log.warn("模型调用不可用 purpose={} reason=concurrency_limit", purpose);
             return null;
         }
         try {
-            return complete(systemPrompt, userPrompt, planningTokens);
+            return complete(systemPrompt, userPrompt, planningTokens, purpose);
         } finally {
             slots.release();
         }
     }
 
-    private String complete(String systemPrompt, String userPrompt, Integer planningTokens) {
+    private String complete(String systemPrompt, String userPrompt, Integer planningTokens, String purpose) {
         if (!isConfigured()) {
-            if (planningTokens != null) log.warn("字幕核验模型调用不可用 reason=not_configured");
+            log.warn("模型调用不可用 purpose={} reason=not_configured", purpose);
             return null;
         }
         AiProperties.Chat config = properties.getChat();
-
-        JSONArray messages = new JSONArray();
-        messages.add(message("system", systemPrompt));
-        messages.add(message("user", userPrompt));
-
-        JSONObject body = new JSONObject();
-        body.put("model", config.getModel());
-        body.put("messages", messages);
-        body.put("max_tokens", planningTokens == null ? config.getMaxTokens() : planningTokens);
-        body.put("temperature", planningTokens == null ? 0.2 : 0);
-        body.put("stream", false);
-
-        metrics.attempted("chat");
-        boolean usageRecorded = false;
-        AiExecution execution = AiExecution.current();
-        java.util.concurrent.CompletableFuture<HttpResponse<String>> future = null;
-        Runnable cancellation = null;
         try {
             int seconds = planningTokens == null ? (config.getTimeoutSeconds() == null ? 30 : config.getTimeoutSeconds())
-                    : planningTokens > 320 ? 60 : 8;
-            HttpRequest.Builder builder = HttpRequest.newBuilder()
-                    .uri(URI.create(config.getBaseUrl() + "/chat/completions"))
-                    .timeout(Duration.ofSeconds(seconds))
-                    .header("Content-Type", "application/json")
-                    .header(com.peng.tingshu.common.trace.TraceContext.HEADER, com.peng.tingshu.common.trace.TraceContext.ensureId())
-                    .POST(HttpRequest.BodyPublishers.ofString(body.toJSONString(), StandardCharsets.UTF_8));
-            if (config.getApiKey() != null && !config.getApiKey().isBlank()) {
-                builder.header("Authorization", "Bearer " + config.getApiKey());
-            }
-            future = httpClient.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            var pending = future;
-            cancellation = () -> pending.cancel(true);
-            if (execution != null) execution.onCancel(cancellation);
-            HttpResponse<String> response = future.get(seconds, TimeUnit.SECONDS);
+                    : Math.min(60, Math.max(8, config.getStreamTimeoutSeconds() == null
+                    ? 60 : config.getStreamTimeoutSeconds()));
+            int maxTokens = planningTokens == null ? config.getMaxTokens() : planningTokens;
+            double temperature = planningTokens == null ? 0.2 : 0;
+            StringBuilder answer = new StringBuilder();
+            return streamCompletion(systemPrompt, userPrompt, maxTokens, temperature, seconds, purpose, answer::append);
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            throw cancelled;
+        } catch (ChatGenerationException failure) {
+            AiExecution execution = AiExecution.current();
             if (execution != null) execution.check();
-            if (response.statusCode() / 100 != 2) {
-                log.warn("模型网关返回异常, status={}", response.statusCode());
-                return null;
-            }
-            JSONObject json = JSON.parseObject(response.body());
-            JSONObject usage = json == null ? null : json.getJSONObject("usage");
-            metrics.usage("chat", usage == null ? null : usage.getLong("prompt_tokens"), usage == null ? null : usage.getLong("completion_tokens"));
-            usageRecorded = true;
-            JSONArray choices = json.getJSONArray("choices");
-            if (choices == null || choices.isEmpty()) {
-                if (planningTokens != null) log.warn("字幕核验模型调用不可用 reason=empty_choices");
-                return null;
-            }
-            if (planningTokens != null && !"stop".equals(choices.getJSONObject(0).getString("finish_reason"))) {
-                String finishReason = switch (choices.getJSONObject(0).getString("finish_reason") == null
-                        ? "" : choices.getJSONObject(0).getString("finish_reason")) {
-                    case "length" -> "length";
-                    case "content_filter" -> "content_filter";
-                    case "" -> "missing";
-                    default -> "other";
-                };
-                log.warn("字幕核验模型调用不可用 reason=finish_not_stop finishCategory={}", finishReason);
-                return null;
-            }
-            JSONObject message = choices.getJSONObject(0).getJSONObject("message");
-            String content = message == null ? null : message.getString("content");
-            if (planningTokens != null && content == null) log.warn("字幕核验模型调用不可用 reason=empty_content");
-            return content;
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            if (execution != null) execution.check();
-            if (planningTokens != null) {
-                String reason = e instanceof java.util.concurrent.TimeoutException || e instanceof java.net.http.HttpTimeoutException
-                        ? "timeout" : e instanceof java.io.IOException ? "transport" : "response_error";
-                log.warn("字幕核验模型调用不可用 reason={} failureType={}", reason, e.getClass().getSimpleName());
-            }
-            log.warn("模型网关调用失败", e);
+            log.warn("模型调用不可用 purpose={} reason={}", purpose, failure.reason().name().toLowerCase(java.util.Locale.ROOT));
             return null;
-        } finally {
-            if (future != null && !future.isDone()) future.cancel(true);
-            if (execution != null && cancellation != null) execution.removeCancellation(cancellation);
-            if (!usageRecorded) metrics.usage("chat", null, null);
         }
+    }
+
+    private void logGatewayFailure(int statusCode, java.net.http.HttpHeaders headers, String responseBody,
+                                   String purpose, long started, int requestBytes, int maxTokens) {
+        String errorType = "missing";
+        String errorCode = "missing";
+        String errorParam = "missing";
+        String gatewayCode = "missing";
+        String diagnostic = "unparsed";
+        if (responseBody != null && responseBody.length() <= 65536) {
+            try {
+                var root = new com.fasterxml.jackson.databind.ObjectMapper().reader()
+                        .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                        .readTree(responseBody);
+                if (root != null && root.isObject()) {
+                    var error = root.path("error");
+                    errorType = safeErrorField(error.path("type"));
+                    errorCode = safeErrorField(error.path("code"));
+                    errorParam = safeErrorField(error.path("param"));
+                    gatewayCode = safeErrorField(root.path("code"));
+                    diagnostic = "parsed";
+                }
+            } catch (java.io.IOException | RuntimeException ignored) {
+                diagnostic = "invalid_json";
+            }
+        }
+        String contentType = headers.firstValue("content-type").orElse("").split(";", 2)[0].strip();
+        contentType = safeDiagnostic(contentType, "[A-Za-z0-9!#$&^_.+-]{1,48}/[A-Za-z0-9!#$&^_.+-]{1,48}");
+        String requestId = safeDiagnostic(headers.firstValue("x-request-id").orElse(""), "[A-Za-z0-9_-]{1,64}");
+        log.warn("模型网关拒绝请求 purpose={} status={} elapsedMs={} requestBytes={} maxTokens={} stream=true contentType={} requestId={} diagnostic={} errorType={} errorCode={} errorParam={} gatewayCode={}",
+                purpose, statusCode, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), requestBytes,
+                maxTokens, contentType, requestId, diagnostic, errorType, errorCode, errorParam, gatewayCode);
+    }
+
+    private static String safeErrorField(com.fasterxml.jackson.databind.JsonNode field) {
+        if (field.isMissingNode() || field.isNull()) return "missing";
+        if (!field.isTextual() && !field.isIntegralNumber()) return "redacted";
+        return switch (field.asText()) {
+            case "stream_required", "invalid_request_error", "invalid_request", "rate_limit_exceeded",
+                    "model_not_found", "context_length_exceeded", "unsupported_value",
+                    "unsupported_parameter", "insufficient_quota", "server_error", "provider_error",
+                    "messages", "stream", "max_tokens", "temperature" -> field.asText();
+            default -> "redacted";
+        };
+    }
+
+    private static String safeDiagnostic(String value, String pattern) {
+        if (value == null || value.isEmpty()) return "missing";
+        return value.matches(pattern) ? value : "redacted";
     }
 
     public List<String> classify(String prompt) {
@@ -177,20 +165,32 @@ public class ChatClient {
     private String streamAnswer(String systemPrompt, String userPrompt, Consumer<String> delta) {
         if (!isConfigured()) throw new IllegalStateException("Chat not configured");
         AiProperties.Chat config = properties.getChat();
+        int seconds = Math.min(90, Math.max(5, config.getStreamTimeoutSeconds()));
+        return streamCompletion(systemPrompt, userPrompt,
+                Math.min(4096, Math.max(256, config.getStreamMaxTokens())), 0.2,
+                seconds, "chat", delta);
+    }
+
+    private String streamCompletion(String systemPrompt, String userPrompt, int maxTokens, double temperature,
+                                    int seconds, String purpose, Consumer<String> delta) {
+        if (!isConfigured()) throw new ChatGenerationException(ChatGenerationException.Reason.PROVIDER_REJECTED, null);
+        AiProperties.Chat config = properties.getChat();
         JSONObject body = new JSONObject();
         body.put("model", config.getModel());
         body.put("messages", List.of(message("system", systemPrompt), message("user", userPrompt)));
-        body.put("max_tokens", Math.min(4096, Math.max(256, config.getStreamMaxTokens())));
-        body.put("temperature", 0.2);
+        body.put("max_tokens", maxTokens);
+        body.put("temperature", temperature);
         body.put("stream", true);
         body.put("stream_options", java.util.Map.of("include_usage", true));
+        String bodyJson = body.toJSONString();
+        int requestBytes = bodyJson.getBytes(StandardCharsets.UTF_8).length;
+        long started = System.nanoTime();
         AiExecution execution = AiExecution.current();
-        int seconds = Math.min(90, Math.max(5, config.getStreamTimeoutSeconds()));
-        if (execution != null) execution.status("answering");
+        if (execution != null && "chat".equals(purpose)) execution.status("answering");
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(config.getBaseUrl() + "/chat/completions"))
                 .timeout(Duration.ofSeconds(seconds)).header("Content-Type", "application/json").header("Accept", "text/event-stream")
                 .header(com.peng.tingshu.common.trace.TraceContext.HEADER, com.peng.tingshu.common.trace.TraceContext.ensureId())
-                .POST(HttpRequest.BodyPublishers.ofString(body.toJSONString(), StandardCharsets.UTF_8));
+                .POST(HttpRequest.BodyPublishers.ofString(bodyJson, StandardCharsets.UTF_8));
         if (config.getApiKey() != null && !config.getApiKey().isBlank()) builder.header("Authorization", "Bearer " + config.getApiKey());
         metrics.attempted("chat");
         Long inputTokens = null;
@@ -212,7 +212,14 @@ public class ChatClient {
                 var deadline = deadlines.schedule(() -> { timedOut.set(true); close.run(); },
                         Math.max(0, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
                 try {
-                    if (response.statusCode() / 100 != 2) throw new ChatGenerationException(ChatGenerationException.Reason.PROVIDER_REJECTED, null);
+                    if (response.statusCode() / 100 != 2) {
+                        byte[] diagnosticBytes = stream.readNBytes(65537);
+                        String diagnosticBody = diagnosticBytes.length <= 65536
+                                ? new String(diagnosticBytes, StandardCharsets.UTF_8) : null;
+                        logGatewayFailure(response.statusCode(), response.headers(), diagnosticBody,
+                                purpose, started, requestBytes, maxTokens);
+                        throw new ChatGenerationException(ChatGenerationException.Reason.PROVIDER_REJECTED, null);
+                    }
                     if (!response.headers().firstValue("content-type").orElse("").contains("text/event-stream")) throw new ChatGenerationException(ChatGenerationException.Reason.INVALID_STREAM, null);
                     BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
                     StringBuilder data = new StringBuilder();
@@ -272,7 +279,7 @@ public class ChatClient {
                     : cause instanceof java.io.IOException ? ChatGenerationException.Reason.TRANSPORT
                     : cause instanceof ChatGenerationException classified ? classified.reason() : ChatGenerationException.Reason.INVALID_STREAM;
             metrics.add("chat.stream.failure." + reason.name().toLowerCase(java.util.Locale.ROOT), 1);
-            log.warn("模型流调用失败 stage={} reason={} failureType={} finishReason={} contentChars={}", stage, reason, cause.getClass().getSimpleName(), finishReason, contentChars);
+            log.warn("模型流调用失败 purpose={} stage={} reason={} failureType={} finishReason={} contentChars={}", purpose, stage, reason, cause.getClass().getSimpleName(), finishReason, contentChars);
             throw new ChatGenerationException(reason, failure);
         } finally {
             responseFuture.cancel(true);

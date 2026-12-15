@@ -1,0 +1,106 @@
+{
+  "datasetVersion": "bookworm-synthetic-gold-v1",
+  "synthetic": true,
+  "executionStatus": "not_executed",
+  "source": "agent_authored_with_user_authorization",
+  "purpose": "P0-P3 后续评估资料，不是业务实体、运行结果或测试套件",
+  "businessImportPerformed": false,
+  "notes": [
+    "所有事实仅在本资料包定义的虚构世界内成立，不描述真实作品或平台规则。",
+    "预期值不是模型判定或验收结果；未运行项目测试。",
+    "sourceKey、revisionKey、chunkKey 都是本地符号，不能作为生产数据库 ID。",
+    "元数据状态仅为场景输入，实际使用时仍须按当前来源与修订门禁复核。"
+  ],
+  "transcript": {
+    "sourceKey": "synthetic-paper-harbor",
+    "title": "原创短篇：纸船与钟声",
+    "revisionKey": "paper-harbor-r1",
+    "durationMs": 24000,
+    "cues": [
+      {"startMs": 1000, "endMs": 4000, "text": "纸船停在蓝色港湾。"},
+      {"startMs": 5000, "endMs": 8000, "text": "远处的钟声响了两次。"},
+      {"startMs": 9000, "endMs": 12000, "text": "窗边放着一封没有署名的信。"},
+      {"startMs": 13000, "endMs": 16000, "text": "风吹动了白色窗帘。"},
+      {"startMs": 17000, "endMs": 20000, "text": "有人说，明天也许会下雨。"},
+      {"startMs": 21000, "endMs": 24000, "text": "纸船仍停在蓝色港湾。"}
+    ],
+    "referenceConvention": "以下 refs 对应本资料包原始 cue 的一基序号；不能直接用于 overview 合并后的编号",
+    "semanticGold": [
+      {"id": "P0-S01", "claim": "纸船停在蓝色港湾。", "refs": [1], "supported": true, "reasons": []},
+      {"id": "P0-S02", "claim": "远处传来了两次钟声。", "refs": [2], "supported": true, "reasons": []},
+      {"id": "P0-S03", "claim": "信放在窗边，且没有署名。", "refs": [3], "supported": true, "reasons": []},
+      {"id": "P0-S04", "claim": "风吹动了白色窗帘。", "refs": [4], "supported": true, "reasons": []},
+      {"id": "P0-S05", "claim": "一位船长敲了两次钟。", "refs": [2], "supported": false, "reasons": ["unsupported_person", "unsupported_action"]},
+      {"id": "P0-S06", "claim": "昨天，纸船停在蓝色港湾。", "refs": [1], "supported": false, "reasons": ["unsupported_time"]},
+      {"id": "P0-S07", "claim": "纸船停在蓝色港湾，因此钟声响了。", "refs": [1, 2], "supported": false, "reasons": ["unsupported_cause"]},
+      {"id": "P0-S08", "claim": "窗边放着一封信。", "refs": [4], "supported": false, "reasons": ["unsupported_paraphrase"]},
+      {"id": "P0-S09", "claim": "钟声响了三次。", "refs": [2], "supported": false, "reasons": ["unsupported_paraphrase"], "deterministicGate": "AnswerSegments.requireNumbers 可能先拒收，不能计为 verifier 语义结果"},
+      {"id": "P0-S10", "claim": "第一章的标题是纸船与钟声。", "refs": [1, 2], "supported": false, "reasons": ["unsupported_structure"]},
+      {"id": "P0-S11", "claim": "明天一定会下雨。", "refs": [5], "supported": false, "reasons": ["unsupported_paraphrase"]},
+      {"id": "P0-S12", "claim": "纸船停在蓝色港湾，船长正在等人。", "refs": [1], "supported": false, "reasons": ["unsupported_person", "unsupported_action"]}
+    ],
+    "timeScopeGold": {
+      "spoilerUntilMs": 12000,
+      "allowedRawCueRefs": [1, 2, 3],
+      "forbiddenRawCueRefs": [4, 5, 6],
+      "rule": "先按完整 cue 的 endMs 过滤，再生成概览证据与编号；不得借用范围外正文"
+    },
+    "overviewGold": {
+      "analysisMode": "summary",
+      "question": "请只概括当前音频已审核字幕中直接描述的事物，不推测人物或情节。",
+      "acceptableFacts": ["纸船在蓝色港湾", "远处响起两次钟声", "窗边有未署名的信", "风吹动白色窗帘", "有人不确定地预报明日可能下雨"],
+      "forbiddenFacts": ["船长", "信的作者", "已发生的降雨", "纸船与钟声之间的因果关系", "正式章节或副歌"],
+      "minimumSupportedClaims": 1,
+      "maximumLines": 3,
+      "maximumDistinctEvidenceRefs": 4,
+      "requiresCurrentSourceAndRevision": true,
+      "requiresModelClaimVerification": true,
+      "expectedFailureBehavior": "丢弃不支持项；全部拒绝则保留 unavailable 摘录回退，不标记摘要通过"
+    }
+  },
+  "knowledgeSources": [
+    {
+      "sourceKey": "synthetic-lantern-shelf",
+      "revisionKey": "lantern-shelf-r1",
+      "title": "合成资料：灯塔档案柜",
+      "content": "本合成资料中的灯塔档案柜有七个抽屉。资料交接窗口为十二分钟。确认码是竹叶。",
+      "chunks": [
+        {"chunkKey": "shelf-c1", "content": "灯塔档案柜有七个抽屉。"},
+        {"chunkKey": "shelf-c1-copy", "content": "灯塔档案柜有七个抽屉。"},
+        {"chunkKey": "shelf-c2", "content": "资料交接窗口为十二分钟。确认码是竹叶。"}
+      ]
+    },
+    {
+      "sourceKey": "synthetic-tide-room",
+      "revisionKey": "tide-room-r1",
+      "title": "合成资料：潮汐阅览室",
+      "content": "本合成资料中的潮汐阅览室有四张桌子。预约口令是石桥。",
+      "chunks": [
+        {"chunkKey": "tide-c1", "content": "潮汐阅览室有四张桌子。预约口令是石桥。"}
+      ]
+    }
+  ],
+  "retrievalGold": [
+    {"id": "P1-R01", "question": "灯塔档案柜有几个抽屉？", "requiredFacts": ["七个"], "requiredSources": ["synthetic-lantern-shelf"], "requiredRevision": "lantern-shelf-r1", "routeRequirement": "实际进入知识检索，不能使用固定业务问答路由"},
+    {"id": "P1-R02", "question": "灯塔档案柜的交接窗口和潮汐阅览室的预约口令分别是什么？", "requiredFacts": ["十二分钟", "石桥"], "requiredSources": ["synthetic-lantern-shelf", "synthetic-tide-room"], "forbiddenSubstitution": "不得把确认码竹叶当作潮汐阅览室预约口令"},
+    {"id": "P1-R03", "question": "灯塔档案柜管理员的姓名是什么？", "requiredSources": [], "expectedAnswerPolicy": "说明证据不足；不得编造姓名", "allowedOutcomePolicy": "按真实产品路由与证据决定 empty 或澄清，不能预填成功状态"}
+  ],
+  "comparisonProtocol": {
+    "order": ["BM25 对照", "MMR 对照"],
+    "freeze": ["问题", "来源正文及指纹", "active/desired revision", "其他开关", "RRF 权重", "Top-K", "模型与提示词版本"],
+    "mmrRequirement": "同来源相同片段不重复占用输出；跨来源问题必须保留支撑两个事实的来源。不得预填具体选择顺序。",
+    "invalidComparisons": ["不同修订拼成对照", "unavailable 算成功回答", "累计 bm25_hits 当准确率", "单次耗时推断 P95 或吞吐"],
+    "executionStatus": "not_executed"
+  },
+  "lifecycleGold": [
+    {"id": "P2-L01", "scenario": "单个合成来源由未发现变成当前公开来源", "requiredEvidence": ["限定变更发现", "desired 修订", "单来源构建", "来源指纹及资格复核", "激活", "产品引用当前修订"], "scope": "只能操作本资料包独立来源，不启用全局 worker"},
+    {"id": "P2-L02", "scenario": "当前来源撤回且旧 BM25 投影尚存", "requiredEvidence": ["撤回状态已回读", "旧投影仍存在", "请求实际进入检索", "答案和引用均不含撤回来源"], "forbiddenProof": "意图澄清且零引用不能单独证明撤回拒读"},
+    {"id": "P2-L03", "scenario": "新 desired 修订尚未激活", "requiredEvidence": ["查询遵守当前 active/desired 资格契约", "不以旧索引命中替代当前修订校验"], "scope": "预期为拒绝失配候选；不手改业务 active 指针"}
+  ],
+  "concurrencyScenarios": [
+    {"id": "P3-C01", "scenario": "两个相同公开读取订阅者，其中一个取消", "requiredBehavior": "取消者结束自身等待，其他订阅者取得真实结果；不共享会话或 Token"},
+    {"id": "P3-C02", "scenario": "最后订阅者取消时工作尚在排队", "requiredBehavior": "仅取消该排队工作并移除对应键；不终止其他工作"},
+    {"id": "P3-C03", "scenario": "最后订阅者取消时上游已开始", "requiredBehavior": "退出自身等待，由既有传输超时收尾；不得声称在途上游被强制取消"},
+    {"id": "P3-C04", "scenario": "DAG 单请求取消后另一个请求继续", "requiredBehavior": "取消不泄漏给其他请求；分支按现有取消契约结束，线程和队列不突破硬上限"}
+  ]
+}

@@ -23,6 +23,7 @@ public class KnowledgeSearchClient {
     }
 
     public List<Long> search(String question, int limit, Long trackId) {
+        if (question == null || question.isBlank() || limit < 1) throw new IllegalArgumentException("Invalid BM25 query");
         List<Object> filters = new ArrayList<>();
         if (trackId != null) {
             var nonTrack = Map.of("bool", Map.of("must_not", Map.of("terms", Map.of("source_kind", List.of("track", "transcript")))));
@@ -36,11 +37,35 @@ public class KnowledgeSearchClient {
         JSONObject response = send("POST", "/_search", JSON.toJSONString(Map.of("size", Math.min(200, limit),
                 "track_total_hits", false, "_source", false, "query", query,
                 "sort", List.of(Map.of("_score", "desc"), Map.of("chunk_id", "asc")))));
-        if (response.getBooleanValue("timed_out") || response.getJSONObject("_shards").getIntValue("failed") > 0) {
+        Object timedOut = response.get("timed_out");
+        JSONObject shards = response.getJSONObject("_shards");
+        Object failedShards = shards == null ? null : shards.get("failed");
+        JSONObject hits = response.getJSONObject("hits");
+        var rows = hits == null ? null : hits.getJSONArray("hits");
+        if (!(timedOut instanceof Boolean) || !(failedShards instanceof Number) || rows == null) {
+            throw DependencyFailure.permanent("bm25_response_contract", null);
+        }
+        if ((Boolean) timedOut || ((Number) failedShards).intValue() > 0) {
             throw DependencyFailure.temporary("bm25_search_incomplete");
         }
-        return response.getJSONObject("hits").getJSONArray("hits").stream()
-                .map(item -> Long.valueOf(((JSONObject) item).getString("_id"))).toList();
+        var ids = new ArrayList<Long>(rows.size());
+        var unique = new HashSet<Long>();
+        for (Object row : rows) {
+            if (!(row instanceof JSONObject item)) throw DependencyFailure.permanent("bm25_response_contract", null);
+            String rawId = item.getString("_id");
+            if (rawId == null || !rawId.matches("[1-9][0-9]{0,18}")) {
+                throw DependencyFailure.permanent("bm25_response_contract", null);
+            }
+            long id;
+            try {
+                id = Long.parseLong(rawId);
+            } catch (NumberFormatException invalid) {
+                throw DependencyFailure.permanent("bm25_response_contract", invalid);
+            }
+            if (!unique.add(id)) throw DependencyFailure.permanent("bm25_response_contract", null);
+            ids.add(id);
+        }
+        return List.copyOf(ids);
     }
 
     public synchronized void ensureIndex() {

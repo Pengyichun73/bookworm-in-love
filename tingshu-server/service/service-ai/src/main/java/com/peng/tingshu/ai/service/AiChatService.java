@@ -392,6 +392,7 @@ public class AiChatService {
             originalKnowledge.append(content).append('\n');
             ChatResponse.Citation citation = new ChatResponse.Citation();
             citation.setChunkId(chunk.getCandidate().getChunkId());
+            citation.setRevisionId(chunk.getCandidate().getRevisionId());
             citation.setSourceKind(chunk.getCandidate().getSourceKind());
             citation.setSourceId(chunk.getCandidate().getSourceId());
             citation.setTitle(chunk.getCandidate().getTitle());
@@ -514,6 +515,7 @@ public class AiChatService {
             citation.setSourceKind("track");
             citation.setSourceId(chunk.getCandidate().getSourceId());
             citation.setChunkId(chunk.getCandidate().getChunkId());
+            citation.setRevisionId(chunk.getCandidate().getRevisionId());
             citation.setTitle(chunk.getCandidate().getTitle());
             citation.setScore(chunk.getScore());
             String content = chunk.getCandidate().getContent();
