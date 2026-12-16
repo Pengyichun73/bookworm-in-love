@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+& (Join-Path $PSScriptRoot 'Stop-KnowledgeMaintenance.ps1')
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $privateCompose = Join-Path $root 'frontend/.design/cloud-deployment/docker-stack/compose.json'
 $arguments = @('compose', '-f', (Join-Path $PSScriptRoot 'compose.local.yaml'))

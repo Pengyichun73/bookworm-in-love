@@ -84,6 +84,7 @@ try {
         Start-Sleep -Seconds 2
     }
     if (-not $connected) { throw 'Java 容器已启动，但 Cloudflare Tunnel 未就绪，请检查连接器日志。' }
+    & (Join-Path $PSScriptRoot 'Start-C1Cleanup.ps1')
     Write-Output 'Docker 应用栈已启动，网关 http://127.0.0.1:8500；公网业务仍受 Access 与业务账号保护。'
 } finally {
     $env:TURNSTILE_SECRET = $oldSecret

@@ -1,6 +1,7 @@
 param([switch]$StopContainers)
 
 $ErrorActionPreference = 'Stop'
+& (Join-Path $PSScriptRoot 'Stop-KnowledgeMaintenance.ps1')
 $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 & (Join-Path $PSScriptRoot 'Stop-PublicAccess.ps1')
 $pidFile = Join-Path $root 'frontend/.design/cloud-deployment/runtime/frontend.pid'
