@@ -141,6 +141,14 @@ public class AiKnowledgeApiController {
         return Result.ok(Map.of("claimed", indexWorker.processSource(kind, id), "note", "只处理该来源一个任务，实际成功与否请核对版本状态；可能产生Embedding费用"));
     }
 
+    @PostMapping("/gpu-batch")
+    public Result<Map<String, Object>> gpuBatch() {
+        var receipts = indexWorker.processLocalBatch();
+        int activated = 0;
+        for (var receipt : receipts) if ("active".equals(receipt.get("state"))) activated++;
+        return Result.ok(Map.of("claimed", receipts.size(), "activated", activated));
+    }
+
     @PostMapping("/revisions/{id}/cleanup")
     public Result<Map<String, Object>> cleanupRevision(@PathVariable long id) {
         return Result.ok(Map.of("revisionId", id, "cleaned", indexWorker.cleanupRevision(id)));

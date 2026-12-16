@@ -11,6 +11,7 @@ BOOLEAN_FEATURES = {
     'ai.ingestion.fair-scheduling-enabled', 'ai.ingestion.retry.enabled',
 }
 INTEGER_FEATURES = {
+    'ai.chat.stream-timeout-seconds': (8, 90),
     'ai.runtime.retrieval-dag-queue-capacity': (1, 32),
     'ai.runtime.public-reads.max-keys': (1, 32),
     'ai.runtime.public-reads.max-subscribers': (1, 128),

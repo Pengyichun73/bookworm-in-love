@@ -79,7 +79,11 @@ try {
         if ($metrics) {
             try {
                 $ready = Invoke-WebRequest -Uri 'http://127.0.0.1:18751/ready' -TimeoutSec 2
-                if ($ready.StatusCode -eq 200) { Write-Output '本项目 Tunnel 已连接；受邀入口：https://listen.takagihub.online'; return }
+                if ($ready.StatusCode -eq 200) {
+                    & (Join-Path $PSScriptRoot 'Start-C1Cleanup.ps1')
+                    Write-Output '本项目 Tunnel 已连接；受邀入口：https://listen.takagihub.online'
+                    return
+                }
             } catch { }
         }
         Start-Sleep -Seconds 1

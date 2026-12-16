@@ -1,0 +1,7 @@
+$ErrorActionPreference = 'Stop'
+$scriptPath = Join-Path $PSScriptRoot 'Run-C1Cleanup.py'
+$existing = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('Run-C1Cleanup.py') })
+if ($existing.Count -gt 0) { Write-Output "C1 cleanup already running PID=$($existing[0].ProcessId)"; return }
+$python = (Get-Command python).Source
+$process = Start-Process -FilePath $python -ArgumentList @('-X','utf8',('"{0}"' -f $scriptPath)) -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
+Write-Output "C1 cleanup started PID=$($process.Id)"

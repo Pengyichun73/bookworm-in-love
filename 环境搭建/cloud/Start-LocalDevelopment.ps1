@@ -15,6 +15,7 @@ while ((Get-Date) -lt $deadline) {
 }
 if (-not $ready) { throw '云端中间件通道未就绪，请先手动启动云端容器并检查 tunnel.log。' }
 if (-not $SkipJava) { & (Join-Path $PSScriptRoot 'Start-JavaServices.ps1') }
+& (Join-Path $PSScriptRoot 'Start-C1Cleanup.ps1')
 $vite = Join-Path $root 'frontend/node_modules/vite/bin/vite.js'
 if (-not (Test-Path -LiteralPath $vite)) { throw '前端依赖未安装，请先在 frontend 执行 npm ci。' }
 $listener = Get-NetTCPConnection -State Listen -LocalPort 5173 -ErrorAction SilentlyContinue
