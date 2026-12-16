@@ -1,8 +1,6 @@
 import importlib.util
 import json
 import msvcrt
-import os
-import subprocess
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -10,7 +8,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PRIVATE = ROOT / "frontend/.design/cloud-deployment/ai-complete-acceptance"
-PROPS = ROOT / "frontend/.design/cloud-deployment/docker-stack/service-ai.properties"
 AI = "bookworm-local-service-ai-1"
 
 
@@ -64,22 +61,3 @@ def wait(stop, seconds):
         time.sleep(min(1, max(0, deadline - time.monotonic())))
 
 
-def mysql_query(sql):
-    values = {}
-    for line in PROPS.read_text(encoding="utf-8").splitlines():
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            values[key.strip()] = value.strip()
-    database = values["spring.datasource.url"].split("/", 3)[3].split("?", 1)[0]
-    environment = os.environ.copy()
-    environment["MYSQL_PWD"] = values["spring.datasource.password"]
-    result = subprocess.run([
-        "docker", "run", "--rm", "--pull", "never", "--network",
-        "container:bookworm-local-ssh-tunnel-1", "-e", "MYSQL_PWD", "mysql:8.0",
-        "mysql", "--protocol=TCP", "-h127.0.0.1", "-P13307",
-        "-u" + values["spring.datasource.username"], "--batch", "--raw",
-        "--skip-column-names", database, "-e", sql], env=environment,
-        capture_output=True, text=True, encoding="utf-8", timeout=40)
-    if result.returncode != 0:
-        raise RuntimeError("mysql_query_failed")
-    return [line.split("\t") for line in result.stdout.splitlines() if line]
