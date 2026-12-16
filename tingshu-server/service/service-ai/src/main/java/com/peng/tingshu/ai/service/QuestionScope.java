@@ -69,6 +69,8 @@ final class QuestionScope {
                     if (separator == 0) {
                         for (String connector : List.of("以及", "同时", "和", "与", "及")) {
                             if (question.startsWith(connector, index) && QUESTION_START.matcher(question.substring(index + connector.length()).stripLeading()).find()) {
+                            String remainder = question.substring(index + connector.length()).stripLeading();
+                            if (List.of("和", "与", "及").contains(connector) && remainder.matches("(?s)^《[^》]{1,80}》分别由谁演唱.*")) break;
                                 separator = connector.length();
                                 break;
                             }

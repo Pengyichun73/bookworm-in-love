@@ -16,6 +16,8 @@ public class SongQuestionService {
     private static final Pattern TITLE = Pattern.compile("^(?:(?:当前)?(?:平台|曲库)(?:里|中)?)?(?:有没有|有)(.{1,180}?)(?:这首歌(?:曲)?)?(?:吗|么)?$");
     private static final Pattern LYRIC = Pattern.compile("^(.{2,180}?)[，,。\\s]*(?:(?:这(?:句|段)?(?:歌词)?是|出自|来自)(?:哪(?:一)?首歌(?:曲)?|什么歌)(?:的歌词)?|这是哪(?:一)?首歌(?:的歌词)?)$");
     private static final Pattern TITLE_PERFORMER = Pattern.compile("^[《“「\"](.{1,180}?)[》”」\"](?:这首歌(?:曲)?)?(?:的)?(?:(?:歌手|演唱者|原唱)(?:是谁|是哪位)|是?谁(?:演)?唱的)$");
+    private static final Pattern NESTED_PERFORMER = Pattern.compile("^《[^》]{1,80}》里的《([^》]{1,180})》(?:这首(?:公开)?曲目|这首歌(?:曲)?)?(?:的)?(?:演唱者是谁|演唱署名是什么)(?:[，,]\\s*音频时长大约多久)?$");
+    private static final Pattern NESTED_PAIR = Pattern.compile("^《[^》]{1,80}》里的《([^》]{1,80})》和《([^》]{1,80})》分别由谁演唱$");
     private static final Pattern PERFORMER = Pattern.compile("^(?:(?:当前(?:播放|正在播放)?的?(?:歌(?:曲)?|声音|曲目)?|这(?:首)?(?:歌(?:曲)?|声音|曲目)?|该(?:歌(?:曲)?|声音|曲目)?)(?:的)?)?(?:歌手是谁|演唱者是谁|谁唱的|是谁唱的|谁演唱的)$");
     private static final Pattern NAMED_CONTENT = Pattern.compile("^(?:请问|请|帮我看看|帮我了解一下)?\\s*(?:[《“「\"]([^》”」\"]{1,80})[》”」\"](?:这首歌(?:曲)?)?|(.{1,80}?)这首歌(?:曲)?)(.+)$", Pattern.DOTALL);
     private static final Pattern APPRAISAL = Pattern.compile("(?s).*(?:这首歌(?:曲)?|歌曲|声音|音频)(?:你觉得|你认为)?(?:如何|怎么样|怎样|好听吗|值得听吗|适合我听吗)[？?。！!\\s]*$");
@@ -51,6 +53,10 @@ public class SongQuestionService {
                 .replaceFirst("^(?:请问|帮我查一下)[,，\\s]*","").replaceFirst("[?？。！!]+$","").strip();
         var titledPerformer = TITLE_PERFORMER.matcher(question);
         if (titledPerformer.matches() && !titledPerformer.group(1).isBlank()) return new Query("titlePerformer", titledPerformer.group(1).strip());
+        var nested = NESTED_PERFORMER.matcher(question);
+        if (nested.matches() && !nested.group(1).isBlank()) return new Query("titlePerformer", nested.group(1).strip());
+        var pair = NESTED_PAIR.matcher(question);
+        if (pair.matches()) return new Query("titlePair", pair.group(1).strip() + "\n" + pair.group(2).strip());
         if (PERFORMER.matcher(question).matches()) return new Query("performer","");
         var lyrics = LYRIC.matcher(question);
         if (lyrics.matches()) return new Query("lyric", unquote(lyrics.group(1).replaceFirst("[，,。\\s]+$", "")));
@@ -89,6 +95,7 @@ public class SongQuestionService {
         ChatResponse response = new ChatResponse();
         response.setRetrievalMode("business");
         response.setAnswerMode("business");
+        if ("titlePair".equals(query.mode())) return pair(query.term(), trackId, response);
         if (query.mode().equals("performer") && (trackId == null || trackId <= 0)) {
             response.setQueryStatus("clarification");
             response.setAnswer("请选择播放器中的声音，或从声音详情页提问，我可以帮你核对演唱署名。");
@@ -137,6 +144,7 @@ public class SongQuestionService {
                             ? "《" + name + "》在公开曲库中没有独立演唱署名，可以从声音详情页核对来源。"
                             : "《" + name + "》的演唱署名是 " + first.performer() + "。");
                 }
+                if (text.contains("音频时长")) response.setAnswer(response.getAnswer() + "公开曲目署名查询不包含音频时长，请打开对应声音详情核对。");
             }
             case "count" -> response.setAnswer("按公开曲目署名（含合作演唱）查询，" + query.term() + " 共 " + first.total()
                     + " 首。同名同署名合并，演示片段除外。" + (first.total()>rows.size() ? "下方列出部分曲目。" : ""));
@@ -160,6 +168,18 @@ public class SongQuestionService {
                 response.getCitations().add(citation);
             }
         }
+        return response;
+    }
+
+    private ChatResponse pair(String term, Long trackId, ChatResponse response) {
+        String[] names = term.split("\n", 2);
+        ChatResponse firstSong = answer("《" + names[0] + "》的演唱者是谁", trackId);
+        ChatResponse secondSong = answer("《" + names[1] + "》的演唱者是谁", trackId);
+        response.setToolsUsed(List.of("queryPublicSongs"));
+        response.getBusinessEvidence().addAll(firstSong.getBusinessEvidence());
+        response.getBusinessEvidence().addAll(secondSong.getBusinessEvidence());
+        response.setQueryStatus("ok".equals(firstSong.getQueryStatus()) && "ok".equals(secondSong.getQueryStatus()) ? "ok" : "clarification");
+        response.setAnswer(firstSong.getAnswer() + "\n" + secondSong.getAnswer());
         return response;
     }
 }

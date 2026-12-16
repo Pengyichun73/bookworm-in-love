@@ -111,6 +111,14 @@ public class RetrievalService {
         Ranking ranking = rank(question, fused);
         stages.put("rerank", ranking.outcome());
         boolean needHyde = allowHyde && !vectors.isEmpty() && ranking.reranked() && shouldUseHyde(ranking.chunks(), config);
+        AiExecution execution = AiExecution.current();
+        int hydeCalls = 2 + (siliconFlowClient.isEmbeddingConfigured() && qdrantClient.isAvailable() ? 1 : 0);
+        if (needHyde && execution != null && execution.remainingProviderCalls() < hydeCalls + 1) {
+            needHyde = false;
+            stages.put("hyde", QueryOutcome.NOT_APPLICABLE);
+            metrics.add("retrieval.hyde.answer_budget_reserved", 1);
+            log.info("跳过可选 HyDE reason=reserved_final_answer_budget");
+        }
         boolean hydeUsed = false;
         if (needHyde && chatClient.isConfigured() && config.getHydeMaxCalls() != null && config.getHydeMaxCalls() > 0) {
             String hypothetical = null;

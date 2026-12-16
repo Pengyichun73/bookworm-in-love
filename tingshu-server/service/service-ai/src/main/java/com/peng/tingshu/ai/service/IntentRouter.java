@@ -72,9 +72,10 @@ public class IntentRouter {
                 || catalog.isCommentQuestion(question, request.getAlbumId())) candidates.add(QuestionIntent.CATALOG_OR_KNOWLEDGE);
         if (candidates.contains(QuestionIntent.SONG)) {
             var song = SongQuestionService.parse(question);
-            if (song != null && Set.of("performer", "titlePerformer", "lyric", "count").contains(song.mode())) {
+            if (song != null && Set.of("performer", "titlePerformer", "titlePair", "lyric", "count").contains(song.mode())) {
                 candidates.remove(QuestionIntent.CREATOR);
                 candidates.remove(QuestionIntent.AUDIO_CONTENT);
+                candidates.remove(QuestionIntent.CATALOG_OR_KNOWLEDGE);
             }
             if (song != null && "title".equals(song.mode()) && (question.contains("这首歌") || question.contains("歌曲")) && !question.contains("专辑")) {
                 candidates.remove(QuestionIntent.CATALOG_OR_KNOWLEDGE);
@@ -98,6 +99,12 @@ public class IntentRouter {
                         && (!candidates.contains(QuestionIntent.CREATOR) || scopedCreator) && !candidates.contains(QuestionIntent.AUDIO_CONTENT),
                         candidates.size() == 1 ? candidates.iterator().next() : QuestionIntent.CATALOG_OR_KNOWLEDGE)));
         if (literal != null) return literal;
+        String albumIntent = QuestionScope.withoutTitles(question);
+        if (request.getTrackId() == null && QuestionScope.title(question) != null
+                && albumIntent.matches("(?s).*(简介|听感|主题|氛围|特征|定位|概括|内容|适合).*")
+                && !albumIntent.matches("(?s).*(歌词|字幕).*")) {
+            return decision(QuestionIntent.CATALOG_OR_KNOWLEDGE, question, "album_public_intro", false);
+        }
         if (allowPlanning && chat.isConfigured()) {
             Decision planned = planned(request, candidates);
             if (planned != null) return planned;

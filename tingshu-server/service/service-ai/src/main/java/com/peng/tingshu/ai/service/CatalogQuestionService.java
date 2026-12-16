@@ -68,7 +68,7 @@ public class CatalogQuestionService {
         if (Pattern.compile("(?:创作者|主播|歌手|作者|用户)\\s*[《“\"]").matcher(question).find()) return false;
         if (contains(intent, "最近新增", "最近上架", "最新专辑", "新增的公开专辑")) return true;
         boolean identified = QuestionScope.title(question) != null || albumId != null || trackId != null;
-        return identified && contains(intent, "介绍", "简介", "几个声音", "多少集", "分类", "标签", "完结", "属于", "上架", "作者", "有没有", "是否收录");
+        return identified && contains(intent, "介绍", "简介", "主题", "内容", "氛围", "听感", "特征", "定位", "概括", "适合", "几个声音", "多少集", "分类", "标签", "完结", "属于", "上架", "作者", "有没有", "是否收录");
     }
 
     public boolean isCommentQuestion(String question, Long albumId) {

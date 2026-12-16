@@ -176,7 +176,7 @@ public class AiChatService {
             flow.execute();
             return answerNamedContent(request, session, lookup, deterministicOnly, namedContent);
         }
-        if (QuestionScope.conflictingReference(request) || QuestionScope.multipleTitles(question)) {
+        if (QuestionScope.conflictingReference(request) || QuestionScope.multipleTitles(question) && !songQuestions.supports(question)) {
             return clarification("本项涉及不同或不明确的声音、专辑或创作者，尚未执行查询。请注明对应实体，或用分号拆开多个作品，不能将专辑、声音和创作者视为同一个对象。");
         }
         if (request.getAnalysisMode() == null && request.getSpoilerUntilMs() == null
@@ -458,6 +458,8 @@ public class AiChatService {
             } catch (RuntimeException failure) {
                 AiExecution execution = AiExecution.current();
                 if (execution != null) { execution.check(); if (execution.emitted()) throw failure; }
+                log.warn("知识回答安全回退 failureType={} providerCallsRemaining={}", failure.getClass().getSimpleName(),
+                        execution == null ? -1 : execution.remainingProviderCalls());
                 validate.run();
                 response.setQueryStatus("unavailable");
                 answer = fallbackAnswer(knowledge.toString(), toolContext, true);

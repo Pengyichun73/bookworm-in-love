@@ -73,7 +73,12 @@ public final class AiExecution {
     public boolean emitted() { return emitted.get(); }
     public boolean streaming() { return delta != null; }
     public boolean providersAllowed() { check(); return maxProviderCalls > 0; }
-    public synchronized void providerCall() { check(); if (++providerCalls > maxProviderCalls) throw new IllegalStateException("Per-request model budget exceeded"); }
+    public synchronized int remainingProviderCalls() { check(); return Math.max(0, maxProviderCalls - providerCalls); }
+    public synchronized void providerCall() {
+        check();
+        if (providerCalls >= maxProviderCalls) throw new IllegalStateException("Per-request model budget exceeded");
+        providerCalls++;
+    }
     public void onCancel(Runnable action) { cancellations.add(action); if (cancelled.get()) action.run(); }
     public void removeCancellation(Runnable action) { cancellations.remove(action); }
     public void cancel() { cancel(false); }
