@@ -90,20 +90,33 @@ public class KnowledgeScanService {
             Long after = jdbc.queryForObject("SELECT cursor_id FROM ai_kb_scan_cursor WHERE source_kind=?", Long.class, cursorKind);
             List<Long> ids = jdbc.queryForList("SELECT source_id FROM ai_kb_source_state WHERE source_kind=? AND source_id>? ORDER BY source_id LIMIT 100", Long.class, kind, after);
             if ("faq".equals(kind)) {
-                for (Long id : ids) knowledge.stageFaq(id);
+                for (Long id : ids) {
+                    renewReconcileLease(cursorKind, token);
+                    knowledge.stageFaq(id);
+                }
             } else if (!ids.isEmpty()) {
                 var result = "transcript".equals(kind) ? assistant.snapshots(ids)
                         : "track".equals(kind) ? assistant.trackSnapshots(ids) : albums.knowledgeSnapshots(ids);
                 if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null) throw new IllegalStateException("Album reconciliation source unavailable");
                 for (var source : result.getData()) {
+                    renewReconcileLease(cursorKind, token);
                     if ("transcript".equals(kind)) knowledge.stageTranscriptSnapshot(source);
                     else if ("track".equals(kind)) knowledge.stageTrackSnapshot(source);
                     else knowledge.stageAlbumSnapshot(source);
                 }
             }
-            jdbc.update("UPDATE ai_kb_scan_cursor SET cursor_id=? WHERE source_kind=? AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)", ids.size() < 100 ? 0 : ids.get(ids.size() - 1), cursorKind, token);
+            if (jdbc.update("UPDATE ai_kb_scan_cursor SET cursor_id=? WHERE source_kind=? AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)", ids.size() < 100 ? 0 : ids.get(ids.size() - 1), cursorKind, token) != 1) {
+                throw new IllegalStateException("Knowledge reconcile checkpoint lease lost");
+            }
         } finally {
             jdbc.update("UPDATE ai_kb_scan_cursor SET lease_until=NULL WHERE source_kind=? AND lease_token=?", cursorKind, token);
+        }
+    }
+
+
+    private void renewReconcileLease(String cursorKind, String token) {
+        if (jdbc.update("UPDATE ai_kb_scan_cursor SET lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE source_kind=? AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)", config.getLeaseSeconds(), cursorKind, token) != 1) {
+            throw new IllegalStateException("Knowledge reconcile lease lost");
         }
     }
 

@@ -40,6 +40,7 @@ public class TrackKnowledgeSourceService {
         List<Long> ids = jdbc.queryForList("SELECT t.id FROM track_info t JOIN album_info a ON a.id=t.album_id"
                 + " WHERE (t.update_time>? OR (t.update_time=? AND t.id>?)) AND t.update_time<=? ORDER BY t.update_time,t.id LIMIT ?",
                 Long.class, afterTime, afterTime, afterId, upper, limit);
+        if (ids.isEmpty()) return new KnowledgeSourcePage(upper, List.of());
         return new KnowledgeSourcePage(upper, snapshots(ids));
     }
 
