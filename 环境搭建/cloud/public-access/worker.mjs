@@ -15,7 +15,12 @@ export default {
     const url = new URL(request.url);
     const certificateValidation = ['GET', 'HEAD'].includes(request.method)
       && /^\/\.well-known\/(acme-challenge|vercel)\/[a-zA-Z0-9._/-]+$/.test(url.pathname);
-    if (url.hostname !== publicHost || (!certificateValidation && !await verifyAccess(request, env))) return failure(403, 'Access required');
+    const oauthProtocol = (request.method === 'GET' && (
+        url.pathname === '/oauth/jwks'
+        || url.pathname === '/oauth/authorize'
+        || url.pathname === '/oauth/.well-known/oauth-authorization-server'))
+      || (request.method === 'POST' && (url.pathname === '/oauth/token' || url.pathname === '/oauth/revoke'));
+    if (url.hostname !== publicHost || (!certificateValidation && !oauthProtocol && !await verifyAccess(request, env))) return failure(403, 'Access required');
     if (!env.ORIGIN_CLIENT_ID || !env.ORIGIN_CLIENT_SECRET || !env.VERCEL_ORIGIN_KEY) return failure(503, 'Gateway configuration unavailable');
     const route = classifyRequest(request.method, url.pathname);
     if (route?.kind === 'api' && !url.pathname.startsWith('/backend/api/') && !url.pathname.startsWith('/oauth/')) return failure(404, 'Not found');
