@@ -53,6 +53,7 @@ public class WebAuthService {
     private final RsaSigner rsaSigner;
     private final RabbitService rabbitService;
     private final WebOAuthProperties oauthProperties;
+    private final McpOAuthService mcpOAuth;
     private final HttpClient httpClient;
 
     public WebAuthService(
@@ -63,7 +64,8 @@ public class WebAuthService {
             StringRedisTemplate redisTemplate,
             RsaSigner rsaSigner,
             RabbitService rabbitService,
-            WebOAuthProperties oauthProperties) {
+            WebOAuthProperties oauthProperties,
+            McpOAuthService mcpOAuth) {
         this.userInfoMapper = userInfoMapper;
         this.roleMapper = roleMapper;
         this.oauthBindingMapper = oauthBindingMapper;
@@ -72,6 +74,7 @@ public class WebAuthService {
         this.rsaSigner = rsaSigner;
         this.rabbitService = rabbitService;
         this.oauthProperties = oauthProperties;
+        this.mcpOAuth = mcpOAuth;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
@@ -171,6 +174,7 @@ public class WebAuthService {
             redisTemplate.delete(RedisConstant.USER_LOGIN_KEY_PREFIX + subject);
             redisTemplate.delete(RedisConstant.USER_LOGIN_REFRESH_KEY_PREFIX + subject);
         }
+        if (userId != null) mcpOAuth.revokeSubject(userId);
     }
 
     public AuthUserVo currentUser(Long userId) {
@@ -273,6 +277,7 @@ public class WebAuthService {
         userInfo.setPassword(passwordHashService.hash(request.getNewPassword()));
         userInfoMapper.updateById(userInfo);
         ensureSubject(userInfo);
+        mcpOAuth.revokeSubject(userId);
         String token = issueSession(userInfo);
         return buildAuthPayload(token, userInfo, false);
     }

@@ -82,3 +82,12 @@ turnstile:
 mybatis-plus:
   configuration:
     log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+
+mcp:
+  oauth:
+    enabled: ${MCP_OAUTH_ENABLED:false}
+    issuer: ${MCP_OAUTH_ISSUER:https://listen.takagihub.online/oauth}
+    audience: ${MCP_OAUTH_AUDIENCE:https://mcp.takagihub.online/mcp}
+    consent-url: ${MCP_OAUTH_CONSENT_URL:http://localhost:5173/mcp/consent}
+    private-key-pem: ${MCP_OAUTH_PRIVATE_KEY:}
+    public-key-pem: ${MCP_OAUTH_PUBLIC_KEY:}
