@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router';
 import AppIcon from '../components/AppIcon.vue';
 import AlbumShelf from '../components/AlbumShelf.vue';
+import OfficialPlaylists from '../components/OfficialPlaylists.vue';
 import CreatorSearchSection from '../components/CreatorSearchSection.vue';
 import ContentSkeleton from '../components/ContentSkeleton.vue';
 import AtmosphereImage from '../components/AtmosphereImage.vue';
@@ -118,6 +119,7 @@ function playFeatured() {
     </div>
     <SoundscapeShelf :selected="heroSceneId" @select="selectSoundscape" />
     <section v-if="continueAlbums.length" class="disc-section"><header class="disc-section-head"><h2><AppIcon name="History" :size="18" />{{ library.history.length ? '接着上次，继续听' : '从这几本，开始一段旅程' }}</h2><RouterLink to="/history">{{ library.history.length ? '查看收听记录' : '你的收听记录' }}<AppIcon name="ChevronRight" :size="15" /></RouterLink></header><div class="disc-continue-grid"><RouterLink v-for="album in continueAlbums" :key="album.id" :to="`/album/${album.id}`" class="disc-continue-card"><div class="disc-continue-art"><img v-if="hasValidCover(album.cover)" :key="album.cover" :src="album.cover" :alt="album.title" width="58" height="58" loading="lazy" decoding="async" @error="markCoverFailed(album.cover)" /><div v-else class="disc-art-fallback"><AppIcon name="BookOpen" :size="20" /></div></div><div class="disc-card-copy"><strong>{{ album.title }}</strong><p>{{ historyRecordFor(album.id)?.chapter.title || '选择一个章节，开始收听' }}</p><span class="disc-progress" aria-hidden="true"><i :style="{ transform: `scaleX(${progressRatioFor(album.id)})` }" /></span></div><AppIcon name="ChevronRight" class="disc-continue-arrow" :size="17" /></RouterLink></div></section>
+    <OfficialPlaylists />
     <AlbumShelf title="当前分类内容" icon="Headphones" :source="categoryShelfSource" :albums="categoryShelf" :loading="content.loading" :error="content.error" all-to="/categories" all-label="浏览全部分类" empty-title="这一分类暂时没有可展示的内容" empty-text="可以切换分类，或稍后重新加载。" @retry="retryCategoryShelf" />
     <AlbumShelf v-if="isDemoMode" title="示例榜单" icon="BarChart3" source="演示数据，仅展示榜单货架布局，不代表真实热度。" :albums="rankedAlbums" ranked all-to="/ranking" all-label="查看示例榜单" />
     <AlbumShelf v-else title="播放榜" icon="BarChart3" :source="rankingSource" :albums="rankingAlbums" :loading="rankingLoading" :error="rankingError" ranked all-to="/ranking" all-label="查看完整榜单" empty-title="当前分类暂时没有榜单数据" empty-text="榜单接口没有返回公开专辑，切换分类后再试。" @retry="loadRanking" />
