@@ -11,7 +11,7 @@ const cards = computed(() => {
   const seen = new Set<string>(props.rankedPaths);
   const entries = props.evidence.filter(item => {
     const destination = safeContentPath(item.path);
-    if (!destination || !['catalog', 'creator', 'ranking'].includes(item.source) || seen.has(destination)) return false;
+    if (!destination || !['catalog', 'creator', 'ranking', 'listening'].includes(item.source) || seen.has(destination)) return false;
     seen.add(destination);
     return true;
   });
@@ -19,7 +19,7 @@ const cards = computed(() => {
     .map(card => ({ path: card.path, title: card.title, source: card.kind }));
   return [...entries, ...extra];
 });
-const sources: Record<string, string> = { catalog: '公开专辑资料', creator: '公开创作者资料', ranking: '排行榜接口', album: '专辑', track: '声音' };
+const sources: Record<string, string> = { catalog: '公开专辑资料', creator: '公开创作者资料', ranking: '排行榜接口', listening: '收听上下文', album: '专辑', track: '声音' };
 </script>
 
 <template>

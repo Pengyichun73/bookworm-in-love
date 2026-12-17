@@ -34,6 +34,8 @@ public class AiChatService {
     private SongQuestionService songQuestions;
     @org.springframework.beans.factory.annotation.Autowired
     private IntentRouter intentRouter;
+    @org.springframework.beans.factory.annotation.Autowired
+    private TasteQuestionService tasteQuestions;
 
     public AiChatService(AiProperties properties,
                          RetrievalService retrievalService,
@@ -112,7 +114,7 @@ public class AiChatService {
                 ChatResponse part = entityChanged && QuestionScope.followUp(scoped.getQuestion())
                         && QuestionScope.title(scoped.getQuestion()) == null && turnContext.getSlots().isEmpty()
                         ? clarification("前一项未确认唯一可承接的公开实体。本项尚未处理，请注明声音、专辑或创作者，避免沿用原页面中的其他声音。")
-                        : answerScoped(scoped, turnContext, lookup, true);
+                        : answerScoped(scoped, turnContext, lookup, true, userId);
                 if (QuestionScope.title(scoped.getQuestion()) != null
                         || part.getToolsUsed().stream().anyMatch(tool -> List.of("queryCatalog", "queryPublicSongs", "queryPublicCreators", "getPublicCategories").contains(tool))) {
                     entityChanged = true;
@@ -129,7 +131,7 @@ public class AiChatService {
                 response.setQueryStatus("clarification");
             }
         } else {
-            response = answerScoped(QuestionScope.resolve(request, session), session, lookup, false);
+            response = answerScoped(QuestionScope.resolve(request, session), session, lookup, false, userId);
         }
         response.setTraceId(TraceContext.ensureId());
         response.setLatencyMs(System.currentTimeMillis() - start);
@@ -137,10 +139,10 @@ public class AiChatService {
     }
 
     private ChatResponse answerScoped(ChatRequest request, ChatSessionService.SessionState session,
-                                      AnswerCoverLookup lookup, boolean deterministicOnly) {
+                                      AnswerCoverLookup lookup, boolean deterministicOnly, Long userId) {
         try (var flow = new QueryFlow()) {
             try {
-                return flow.finish(answerScoped(request, session, lookup, deterministicOnly, flow));
+                return flow.finish(answerScoped(request, session, lookup, deterministicOnly, flow, userId));
             } catch (java.util.concurrent.CancellationException cancelled) {
                 flow.cancel();
                 throw cancelled;
@@ -149,7 +151,7 @@ public class AiChatService {
     }
 
     private ChatResponse answerScoped(ChatRequest request, ChatSessionService.SessionState session,
-                                      AnswerCoverLookup lookup, boolean deterministicOnly, QueryFlow flow) {
+                                      AnswerCoverLookup lookup, boolean deterministicOnly, QueryFlow flow, Long userId) {
         long start = System.currentTimeMillis();
         ChatResponse response = new ChatResponse();
         response.setTraceId(TraceContext.ensureId());
@@ -174,7 +176,7 @@ public class AiChatService {
         var namedContent = SongQuestionService.contentReference(question);
         if (namedContent != null && songQuestions != null && !QuestionScope.multipleTitles(question)) {
             flow.execute();
-            return answerNamedContent(request, session, lookup, deterministicOnly, namedContent);
+            return answerNamedContent(request, session, lookup, deterministicOnly, namedContent, userId);
         }
         if (QuestionScope.conflictingReference(request) || QuestionScope.multipleTitles(question) && !songQuestions.supports(question)) {
             return clarification("本项涉及不同或不明确的声音、专辑或创作者，尚未执行查询。请注明对应实体，或用分号拆开多个作品，不能将专辑、声音和创作者视为同一个对象。");
@@ -186,6 +188,13 @@ public class AiChatService {
             response.setRetrievalMode("business");
             response.setQueryStatus("clarification");
             return response;
+        }
+        if (tasteQuestions != null && tasteQuestions.supports(question)) {
+            flow.execute();
+            ChatResponse taste = tasteQuestions.answer(request, session, userId);
+            taste.setTraceId(response.getTraceId());
+            taste.setLatencyMs(System.currentTimeMillis() - start);
+            return taste;
         }
         var decision = intentRouter.decide(request, !deterministicOnly);
         flow.select(decision);
@@ -208,7 +217,7 @@ public class AiChatService {
 
     private ChatResponse answerNamedContent(ChatRequest original, ChatSessionService.SessionState session,
                                            AnswerCoverLookup lookup, boolean deterministicOnly,
-                                           SongQuestionService.ContentReference reference) {
+                                           SongQuestionService.ContentReference reference, Long userId) {
         long started = System.currentTimeMillis();
         ChatResponse identified = songQuestions.answer("有《" + reference.title() + "》这首歌吗", null);
         if (identified == null || !"ok".equals(identified.getQueryStatus())) return identified == null
@@ -219,7 +228,7 @@ public class AiChatService {
         ChatRequest scoped = QuestionScope.copy(original, reference.question());
         QuestionScope.clearEntities(scoped);
         scoped.setTrackId(Long.valueOf(paths.getFirst().substring(7)));
-        ChatResponse response = answerScoped(scoped, session, lookup, deterministicOnly);
+        ChatResponse response = answerScoped(scoped, session, lookup, deterministicOnly, userId);
         var tools = new ArrayList<>(response.getToolsUsed());
         if (!tools.contains("queryPublicSongs")) tools.add(0, "queryPublicSongs");
         response.setToolsUsed(tools);
