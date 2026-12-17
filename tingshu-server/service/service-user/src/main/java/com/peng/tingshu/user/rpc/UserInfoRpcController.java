@@ -23,6 +23,14 @@ public class UserInfoRpcController {
     @Autowired
     private com.peng.tingshu.user.service.PublicCreatorService publicCreators;
 
+    @Autowired
+    private com.peng.tingshu.user.service.PersonalProfileService personalProfiles;
+
+    @GetMapping("/listening-preference/{userId}")
+    public Result<com.peng.tingshu.vo.user.ListeningPreference> listeningPreference(@PathVariable Long userId) {
+        return Result.ok(personalProfiles.preference(userId));
+    }
+
     @GetMapping("/creators")
     public Result<com.peng.tingshu.vo.user.CreatorPageVo> creators(@org.springframework.web.bind.annotation.RequestParam(defaultValue = "") String q) {
         return Result.ok(publicCreators.searchForAssistant(q));

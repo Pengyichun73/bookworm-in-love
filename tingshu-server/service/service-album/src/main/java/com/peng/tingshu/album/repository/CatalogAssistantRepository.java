@@ -48,6 +48,16 @@ public class CatalogAssistantRepository {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+
+    public java.util.Map<String, Object> publicTrack(long trackId) {
+        var rows = jdbc.queryForList("SELECT t.id,t.track_title,a.id AS album_id,a.album_title FROM track_info t JOIN album_info a ON a.id=t.album_id WHERE t.id=? AND t.is_open='1' AND a.is_open='1' AND t.status='0501' AND a.status='0301' AND t.is_deleted=0 AND a.is_deleted=0", trackId);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public List<java.util.Map<String, Object>> publicAlbumTracks(long albumId, Long excludeTrackId, int limit) {
+        return jdbc.queryForList("SELECT t.id,t.track_title,a.album_title FROM track_info t JOIN album_info a ON a.id=t.album_id WHERE a.id=? AND t.id<>? AND t.is_open='1' AND a.is_open='1' AND t.status='0501' AND a.status='0301' AND t.is_deleted=0 AND a.is_deleted=0 ORDER BY t.order_num ASC,t.id ASC LIMIT " + limit, albumId, excludeTrackId == null ? 0L : excludeTrackId);
+    }
+
     public List<Long> publicTrackIds(List<Long> ids) {
         return jdbc.queryForList("SELECT t.id FROM track_info t JOIN album_info a ON a.id=t.album_id WHERE t.id IN ("
                 + String.join(",", java.util.Collections.nCopies(ids.size(), "?"))

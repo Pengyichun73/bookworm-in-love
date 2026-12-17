@@ -6,11 +6,17 @@ import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @FeignClient(value = "service-album", contextId = "albumAssistant", path = "/rpc/inner/album-assistant")
 public interface AssistantFeignClient {
     @PostMapping("/catalog")
     Result<List<CatalogEvidence>> catalog(@RequestBody CatalogQuery request);
+
+    @GetMapping("/listening-context")
+    Result<List<CatalogEvidence>> listeningContext(@RequestParam(value = "albumId", required = false) Long albumId,
+                                                   @RequestParam(value = "trackId", required = false) Long trackId,
+                                                   @RequestParam(value = "limit", defaultValue = "6") int limit);
 
     @PostMapping("/tracks/public")
     Result<List<Long>> publicTracks(@RequestBody List<Long> ids);
@@ -32,4 +38,6 @@ public interface AssistantFeignClient {
 
     @PostMapping("/tracks/snapshots")
     Result<List<KnowledgeSourceSnapshot>> trackSnapshots(@RequestBody List<Long> ids);
+    @PostMapping("/transcripts/submissions")
+    Result<Long> submitTranscript(@RequestBody Map<String, Object> request);
 }

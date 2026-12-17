@@ -3,6 +3,7 @@ package com.peng.tingshu.user.service;
 import com.peng.tingshu.common.util.MongoUtil;
 import com.peng.tingshu.common.execption.GuiguException;
 import com.peng.tingshu.model.user.UserListenProcess;
+import com.peng.tingshu.vo.user.ListeningPreference;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -72,6 +73,40 @@ public class PersonalProfileService {
         return recentListens(userId, 0, 12);
     }
 
+
+    public ListeningPreference preference(Long userId) {
+        if (userId == null || userId <= 0) throw new GuiguException(400, "用户无效");
+        Date cutoff = new Date(System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000);
+        List<UserListenProcess> records = mongo.find(historyQuery(userId).addCriteria(Criteria.where("updateTime").gte(cutoff))
+                .with(Sort.by(Sort.Direction.DESC, "updateTime")).limit(200), UserListenProcess.class,
+                MongoUtil.getCollectionName(MongoUtil.MongoCollectionEnum.USER_LISTEN_PROCESS, userId));
+        if (records.isEmpty()) return new ListeningPreference(90, 0, 0, List.of(), List.of());
+        List<Long> ids = records.stream().map(UserListenProcess::getTrackId).filter(id -> id != null && id > 0).distinct().toList();
+        Map<Long, Map<String, Object>> tracks = publicTracks(ids);
+        Map<Long, int[]> counts = new LinkedHashMap<>();
+        Map<Long, String> albumTitles = new LinkedHashMap<>();
+        List<ListeningPreference.Item> recent = new ArrayList<>();
+        int visible = 0;
+        for (var record : records) {
+            var row = tracks.get(record.getTrackId());
+            if (row == null) continue;
+            visible++;
+            long albumId = ((Number) row.get("album_id")).longValue();
+            counts.computeIfAbsent(albumId, key -> new int[1])[0]++;
+            albumTitles.putIfAbsent(albumId, plain(row.get("album_title")));
+            if (recent.stream().noneMatch(item -> item.id() == record.getTrackId()) && recent.size() < 8) {
+                recent.add(new ListeningPreference.Item(record.getTrackId(), albumId, plain(row.get("track_title")),
+                        plain(row.get("album_title")), 1, "/track/" + record.getTrackId()));
+            }
+        }
+        List<ListeningPreference.Item> albums = counts.entrySet().stream().filter(entry -> entry.getValue()[0] >= 2)
+                .sorted((left, right) -> right.getValue()[0] == left.getValue()[0]
+                        ? Long.compare(left.getKey(), right.getKey()) : Integer.compare(right.getValue()[0], left.getValue()[0]))
+                .limit(5).map(entry -> new ListeningPreference.Item(entry.getKey(), entry.getKey(), albumTitles.get(entry.getKey()),
+                        albumTitles.get(entry.getKey()), entry.getValue()[0], "/album/" + entry.getKey())).toList();
+        return new ListeningPreference(90, records.size(), visible, albums, recent);
+    }
+
     public ListenPage listens(Long userId, int page, int size) {
         if (page < 1 || size < 1 || size > 50 || (long) page * size > 10000) throw new GuiguException(400, "收听记录分页参数无效");
         long total = mongo.count(historyQuery(userId), MongoUtil.getCollectionName(MongoUtil.MongoCollectionEnum.USER_LISTEN_PROCESS, userId));
@@ -105,6 +140,26 @@ public class PersonalProfileService {
                     record.getBreakSecond(), row.get("media_duration") == null ? null : new BigDecimal(row.get("media_duration").toString()), record.getUpdateTime(), true));
         }
         return result;
+    }
+
+
+    private Map<Long, Map<String, Object>> publicTracks(List<Long> ids) {
+        Map<Long, Map<String, Object>> tracks = new LinkedHashMap<>();
+        if (ids.isEmpty()) return tracks;
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        String sql = "SELECT t.id,t.album_id,t.track_title,a.album_title FROM " + catalog
+                + "track_info t JOIN " + catalog + "album_info a ON a.id=t.album_id WHERE t.id IN (" + placeholders
+                + ") AND t.is_deleted=0 AND t.is_open='1' AND t.status='0501'"
+                + " AND a.is_deleted=0 AND a.is_open='1' AND a.status='0301'";
+        for (var row : jdbc.queryForList(sql, ids.toArray())) {
+            tracks.put(((Number) row.get("id")).longValue(), row);
+        }
+        return tracks;
+    }
+
+    private String plain(Object value) {
+        String text = value == null ? "" : value.toString().replaceAll("[\\p{Cc}]", " ").strip();
+        return text.substring(0, Math.min(text.length(), 200));
     }
 
     private <Value> Value read(String section, List<String> unavailable, Supplier<Value> action, Value fallback) {

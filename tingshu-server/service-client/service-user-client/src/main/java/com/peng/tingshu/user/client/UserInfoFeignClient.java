@@ -21,6 +21,9 @@ import java.util.Map;
  */
 @FeignClient(value = "service-user", fallback = UserInfoDegradeFeignClient.class, path = "/api/inner/userinfo")
 public interface UserInfoFeignClient {
+    @GetMapping("/listening-preference/{userId}")
+    Result<com.peng.tingshu.vo.user.ListeningPreference> listeningPreference(@PathVariable("userId") Long userId);
+
     @GetMapping("/creators")
     Result<com.peng.tingshu.vo.user.CreatorPageVo> creators(@org.springframework.web.bind.annotation.RequestParam("q") String keyword);
 

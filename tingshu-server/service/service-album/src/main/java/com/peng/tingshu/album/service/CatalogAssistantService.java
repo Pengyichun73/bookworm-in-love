@@ -66,6 +66,33 @@ public class CatalogAssistantService {
         return text.substring(0, Math.min(text.length(), maximum));
     }
 
+
+    public List<CatalogEvidence> listeningContext(Long albumId, Long trackId, int limit) {
+        if ((albumId != null && albumId <= 0) || (trackId != null && trackId <= 0) || limit < 1 || limit > 6) {
+            throw new GuiguException(400, "收听上下文参数无效");
+        }
+        if (albumId == null && trackId == null) return List.of();
+        List<CatalogEvidence> result = new ArrayList<>();
+        Long resolvedAlbum = albumId;
+        if (trackId != null) {
+            var row = repository.publicTrack(trackId);
+            if (row == null || (albumId != null && albumId != ((Number) row.get("album_id")).longValue())) return List.of();
+            resolvedAlbum = ((Number) row.get("album_id")).longValue();
+            result.add(new CatalogEvidence(resolvedAlbum, plain(row.get("track_title"), 200), "/track/" + trackId,
+                    "当前公开声音；所在专辑=" + plain(row.get("album_title"), 200) + "；不能据此评价旋律或歌词。", "listening"));
+        } else {
+            var albums = repository.find(null, albumId, null);
+            if (albums.isEmpty()) return List.of();
+            result.add(new CatalogEvidence(albumId, plain(albums.get(0).get("album_title"), 200), "/album/" + albumId,
+                    "当前公开专辑，未指定具体声音。", "listening"));
+        }
+        for (var row : repository.publicAlbumTracks(resolvedAlbum, trackId, limit)) {
+            result.add(new CatalogEvidence(resolvedAlbum, plain(row.get("track_title"), 200), "/track/" + ((Number) row.get("id")).longValue(),
+                    "同一公开专辑中的其他声音；不表示旋律相似，也不表示同一演唱者的全部作品。", "listening"));
+        }
+        return result;
+    }
+
     public List<Long> publicTrackIds(List<Long> ids) {
         if (ids == null || ids.isEmpty() || ids.size() > 100 || ids.stream().anyMatch(id -> id == null || id <= 0)) throw new GuiguException(400, "声音编号范围无效");
         return repository.publicTrackIds(ids);

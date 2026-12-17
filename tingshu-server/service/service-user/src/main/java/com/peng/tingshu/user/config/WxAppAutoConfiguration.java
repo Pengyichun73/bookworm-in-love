@@ -10,13 +10,14 @@ import org.springframework.core.io.Resource;
 import org.springframework.security.jwt.crypto.sign.RsaSigner;
 import org.springframework.security.rsa.crypto.KeyStoreKeyFactory;
 import org.springframework.util.StringUtils;
+import com.peng.tingshu.user.config.properties.McpOAuthProperties;
 import com.peng.tingshu.user.config.properties.WebOAuthProperties;
 
 import java.security.KeyPair;
 import java.security.interfaces.RSAPrivateKey;
 
 @Configuration
-@EnableConfigurationProperties(WebOAuthProperties.class)
+@EnableConfigurationProperties({WebOAuthProperties.class, McpOAuthProperties.class})
 public class WxAppAutoConfiguration {
 
     @Value("${AUTH_JKS_PATH:}")

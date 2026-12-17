@@ -12,6 +12,9 @@ import java.util.Map;
 @Component
 public class UserInfoDegradeFeignClient implements UserInfoFeignClient {
     @Override
+    public Result<com.peng.tingshu.vo.user.ListeningPreference> listeningPreference(Long userId) { return Result.fail(); }
+
+    @Override
     public Result<com.peng.tingshu.vo.user.CreatorPageVo> creators(String keyword) { return Result.fail(); }
 
     @Override
