@@ -13,6 +13,7 @@ export interface RequestResponse<T = unknown> {
 export interface RequestSession { token: string; refreshToken?: string }
 
 interface RequestOptions {
+  headers?: Record<string, string>;
   url?: string;
   method?: string;
   data?: object;
@@ -28,7 +29,7 @@ export default class Service {
     if (!apiBaseUrl) throw new Error('当前为离线体验，账号与内容服务尚未连接。');
     const method = options.method || 'GET';
     const multipart = options.data instanceof FormData;
-    const headers: Record<string, string> = multipart ? {} : { 'Content-Type': 'application/json; charset=UTF-8' };
+    const headers: Record<string, string> = { ...(multipart || options.data instanceof URLSearchParams ? {} : { 'Content-Type': 'application/json; charset=UTF-8' }), ...options.headers };
     const token = options.session ? options.session.token : localStorage.getItem('token');
     const refreshToken = options.session ? options.session.refreshToken : localStorage.getItem('refreshToken');
     if (token) headers.token = token;
@@ -48,7 +49,7 @@ export default class Service {
       const response = await fetch(requestUrl, {
         method,
         headers,
-        body: method === 'GET' || !options.data ? undefined : multipart ? options.data as FormData : JSON.stringify(options.data),
+        body: method === 'GET' || !options.data ? undefined : multipart ? options.data as FormData : options.data instanceof URLSearchParams ? options.data : JSON.stringify(options.data),
         signal: controller.signal,
         keepalive: options.keepalive,
       });
