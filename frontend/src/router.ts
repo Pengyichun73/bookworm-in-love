@@ -61,6 +61,9 @@ const router = createRouter({
     { path: '/register', component: AuthView, meta: { title: '注册账号' } },
     { path: '/auth/callback', component: AuthCallbackView, meta: { title: '扫码登录验证' } },
     { path: '/auth/callback/:provider', component: AuthCallbackView, meta: { title: '扫码登录验证' } },
+    { path: '/mcp/consent', component: () => import('./views/McpConsentView.vue'), meta: { title: '授权 AI 工具' } },
+    { path: '/mcp/connections', component: () => import('./views/McpConnectionsView.vue'), meta: { title: '已连接的 AI 工具' } },
+    { path: '/mcp/confirm', component: () => import('./views/McpLibraryConfirmView.vue'), meta: { title: '确认账号操作' } },
     ...['membership', 'orders', 'wallet', 'settings'].map((path, index) => ({
       path: `/${path}`, component: AccountView, meta: { title: ['会员中心', '我的订单', '我的钱包', '设置', '个人中心', '直播电台'][index] },
     })),

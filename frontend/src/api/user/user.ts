@@ -77,6 +77,15 @@ class UserApi extends Service {
     })
   }
 
+
+  getMcpConsent(request: string) { return this.get<{ clientId: string; requestedScopes: string[]; availableScopes: string[]; expiresInSeconds: number }>({ url: `/api/user/mcp/oauth/consent?request=${encodeURIComponent(request)}` }) }
+  approveMcpConsent(request: string, scopes: string[]) { const data = new URLSearchParams({ request }); scopes.forEach(scope => data.append('scopes', scope)); return this.post<{ redirect: string }>({ url: '/api/user/mcp/oauth/approve', data, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }) }
+  getMcpLibraryPreview(previewId: string) { return this.get<Record<string, unknown>>({ url: `/api/user/mcp/confirm/${encodeURIComponent(previewId)}` }) }
+  getMcpConnections() { return this.get<Array<{ family: string; clientId: string; scopes: string[]; createdAt?: string }>>({ url: '/api/user/mcp/oauth/connections' }) }
+  revokeMcpConnection(family?: string) { const data = new URLSearchParams(); if (family) data.set('family', family); else data.set('all', 'true'); return this.post<void>({ url: '/api/user/mcp/oauth/connections/revoke', data, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }) }
+  revokeMcpScopes(family: string, scopes: string[]) { const data = new URLSearchParams({ family }); scopes.forEach(scope => data.append('scopes', scope)); return this.post<void>({ url: '/api/user/mcp/oauth/connections/scopes', data, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }) }
+    approveMcpLibraryPreview(previewId: string) { return this.post<Record<string, unknown>>({ url: `/api/user/mcp/confirm/${encodeURIComponent(previewId)}` }) }
+
   completeOAuthCallback(provider: string, code: string, state: string) {
     return this.post<LoginResponseInterface>({
       url: `/api/user/auth/oauth/${encodeURIComponent(provider)}/callback`,
