@@ -60,6 +60,14 @@ const routes = [
   ['POST', '/api/album/transcripts/tracks/[0-9]+'],
   ['GET', '/api/album/transcripts/revisions/[0-9]+'],
   ['POST', '/api/album/transcripts/revisions/[0-9]+/review'],
+  ['GET', '/oauth/(?:\\.well-known/oauth-authorization-server|jwks|authorize|consent)'],
+  ['POST', '/oauth/(?:approve|token|revoke)'],
+  ['GET', '/api/user/mcp/oauth/consent'],
+  ['POST', '/api/user/mcp/oauth/approve'],
+  ['GET', '/api/user/mcp/oauth/connections'],
+  ['POST', '/api/user/mcp/oauth/connections/(?:revoke|scopes)'],
+  ['GET', '/api/user/mcp/confirm/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'],
+  ['POST', '/api/user/mcp/confirm/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'],
 ].map(([method, expression]) => ({ method, pattern: new RegExp(`^${expression}$`) }));
 
 export const maximumRequestBytes = 100 * 1024 * 1024;

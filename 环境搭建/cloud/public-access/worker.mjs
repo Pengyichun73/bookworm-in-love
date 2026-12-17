@@ -18,7 +18,7 @@ export default {
     if (url.hostname !== publicHost || (!certificateValidation && !await verifyAccess(request, env))) return failure(403, 'Access required');
     if (!env.ORIGIN_CLIENT_ID || !env.ORIGIN_CLIENT_SECRET || !env.VERCEL_ORIGIN_KEY) return failure(503, 'Gateway configuration unavailable');
     const route = classifyRequest(request.method, url.pathname);
-    if (route?.kind === 'api' && !url.pathname.startsWith('/backend/api/')) return failure(404, 'Not found');
+    if (route?.kind === 'api' && !url.pathname.startsWith('/backend/api/') && !url.pathname.startsWith('/oauth/')) return failure(404, 'Not found');
     const reserved = /^\/(?:backend|api|media|live-ws|actuator|admin|service-[^/]+)(?:\/|$)/.test(url.pathname);
     if (!route && (reserved || !['GET', 'HEAD'].includes(request.method))) return failure(404, 'Not found');
     if (!route && /(?:^|\/)(?:\.git|\.env|\.design)(?:[./]|$)/.test(url.pathname)) return failure(404, 'Not found');
@@ -59,7 +59,9 @@ export default {
       const location = outgoing.get('location');
       if (location) {
         const redirect = new URL(location, upstream);
-        if (redirect.origin === upstream.origin) {
+        const consentOnSite = redirect.protocol === 'https:' && redirect.host === publicHost && redirect.pathname === '/mcp/consent';
+        if (consentOnSite) outgoing.set('location', redirect.toString());
+        else if (redirect.origin === upstream.origin) {
           redirect.protocol = 'https:';
           redirect.host = publicHost;
           if (route?.kind === 'api') redirect.pathname = `/backend${redirect.pathname}`;
