@@ -33,6 +33,7 @@ const entries = computed<PaletteEntry[]>(() => {
   const actions = commands.paletteCommands.filter(command => !keyword || `${command.label} ${command.description} ${command.shortcut || ''}`.toLocaleLowerCase().includes(keyword))
     .map(command => ({ ...command, key: `command-${command.id}`, command: { id: command.id } }));
   return [
+    ...(!keyword || '管理 mcp api 密钥 外部 ai 接入'.includes(keyword) ? [{ key: 'mcp-keys', label: '管理 MCP API 密钥', description: '管理外部 AI 工具的密钥与权限', icon: 'Key', path: '/mcp/connections' }] : []),
     ...(keyword ? [{ key: 'content-search', label: `搜索内容：${query.value.trim()}`, description: '查看完整专辑与创作者搜索结果', icon: 'Search', path: `/search?q=${encodeURIComponent(query.value.trim())}` }] : []),
     ...actions,
     ...suggestions.value.map(item => ({ key: `suggestion-${item.key}`, label: item.title, description: item.creator ? '创作者 · 打开主页' : '专辑标题 · 查看搜索结果', icon: item.creator ? 'User' : 'BookOpen', path: item.path })),

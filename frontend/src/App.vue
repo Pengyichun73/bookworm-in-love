@@ -68,7 +68,7 @@ const suggestionsOpen = computed(() => !isDemoMode && searchFocused.value && !co
   && (suggestionsLoading.value || suggestionsReady.value || Boolean(suggestionsError.value)));
 const searchOverlay = useOverlay({ open: () => suggestionsOpen.value, close: closeSuggestions, panel: () => searchBox.value, trigger: () => searchInput.value, autoFocus: false, dismissOutside: true });
 const navigation = [{ label: '发现首页', to: '/', icon: 'Compass' }, { label: '创作者', to: '/creators', icon: 'User' }, { label: '创作中心', to: '/studio', icon: 'Mic' }];
-const personal = [{ label: '我的书架', to: '/library', icon: 'Library' }, { label: '个人主页', to: '/profile', icon: 'User' }];
+const personal = [{ label: '我的书架', to: '/library', icon: 'Library' }, { label: '个人主页', to: '/profile', icon: 'User' }, { label: 'MCP API 密钥', to: '/mcp/connections', icon: 'Key' }];
 const mobileNavigation = [navigation[0], { label: '分类', to: '/categories', icon: 'LayoutGrid' }, personal[0], { label: '我的', to: '/profile', icon: 'User' }];
 
 function searchContent() {
@@ -233,7 +233,7 @@ async function copyNoticeTrace() {
       </div>
     </form>
     <span class="mode-tag"><i></i>{{ isDemoMode ? '演示内容 · 离线体验' : '内容服务已配置' }}</span>
-    <div class="topbar-actions"><button class="icon-button command-trigger" aria-label="打开命令与搜索面板" title="命令与搜索（Ctrl / ⌘ K）" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" :aria-expanded="commands.open" @click="openCommands"><AppIcon name="Menu" :size="19" /></button><button class="icon-button notification-button" aria-label="消息通知" @click="library.notify(isDemoMode ? '通知服务尚未连接。' : '通知功能暂未开放。')"><AppIcon name="Bell" :size="19" /></button><RouterLink class="icon-button" to="/settings" aria-label="设置"><AppIcon name="Settings" :size="19" /></RouterLink><button class="avatar" :aria-label="auth.isAuthenticated ? '查看个人中心' : '前往登录或注册'" @click="openAccountEntry"><img v-if="auth.profile?.avatarUrl" :src="auth.profile.avatarUrl" alt="" /><AppIcon v-else name="User" :size="19" /></button></div>
+    <div class="topbar-actions"><button class="icon-button command-trigger" aria-label="打开命令与搜索面板" title="命令与搜索（Ctrl / ⌘ K）" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" :aria-expanded="commands.open" @click="openCommands"><AppIcon name="Menu" :size="19" /></button><button class="icon-button notification-button" aria-label="消息通知" @click="library.notify(isDemoMode ? '通知服务尚未连接。' : '通知功能暂未开放。')"><AppIcon name="Bell" :size="19" /></button><RouterLink class="mcp-entry" to="/mcp/connections" aria-label="MCP 接入与 API 密钥"><i aria-hidden="true" /><span>MCP 接入</span></RouterLink><RouterLink class="icon-button" to="/settings" aria-label="设置"><AppIcon name="Settings" :size="19" /></RouterLink><button class="avatar" :aria-label="auth.isAuthenticated ? '查看个人中心' : '前往登录或注册'" @click="openAccountEntry"><img v-if="auth.profile?.avatarUrl" :src="auth.profile.avatarUrl" alt="" /><AppIcon v-else name="User" :size="19" /></button></div>
   </header>
 
   <main id="main-content" ref="mainContent" class="main-content" :style="mainOverlayStyle" tabindex="-1"><RouterView v-slot="{ Component }"><Transition name="page"><div :key="viewKey" class="route-surface"><component :is="Component" /></div></Transition></RouterView></main>

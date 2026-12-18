@@ -2,8 +2,8 @@
   color-scheme: dark;
   --surface-canvas: #000000;
   --surface-base: #121212;
-  --surface-elevated: #1f1f1f;
-  --surface-hover: #2a2a2a;
+  --surface-elevated: #181818;
+  --surface-hover: #242424;
   --surface-overlay: #242424;
   --row-hover: rgba(255, 255, 255, 0.10);
   --row-selected: rgba(255, 255, 255, 0.14);
@@ -42,7 +42,7 @@
   --warning: #ffa42b;
   --warning-bg: rgba(255, 164, 43, 0.14);
   --warning-line: rgba(255, 164, 43, 0.36);
-  --danger: #f3727f;
+  --danger: #e5484d;
   --danger-bg: rgba(237, 44, 63, 0.16);
   --danger-line: rgba(243, 114, 127, 0.38);
   --danger-notice-bg: #f6d9dc;

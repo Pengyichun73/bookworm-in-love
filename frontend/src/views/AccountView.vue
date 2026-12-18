@@ -50,6 +50,7 @@ watch(() => auth.profile?.avatarUrl, () => { avatarFailed.value = false; });
 const isSettings = computed(() => route.path === '/settings' && route.query.section !== 'account');
 const title = computed(() => route.path === '/settings' && route.query.section === 'account' ? '账号资料' : String(route.meta.title || '个人中心'));
 const accountLinks = [{ title: '我的书架', subtitle: '管理收藏与订阅专辑', icon: 'Library', to: '/library' }, { title: '最近收听', subtitle: '从上次停下的位置继续', icon: 'History', to: '/history' }, { title: '我的订单', subtitle: '查看购买与订单记录', icon: 'BookOpen', to: '/orders' }, { title: '会员中心', subtitle: '使用余额开通或续费会员', icon: 'Headphones', to: '/membership' }, { title: '我的钱包', subtitle: '查看真实余额与消费流水', icon: 'User', to: '/wallet' }, { title: '设置', subtitle: '调整网页收听偏好', icon: 'Settings', to: '/settings' }];
+accountLinks.splice(5, 0, { title: 'MCP API 密钥', subtitle: '管理外部 AI 工具的 Bearer 密钥与权限', icon: 'Key', to: '/mcp/connections' });
 
 watch(() => auth.profile, (current) => {
   if (current) {
@@ -126,11 +127,12 @@ function changePage(next: number) {
 <template>
   <div class="account-page">
   <section class="page-heading"><div><span class="eyebrow">MAKE ROOM FOR YOURSELF</span><h1>{{ title }}</h1><p>{{ isSettings ? '让声音，按照你喜欢的方式发生。' : '一段属于你的声音时光。' }}</p></div><span class="quiet-tag">{{ isDemoMode ? '离线体验' : (auth.isAuthenticated ? '已登录网页账号' : '未登录') }}</span></section>
-  <ListeningAppearanceSettings v-if="isSettings" />
-  <template v-if="isSettings">
+  <div v-if="isSettings" class="settings-bento">
+    <RouterLink class="mcp-shortcut" to="/mcp/connections"><span class="mcp-shortcut-icon"><AppIcon name="Key" :size="24" /></span><div><span class="eyebrow">连接你的工具</span><h2>AI 外部接入 · MCP API 密钥</h2><p>为 Magpie 等客户端分配权限，随时查看与撤销密钥。</p></div><AppIcon name="ArrowUpRight" :size="22" /></RouterLink>
+    <ListeningAppearanceSettings class="settings-wide" />
     <PictureInPictureSettings />
     <VisualPreferencesSettings />
-    <section class="settings-panel"><h2>播放偏好</h2>
+    <section class="settings-panel settings-wide"><h2>播放偏好</h2>
       <div class="setting-row"><div><strong>浏览器默认倍速</strong><p>仅此浏览器保存；专辑单独记忆的倍速优先。</p></div><select class="secondary-button" aria-label="浏览器默认播放倍速" :value="player.defaultSpeed" @change="player.setDefaultSpeed(Number(($event.target as HTMLSelectElement).value))"><option v-for="value in playbackSpeeds" :key="value" :value="value">{{ value }}×</option></select></div>
       <div v-if="player.album" class="setting-row"><div><strong>当前专辑倍速</strong><p>{{ player.album.title }} · {{ player.hasAlbumSpeed ? '使用专辑覆盖' : '跟随浏览器默认' }}</p></div><PlaybackSpeedControl /></div>
       <div class="setting-row"><div><strong>默认音量</strong><p>仅保存在当前浏览器。</p></div><input aria-label="设置音量" type="range" min="0" max="1" step="0.01" :value="player.volume" @input="player.setVolume(Number(($event.target as HTMLInputElement).value))" /></div>
@@ -138,8 +140,8 @@ function changePage(next: number) {
       <div class="setting-row"><div><strong>睡眠暂停</strong><p>自定义 1～180 分钟，或当前章节结束时暂停。</p><SleepCountdown /></div><SleepTimerControl /></div>
       <div class="setting-row"><div><strong>快速搜索</strong><p>在任何页面开始寻找好声音。</p></div><kbd>Ctrl / ⌘ + K</kbd></div>
     </section>
-    <section class="settings-panel"><h2>关于此版本</h2><p>恋上听书 Web · Vue 3 + TypeScript</p><p class="soft-note">界面沿用本项目的 Stitch 与 Figma 设计。离线内容不代表真实媒体；演示音源未配置时不提供演示播放。账号、会员与支付以实际服务端状态为准。</p></section>
-  </template>
+    <section class="settings-panel settings-wide"><h2>关于此版本</h2><p>恋上听书 Web · Vue 3 + TypeScript</p><p class="soft-note">界面沿用本项目的 Stitch 与 Figma 设计。离线内容不代表真实媒体；演示音源未配置时不提供演示播放。账号、会员与支付以实际服务端状态为准。</p></section>
+  </div>
   <template v-else-if="route.path === '/settings' && route.query.section === 'account'">
     <CreatorCertificationPanel v-if="auth.isAuthenticated" />
     <section class="profile-banner">
@@ -205,6 +207,10 @@ function changePage(next: number) {
 </template>
 
 <style scoped>
+.account-page .settings-panel{max-width:none;width:100%;box-sizing:border-box}
+.settings-bento{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start;min-width:0}
+.mcp-shortcut{display:flex;align-items:center;gap:18px;min-width:0;padding:24px 26px;border:1px solid var(--border-subtle);border-radius:var(--radius-panel);background:var(--surface-elevated);color:var(--text)}
+.mcp-shortcut:hover{background:var(--surface-hover)}.mcp-shortcut>div{flex:1;min-width:0}.mcp-shortcut h2{font-size:20px;letter-spacing:-.03em;margin:5px 0}.mcp-shortcut p{font-size:12px;color:var(--muted);line-height:1.7}.mcp-shortcut-icon{display:grid;place-items:center;width:46px;height:46px;flex-shrink:0;border-radius:12px;background:var(--surface-base);color:var(--primary)}
 .account-page .profile-banner{position:relative;isolation:isolate;overflow:hidden}.account-page .profile-banner>:not(.media-hero-backdrop){position:relative;z-index:1}
 .account-page{display:grid;gap:26px;min-width:0;font-variant-numeric:tabular-nums}.account-page .page-heading{margin:0;flex-wrap:wrap;gap:16px}.account-page .page-heading h1{font-size:clamp(28px,3.5vw,42px);letter-spacing:-.04em}.account-page .settings-panel{margin:0;padding:26px;border:1px solid var(--border-subtle);border-radius:var(--radius-panel);background:var(--surface-elevated);min-width:0}.account-page .settings-panel h2{font-size:22px;margin-bottom:20px}.account-page .setting-row{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 0;border-color:var(--border-subtle);min-width:0}.account-page .setting-row>div{min-width:0}.account-page .setting-row p{font-size:12px;color:var(--muted);line-height:1.8;overflow-wrap:anywhere}.account-page .setting-row>input[type=range]{max-width:160px;accent-color:var(--primary)}
 .account-page .profile-banner,.account-page .membership-banner{display:flex;align-items:center;gap:24px;padding:32px;border:0;border-radius:var(--radius-panel);background:radial-gradient(ellipse at 85% 0,var(--surface-hover),transparent 70%),var(--input-bg);color:var(--text)}.account-page .profile-banner>div{min-width:0}.account-page .profile-banner h2,.account-page .membership-banner h2{font-size:clamp(25px,3vw,36px);letter-spacing:-.03em;margin:12px 0;overflow-wrap:anywhere}.account-page .profile-banner p,.account-page .membership-banner p{color:var(--muted);font-size:12px;line-height:1.9;overflow-wrap:anywhere}.account-page .avatar.large{display:grid;place-items:center;width:88px;height:88px;aspect-ratio:1;flex-shrink:0;border-radius:50%;background:var(--surface-elevated);overflow:hidden}.account-page .avatar img{width:100%;height:100%;object-fit:cover}.account-page .profile-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.account-page .profile-forms-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}.account-page .auth-inline-panel{display:grid;align-content:start;gap:18px}.account-page .auth-inline-panel h2{margin:0}.account-page .auth-field{display:grid;gap:9px;font-size:12px;color:var(--muted)}.account-page .auth-field input,.account-page .auth-field textarea{width:100%;min-width:0;padding:12px 14px;background:var(--input-bg);border:1px solid var(--border-default);border-radius:var(--radius-control);color:var(--text);font:inherit;transition:background-color var(--motion-hover)}.account-page .auth-field textarea{resize:vertical}.account-page .auth-field :is(input,textarea):focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--accent-soft)}
@@ -214,4 +220,7 @@ function changePage(next: number) {
 @media(prefers-reduced-motion:reduce){.account-page .account-link-grid>a,.account-page .auth-field :is(input,textarea){transition:none}}
 .account-page button[type=submit]{scroll-margin-bottom:calc(var(--player) + 100px)}
 @media(min-width:721px){.account-link-grid strong,.setting-row strong{font-size:13.5px}.account-link-grid p,.setting-row p{font-size:12px;line-height:var(--body-leading,1.65)}}
+@container main-canvas (min-width:920px){.settings-bento{grid-template-columns:repeat(2,minmax(0,1fr))}.settings-wide,.mcp-shortcut{grid-column:1/-1}}
+@container main-canvas (max-width:1000px){.account-page .profile-forms-grid{grid-template-columns:1fr}.account-page .account-link-grid,.account-page .membership-plans{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container main-canvas (max-width:620px){.account-page .account-link-grid,.account-page .membership-plans{grid-template-columns:1fr}.account-page .setting-row{flex-wrap:wrap}.mcp-shortcut{padding:20px;gap:12px}.mcp-shortcut h2{font-size:17px}}
 </style>
