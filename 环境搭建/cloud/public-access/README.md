@@ -40,36 +40,29 @@ Vercel 回源规则需要实际处于 active 状态。如果服务仅保存了�
 该命令执行已授权的访问控制、版本哈希、既有账号登录和业务读取检查，不上传、购买或修改内容，也不自动宣告本人已通过邮箱验证。
 
 ## 启动和停止
+电脑重启后不要重新执行 `Configure-PublicAccess.ps1`。Zone、NS、Access、Worker、Service Token 和 Vercel 回源限制保存在 Cloudflare 与 Vercel，不随本机关机消失。需要重新拉起的只有本机容器里的 `cloudflared` 连接器，以及它所依赖的 SSH、Java 和云端中间件。
 
-仅在完成配置后，为首次受限验收启动：
-
+镜像已经构建过时，在仓库根目录执行日常启动：
 ```powershell
-& ./环境搭建/cloud/Start-PublicAccess.ps1 -VerifySetup
+& ./环境搭建/cloud/Start-DockerStack.ps1
 ```
+该命令复用已有镜像，查询并在必要时启动指定 ECS，通过现有 Workbench 执行云端 `compose up -d --no-build --pull never`，再启动本机 SSH、九个 Java 服务、回环代理和 `cloudflared`。因此正常情况下不必再登录服务器手动执行 `docker compose start`。服务器上的这条命令只启动已经存在且处于停止状态的中间件容器，不会启动 Cloudflare，也不会在容器不存在时创建它们。
 
-正式日常启动：
-
+只有 Java 源码或镜像定义变化后才重新打包构建：
 ```powershell
-& ./环境搭建/cloud/Start-PublicAccess.ps1
+& ./环境搭建/cloud/Deploy-DockerStack.ps1
 ```
+它会执行 `mvn clean package` 和镜像构建，并固定调用带 `-Build` 的启动。电脑重启后重复执行会无必要地重新构建，专辑镜像还可能再次下载 ffmpeg。
 
-流程为：查询指定 ECS → 必要时启动 → 等待当前公网 IP → 复用本机容器 → 使用已有 Workbench 管理通道启动云端中间件 → 建立 SSH → 启动 Java → 启动回环受限代理 → 启动 cloudflared。公网网页不使用 Vite 开发服务器。
+所有本项目容器都是 `restart: "no"`。Docker Desktop 或 Windows 重启后，`cloudflared` 不会自动连接；必须由上面的启动命令拉起。边缘上的 Access 登录页和 Worker 仍保持原配置，不需要重新发布。
 
-当前网络下默认使用官方支持的 HTTP/2，避免已观察到的 QUIC 连接超时。可显式使用 `-TunnelProtocol auto` 或 `-TunnelProtocol quic`；连接器就绪依据其回环 metrics `/ready`，不以进程存在代替连接成功。旧参数连接器会按本项目身份迁移；失败时只清理本次创建的进程，停止时即使 PID 文件缺失也会按精确路径和启动参数恢复识别。
+`Start-PublicAccess.ps1` 是旧的宿主机 Java、SSH 和 cloudflared 路径，只作为回退，不能与 Docker 栈同时运行。
 
-仅关闭公网入口：
-
+停止本机 Docker 栈：
 ```powershell
-& ./环境搭建/cloud/Stop-PublicAccess.ps1
+& ./环境搭建/cloud/Stop-DockerStack.ps1
 ```
-
-同时停止本机 Java 和 SSH 通道：
-
-```powershell
-& ./环境搭建/cloud/Stop-LocalDevelopment.ps1
-```
-
-上述停止命令均不停止 ECS、不改变计费方式、不删除数据卷，也不管理其他项目。需要节省停机时单独明确操作；不添加自动开关机任务。
+停止命令不停止 ECS、不改变计费方式、不删除数据卷，也不管理其他项目。需要节省停机时单独明确操作；不添加自动开关机任务。
 
 ## 动态公网 IP 与 SSH 身份
 

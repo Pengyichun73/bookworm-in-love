@@ -1,0 +1,9 @@
+FROM node:24-alpine
+WORKDIR /app
+COPY tools/bookworm-mcp/package.json tools/bookworm-mcp/package-lock.json ./
+RUN npm ci
+COPY tools/bookworm-mcp/tsconfig.json ./
+COPY tools/bookworm-mcp/src ./src
+RUN npx tsc -p tsconfig.json
+USER node
+CMD ["node", "dist/index.js"]

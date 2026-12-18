@@ -123,8 +123,14 @@ def main():
             services[name]['depends_on'][dependency] = {'condition': 'service_healthy'}
     services['origin'] = {**common, 'image': 'bookworm/origin:local', 'build': build('Dockerfile.origin'),
         'network_mode': 'service:ssh-tunnel', 'depends_on': {name: {'condition': 'service_healthy'} for name in SERVICES}}
+    mcp_env = ROOT / 'frontend/.design/cloud-deployment/mcp-oauth/server.env'
+    if not mcp_env.is_file():
+        raise RuntimeError('MCP server environment file missing')
+    services['mcp'] = {**common, 'image': 'bookworm/mcp:local', 'build': build('Dockerfile.mcp'),
+        'network_mode': 'service:ssh-tunnel', 'env_file': [str(mcp_env)],
+        'depends_on': {'ssh-tunnel': {'condition': 'service_healthy'}}}
     services['cloudflared'] = {**common, 'image': 'cloudflare/cloudflared:2026.11.2', 'network_mode': 'service:ssh-tunnel',
-        'depends_on': {'origin': {'condition': 'service_started'}}, 'volumes': [mounts(token, '/run/bookworm/tunnel-token')],
+        'depends_on': {'origin': {'condition': 'service_started'}, 'mcp': {'condition': 'service_started'}}, 'volumes': [mounts(token, '/run/bookworm/tunnel-token')],
         'command': ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--metrics', '127.0.0.1:18751', 'run', '--token-file', '/run/bookworm/tunnel-token']}
     (OUTPUT / 'compose.json').write_text(json.dumps({'services': services}, ensure_ascii=True, indent=2), encoding='utf-8')
     print('Private Docker configuration generated; credentials were not printed. Services:', len(services))

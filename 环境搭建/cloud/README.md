@@ -6,7 +6,7 @@
 
 ## 显式受邀公网模式
 
-新增的受邀公网模式和动态公网 IP 说明见 `public-access/README.md`。默认本地开发方式仍然保留；公网入口仅由 `Start-PublicAccess.ps1` 显式启动。`Start-CloudTunnel.ps1` 现在每次从现有托管连接查询指定 ECS 的当前公网 IP，不再在查询失败时使用缓存；SSH 使用固定主机别名与既有可信密钥，保持严格校验。
+新增的受邀公网模式和动态公网 IP 说明见 `public-access/README.md`。电脑重启后的正式启动是 `Start-DockerStack.ps1`，它会一并拉起本机 `cloudflared`；不要重新配置 Cloudflare。`Start-PublicAccess.ps1` 只保留为宿主机回退，不能与 Docker 栈并行。`Start-CloudTunnel.ps1` 现在每次从现有托管连接查询指定 ECS 的当前公网 IP，不再在查询失败时使用缓存；SSH 使用固定主机别名与既有可信密钥，保持严格校验。
 
 截至 2026-12-04，DNS 已迁至 Cloudflare 并激活；受邀入口、Vercel 同源生产部署和本机 Tunnel 已配置，机器端回源、只读业务、本人浏览器登录及应用会话撤销后的重新认证验收通过，部署状态为 `ready=true`。公网访问使用本机 Tunnel，不恢复阿里云旧公网 Web 入口。下文“本地开发”描述保留原有开发模式，最新公网状态以 `public-access/README.md` 为准。
 
