@@ -39,15 +39,18 @@ public class OfficialPlaylistService {
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
     private final String catalog;
+    private final boolean excludeLabeledDemo;
 
     public OfficialPlaylistService(JdbcTemplate jdbc, MongoTemplate mongo, StringRedisTemplate redis, ObjectMapper json,
-                                   @Value("${creator.catalog-schema:tingshu_album}") String schema) {
+                                   @Value("${creator.catalog-schema:tingshu_album}") String schema,
+                                   @Value("${recommendations.exclude-labeled-demo:true}") boolean excludeLabeledDemo) {
         if (!schema.matches("[a-zA-Z0-9_]{1,64}")) throw new IllegalArgumentException("Invalid catalog schema");
         this.jdbc = jdbc;
         this.mongo = mongo;
         this.redis = redis;
         this.json = json;
         this.catalog = "`" + schema + "`.";
+        this.excludeLabeledDemo = excludeLabeledDemo;
     }
 
     public List<OfficialPlaylist.StyleOption> styles() {
@@ -257,7 +260,12 @@ public class OfficialPlaylistService {
 
     private String publicWhere() {
         return " WHERE t.is_deleted=0 AND t.is_open='1' AND t.status='0501'"
-                + " AND a.is_deleted=0 AND a.is_open='1' AND a.status='0301' AND a.pay_type='0101'";
+                + " AND a.is_deleted=0 AND a.is_open='1' AND a.status='0301' AND a.pay_type='0101'"
+                + demoWhere();
+    }
+
+    private String demoWhere() {
+        return excludeLabeledDemo ? " AND a.album_title NOT LIKE '演示·%' AND t.track_title NOT LIKE '演示片段 %'" : "";
     }
 
     private String placeholders(Set<Long> ids, List<Object> args) {
@@ -355,10 +363,32 @@ public class OfficialPlaylistService {
     private OfficialPlaylist read(String key) {
         try {
             String value = redis.opsForValue().get(key);
-            return value == null ? null : json.readValue(value, OfficialPlaylist.class);
+            return value == null ? null : validateSnapshot(json.readValue(value, OfficialPlaylist.class));
         } catch (Exception failure) {
             throw new GuiguException(503, "推荐快照暂不可用");
         }
+    }
+
+    private OfficialPlaylist validateSnapshot(OfficialPlaylist snapshot) {
+        if (snapshot.tracks().isEmpty()) return snapshot;
+        List<Object> args = new ArrayList<>();
+        Set<Long> ids = new HashSet<>();
+        snapshot.tracks().forEach(track -> ids.add(track.trackId()));
+        String sql = "SELECT t.id,t.album_id FROM " + catalog + "track_info t JOIN " + catalog
+                + "album_info a ON a.id=t.album_id" + publicWhere() + " AND t.id IN (" + placeholders(ids, args) + ")";
+        Map<Long, Long> eligible = new HashMap<>();
+        jdbc.query(sql, row -> { eligible.put(row.getLong("id"), row.getLong("album_id")); }, args.toArray());
+        List<OfficialPlaylist.Track> tracks = new ArrayList<>();
+        for (OfficialPlaylist.Track track : snapshot.tracks()) {
+            if (!Long.valueOf(track.albumId()).equals(eligible.get(track.trackId()))) continue;
+            tracks.add(new OfficialPlaylist.Track(tracks.size() + 1, track.trackId(), track.albumId(), track.title(),
+                    track.albumTitle(), track.coverUrl(), track.categoryName(), track.reason(), track.path()));
+        }
+        if (tracks.size() == snapshot.tracks().size()) return snapshot;
+        String note = snapshot.explanation() + " 本次读取已移除不再符合公开免费条件或被隔离的演示声音，未自动刷新补齐。";
+        return new OfficialPlaylist(snapshot.kind(), snapshot.title(), tracks.size() < 8 ? "insufficient" : snapshot.basis(),
+                note, snapshot.category3Id(), snapshot.categoryName(), snapshot.periodKey(), snapshot.generatedAt(),
+                snapshot.refreshed(), snapshot.refreshAvailable(), snapshot.examinedListens(), tracks);
     }
 
     private void write(String key, OfficialPlaylist playlist, Duration ttl) {
@@ -367,11 +397,13 @@ public class OfficialPlaylistService {
     }
 
     private String key(Long userId, Kind kind, Long category3Id, String period, boolean refresh) {
-        return "bw:official-playlist:v1:" + userId + ':' + kind.wire + ':' + (category3Id == null ? 0 : category3Id) + ':' + period + (refresh ? ":refresh" : "");
+        return (excludeLabeledDemo ? "bw:official-playlist:v2-clean:" : "bw:official-playlist:v1:")
+                + userId + ':' + kind.wire + ':' + (category3Id == null ? 0 : category3Id) + ':' + period + (refresh ? ":refresh" : "");
     }
 
     private String refreshMark(Long userId, Kind kind, Long category3Id, String period) {
-        return key(userId, kind, category3Id, period, false) + ":used";
+        return "bw:official-playlist:v1:" + userId + ':' + kind.wire + ':'
+                + (category3Id == null ? 0 : category3Id) + ':' + period + ":used";
     }
 
     private String period(Kind kind, Long category3Id) {
@@ -398,7 +430,7 @@ public class OfficialPlaylistService {
 
     private String listenWhere() {
         return " WHERE t.is_deleted=0 AND t.is_open='1' AND t.status='0501'"
-                + " AND a.is_deleted=0 AND a.is_open='1' AND a.status='0301'";
+                + " AND a.is_deleted=0 AND a.is_open='1' AND a.status='0301'" + demoWhere();
     }
 
     private String explanation(Kind kind, boolean personal, boolean styleHistory) {

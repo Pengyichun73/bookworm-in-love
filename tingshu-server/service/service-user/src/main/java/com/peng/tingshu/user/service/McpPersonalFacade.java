@@ -50,12 +50,15 @@ public class McpPersonalFacade {
     private final TransactionTemplate transactions;
     private final AssistantFeignClient transcripts;
     private final String catalog;
+    private final String aiSchema;
 
     public McpPersonalFacade(OfficialPlaylistService playlists, BookshelfService bookshelves, PersonalProfileService profiles,
                              MongoTemplate mongo, JdbcTemplate jdbc, McpActionPreviewService previews, RabbitService rabbit, StringRedisTemplate redis,
                              PlatformTransactionManager transactions, AssistantFeignClient transcripts,
-                             @Value("${creator.catalog-schema:tingshu_album}") String schema) {
+                             @Value("${creator.catalog-schema:tingshu_album}") String schema,
+                             @Value("${mcp.ai-schema:tingshu_ai}") String aiSchema) {
         if (!schema.matches("[a-zA-Z0-9_]{1,64}")) throw new IllegalArgumentException("Invalid catalog schema");
+        if (!aiSchema.matches("[a-zA-Z0-9_]{1,64}")) throw new IllegalArgumentException("Invalid AI schema");
         this.playlists = playlists;
         this.bookshelves = bookshelves;
         this.profiles = profiles;
@@ -67,6 +70,7 @@ public class McpPersonalFacade {
         this.transactions = new TransactionTemplate(transactions);
         this.transcripts = transcripts;
         this.catalog = "`" + schema + "`.";
+        this.aiSchema = "`" + aiSchema + "`.";
     }
 
     public List<OfficialPlaylist.StyleOption> styles(long userId) { requireUser(userId); return playlists.styles(); }
@@ -192,11 +196,11 @@ public class McpPersonalFacade {
         if (sessionId == null || !sessionId.matches("[a-zA-Z0-9_-]{1,100}")) throw new GuiguException(400, "会话标识无效");
         int bounded = Math.max(1, Math.min(20, limit));
         List<Map<String, Object>> sessions = jdbc.queryForList(
-                "SELECT id FROM ai_chat_session WHERE user_id=? AND session_id=? AND is_deleted=0 AND update_time>=DATE_SUB(CURRENT_TIMESTAMP(3), INTERVAL 30 DAY)",
+                "SELECT id FROM " + aiSchema + "ai_chat_session WHERE user_id=? AND session_id=? AND is_deleted=0 AND update_time>=DATE_SUB(CURRENT_TIMESTAMP(3), INTERVAL 30 DAY)",
                 userId, sessionId);
         if (sessions.isEmpty()) return Map.of("status", "empty", "messages", List.of());
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT role,status,query_status AS queryStatus,content,create_time AS createdAt FROM ai_chat_message"
+                "SELECT role,status,query_status AS queryStatus,content,create_time AS createdAt FROM " + aiSchema + "ai_chat_message"
                         + " WHERE user_id=? AND session_id=? AND create_time>=DATE_SUB(CURRENT_TIMESTAMP(3), INTERVAL 30 DAY)"
                         + " ORDER BY id DESC LIMIT ?", userId, sessionId, bounded);
         List<Map<String, Object>> messages = new ArrayList<>();
@@ -281,7 +285,7 @@ public class McpPersonalFacade {
     }
     public Map<String, Object> previewSessionDelete(long userId, String sessionId) {
         String id = session(sessionId);
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT title,update_time AS updatedAt FROM ai_chat_session WHERE user_id=? AND session_id=? AND is_deleted=0", userId, id);
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT title,update_time AS updatedAt FROM " + aiSchema + "ai_chat_session WHERE user_id=? AND session_id=? AND is_deleted=0", userId, id);
         if (rows.isEmpty()) throw new GuiguException(404, "会话不存在");
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("sessionId", id); fields.put("title", plain(rows.get(0).get("title"))); fields.put("updatedAt", rows.get(0).get("updatedAt"));
@@ -375,7 +379,7 @@ public class McpPersonalFacade {
     public List<Map<String, Object>> sessions(long userId, int limit) {
         int bounded = Math.max(1, Math.min(20, limit));
         return jdbc.queryForList("SELECT session_id AS sessionId,title,message_count AS messageCount,last_status AS lastStatus,update_time AS updatedAt"
-                + " FROM ai_chat_session WHERE user_id=? AND is_deleted=0 AND update_time>=DATE_SUB(CURRENT_TIMESTAMP(3), INTERVAL 30 DAY)"
+                + " FROM " + aiSchema + "ai_chat_session WHERE user_id=? AND is_deleted=0 AND update_time>=DATE_SUB(CURRENT_TIMESTAMP(3), INTERVAL 30 DAY)"
                 + " ORDER BY update_time DESC,id DESC LIMIT ?", userId, bounded);
     }
 
@@ -487,10 +491,10 @@ public class McpPersonalFacade {
     private boolean deleteSession(long userId, Map<String, Object> plan) {
         String sessionId = session(String.valueOf(plan.get("sessionId")));
         Integer changed = transactions.execute(status -> {
-            jdbc.update("INSERT INTO ai_chat_session(user_id,session_id,title,is_deleted) VALUES (?,?,'已删除会话',1) ON DUPLICATE KEY UPDATE id=id", userId, sessionId);
-            jdbc.queryForList("SELECT id FROM ai_chat_session WHERE user_id=? AND session_id=? FOR UPDATE", userId, sessionId);
-            int rows = jdbc.update("UPDATE ai_chat_session SET is_deleted=1,title='已删除会话',message_count=0 WHERE user_id=? AND session_id=? AND is_deleted=0", userId, sessionId);
-            jdbc.update("DELETE FROM ai_chat_message WHERE user_id=? AND session_id=?", userId, sessionId); return rows;
+            jdbc.update("INSERT INTO " + aiSchema + "ai_chat_session(user_id,session_id,title,is_deleted) VALUES (?,?,'已删除会话',1) ON DUPLICATE KEY UPDATE id=id", userId, sessionId);
+            jdbc.queryForList("SELECT id FROM " + aiSchema + "ai_chat_session WHERE user_id=? AND session_id=? FOR UPDATE", userId, sessionId);
+            int rows = jdbc.update("UPDATE " + aiSchema + "ai_chat_session SET is_deleted=1,title='已删除会话',message_count=0 WHERE user_id=? AND session_id=? AND is_deleted=0", userId, sessionId);
+            jdbc.update("DELETE FROM " + aiSchema + "ai_chat_message WHERE user_id=? AND session_id=?", userId, sessionId); return rows;
         });
         redis.delete(List.of("ai:session:v3:" + userId + ":" + sessionId, "ai:session:v2:" + userId + ":" + sessionId, "ai:session:" + userId + ":" + sessionId));
         return changed != null && changed > 0;

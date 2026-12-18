@@ -24,15 +24,19 @@ public class FaqAnswerService {
     }
 
     public boolean multipleTopics(String question) {
-        String text = question.replaceAll("《[^》]+》|[“\"][^”\"]+[”\"]", "");
-        var rules = java.util.Arrays.stream(text.split("[和与及，,；;]|并且|同时|还有"))
+        String text = question.toLowerCase(Locale.ROOT).replaceAll("《[^》]+》|[“\"][^”\"]+[”\"]", "");
+        var parts = java.util.Arrays.stream(text.split("[和与及，,；;]|并且|同时|还有"))
+                .map(String::trim).filter(part -> !part.isEmpty()).toList();
+        var rules = parts.stream()
                 .map(String::trim).filter(part -> !part.isEmpty()).map(this::rule)
                 .filter(java.util.Objects::nonNull).distinct().toList();
         if (rules.size() > 1) return true;
         if (!has(text, "字幕", "歌词") || !has(text, "和", "与", "及", "，", ",")) return false;
         int topics = 0;
         if (has(text, "格式", "编码", "lrc", "srt", "vtt")) topics++;
-        if (has(text, "上传", "提交", "审核", "权利", "来源")) topics++;
+        if (parts.stream().anyMatch(part -> !has(part, "格式", "编码", "lrc", "srt", "vtt")
+                && (has(part, "审核", "权利", "来源")
+                || part.matches(".*(?:如何|怎么|哪里|在哪|能否|是否|可以).*(?:上传|提交).*")))) topics++;
         if (has(text, "替换音频", "换音频", "音频版本")) topics++;
         return topics > 1;
     }

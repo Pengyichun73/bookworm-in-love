@@ -31,6 +31,8 @@ public class PersonalProfileService {
     private final JdbcTemplate jdbc;
     private final MongoTemplate mongo;
     private final String catalog;
+    @Value("${recommendations.exclude-labeled-demo:true}")
+    private boolean excludeLabeledDemo;
 
     public PersonalProfileService(JdbcTemplate jdbc, MongoTemplate mongo,
                                   @Value("${creator.catalog-schema:tingshu_album}") String schema) {
@@ -150,7 +152,8 @@ public class PersonalProfileService {
         String sql = "SELECT t.id,t.album_id,t.track_title,a.album_title FROM " + catalog
                 + "track_info t JOIN " + catalog + "album_info a ON a.id=t.album_id WHERE t.id IN (" + placeholders
                 + ") AND t.is_deleted=0 AND t.is_open='1' AND t.status='0501'"
-                + " AND a.is_deleted=0 AND a.is_open='1' AND a.status='0301'";
+                + " AND a.is_deleted=0 AND a.is_open='1' AND a.status='0301'"
+                + (excludeLabeledDemo ? " AND a.album_title NOT LIKE '演示·%' AND t.track_title NOT LIKE '演示片段 %'" : "");
         for (var row : jdbc.queryForList(sql, ids.toArray())) {
             tracks.put(((Number) row.get("id")).longValue(), row);
         }

@@ -7,6 +7,7 @@ import com.peng.tingshu.user.client.UserInfoFeignClient;
 import com.peng.tingshu.vo.album.CatalogEvidence;
 import com.peng.tingshu.vo.user.ListeningPreference;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -23,6 +24,8 @@ public class TasteQuestionService {
     private final AssistantFeignClient albums;
     private final UserInfoFeignClient users;
     private final PublicRankingReads rankings;
+    @Value("${recommendations.exclude-labeled-demo:true}")
+    private boolean excludeLabeledDemo;
 
     public TasteQuestionService(AssistantFeignClient albums, UserInfoFeignClient users, PublicRankingReads rankings) {
         this.albums = albums;
@@ -63,6 +66,7 @@ public class TasteQuestionService {
                 : loadChart(tools, evidence, excludedAlbums);
         List<CatalogEvidence> fresh = new ArrayList<>();
         for (var item : evidence) {
+            if (excludedDemo(item.title())) continue;
             if (item.path() != null && item.path().startsWith("/track/") && item.text().startsWith("同一公开专辑")
                     && excludedTracks.contains(Long.valueOf(item.path().substring(7)))) continue;
             if (item.path() != null && item.path().startsWith("/album/") && excludedAlbums.contains(Long.valueOf(item.path().substring(7)))) continue;
@@ -84,7 +88,7 @@ public class TasteQuestionService {
             var result = albums.listeningContext(request.getAlbumId(), request.getTrackId(), 6);
             if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null) return "当前工作记忆：公开声音上下文暂时无法读取，本次不沿用页面对象。";
             if (result.getData().isEmpty()) return "当前工作记忆：页面上的声音或专辑当前不可公开引用，因此不作为推荐依据。";
-            evidence.addAll(result.getData());
+            result.getData().stream().filter(item -> !excludedDemo(item.title())).forEach(evidence::add);
             return "当前工作记忆：已核对页面上的公开声音或专辑，同专辑其他声音只表示放在一起，不表示旋律相似。";
         } catch (RuntimeException failure) {
             QueryOutcome.checkCancellation();
@@ -130,12 +134,12 @@ public class TasteQuestionService {
             var snapshot = rankings.ranking(category.id(), "playStatNum");
             int added = 0;
             for (var row : snapshot.rows()) {
-                if (row.id() == null || excludedAlbums.contains(row.id()) || added == 3) continue;
+                if (row.id() == null || excludedAlbums.contains(row.id()) || excludedDemo(row.title()) || added == 3) continue;
                 evidence.add(new CatalogEvidence(row.id(), row.title(), "/album/" + row.id(),
                         category.name() + "公开播放榜参考，查询时间=" + snapshot.retrievedAt() + "；这是累计播放榜，不是个人喜好或旋律相似度。", "ranking"));
                 added++;
             }
-            return added == 0 ? "公开热度：播放榜没有可新增的公开专辑。" : "公开热度：附上" + category.name() + "播放榜中的公开专辑，只作热度参考。";
+            return added == 0 ? "公开热度：播放榜没有可新增的合格公开专辑。" : "公开热度：附上" + category.name() + "播放榜中的公开专辑，只作热度参考；历史统计未经真实用户行为审计，不代表真实用户口碑。";
         } catch (RuntimeException failure) {
             QueryOutcome.checkCancellation();
             return "公开热度：播放榜暂时无法读取，本次不使用热度推测。";
@@ -178,4 +182,8 @@ public class TasteQuestionService {
     }
 
     private boolean contains(String question, String... values) { return java.util.Arrays.stream(values).anyMatch(question::contains); }
+
+    private boolean excludedDemo(String title) {
+        return excludeLabeledDemo && title != null && (title.startsWith("演示·") || title.startsWith("演示片段 "));
+    }
 }
