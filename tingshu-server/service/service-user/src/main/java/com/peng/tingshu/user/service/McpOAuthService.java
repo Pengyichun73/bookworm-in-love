@@ -191,6 +191,13 @@ public String consentRedirect(String requestId) {
 
     public long subject(String token, String requiredScope) {
         requireEnabled();
+        if (token != null && token.startsWith("bwm_")) {
+            Map<String, Object> inspected = inspectKey(token);
+            if (!strings(inspected.get("scopes")).contains(requiredScope)) throw new GuiguException(403, "MCP 权限不足");
+            long userId = Long.parseLong(String.valueOf(inspected.get("sub")));
+            if (userId <= 0) throw invalid("MCP 令牌无效或已撤销");
+            return userId;
+        }
         Map<String, Object> claims = claims(token);
         if (claims == null || redis.hasKey(REVOKED + claims.get("jti"))
                 || !String.valueOf(claims.get("sub")).equals(redis.opsForValue().get(ACCESS + claims.get("jti")))) {

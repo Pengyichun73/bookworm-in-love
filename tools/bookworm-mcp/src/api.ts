@@ -27,8 +27,23 @@ async function bookwormRequest(method: "GET" | "POST", path: string, payload: un
       signal: AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(12_000)])
     });
   } catch { throw new BookwormApiError(503, "Bookworm API is temporarily unavailable. Try again later."); }
-  if (!response.ok) throw new BookwormApiError(response.status, response.status === 404 ? "The requested item is unavailable." : "Bookworm could not complete this request.");
+  if (!response.ok) throw new BookwormApiError(response.status, safeFailure(response.status));
   const body = await response.json() as { code?: number; data?: unknown };
-  if (typeof body.code === "number" && body.code !== 200) throw new BookwormApiError(body.code === 404 ? 404 : 503, "Bookworm could not complete this request.");
+  if (typeof body.code === "number" && body.code !== 200) {
+    const status = [400, 401, 403, 404, 409, 429].includes(body.code) ? body.code : 503;
+    throw new BookwormApiError(status, safeFailure(status));
+  }
   return body.data ?? body;
+}
+
+function safeFailure(status: number): string {
+  switch (status) {
+    case 400: return "Bookworm rejected the request parameters (400).";
+    case 401: return "Bookworm authorization is invalid, expired, or revoked (401).";
+    case 403: return "Bookworm denied this operation: insufficient scope or resource permission (403).";
+    case 404: return "The requested item is unavailable (404).";
+    case 409: return "Bookworm could not apply the request in its current state (409).";
+    case 429: return "Bookworm rate limit reached (429). Try again later.";
+    default: return "Bookworm upstream service could not complete this request (service_unavailable).";
+  }
 }
