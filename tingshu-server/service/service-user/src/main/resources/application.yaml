@@ -89,5 +89,12 @@ mcp:
     issuer: ${MCP_OAUTH_ISSUER:https://listen.takagihub.online/oauth}
     audience: ${MCP_OAUTH_AUDIENCE:https://mcp.takagihub.online/mcp}
     consent-url: ${MCP_OAUTH_CONSENT_URL:http://localhost:5173/mcp/consent}
+    clients:
+      - client-id: ${MCP_OAUTH_CLIENT_ID:bookworm-acceptance}
+        name: ${MCP_OAUTH_CLIENT_NAME:Bookworm MCP Client}
+        client-secret: ${MCP_OAUTH_CLIENT_SECRET:}
+        redirect-uris:
+          - ${MCP_OAUTH_REDIRECT_URI:http://127.0.0.1:8765/callback}
+          - ${MCP_OAUTH_REDIRECT_URI_ALT:http://localhost/callback}
     private-key-pem: ${MCP_OAUTH_PRIVATE_KEY:}
     public-key-pem: ${MCP_OAUTH_PUBLIC_KEY:}

@@ -66,6 +66,9 @@ const routes = [
   ['POST', '/api/user/mcp/oauth/approve'],
   ['GET', '/api/user/mcp/oauth/connections'],
   ['POST', '/api/user/mcp/oauth/connections/(?:revoke|scopes)'],
+  ['GET', '/api/user/mcp/oauth/keys'],
+  ['POST', '/api/user/mcp/oauth/keys'],
+  ['POST', '/api/user/mcp/oauth/keys/revoke'],
   ['GET', '/api/user/mcp/confirm/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'],
   ['POST', '/api/user/mcp/confirm/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'],
 ].map(([method, expression]) => ({ method, pattern: new RegExp(`^${expression}$`) }));

@@ -7,14 +7,13 @@ description: Use Bookworm MCP to answer public catalog, comment, recommendation,
 
 Use the connected Bookworm MCP server for source-grounded listening questions. Never invent a tool result, identifier, ranking, lyric line, comment, or personal preference.
 
-## Choose a profile
+## OAuth scopes
 
-Select one profile when connecting with `?profile=` or the `X-Bookworm-Mcp-Profile` header. If neither is present, the server uses `public`. A profile only limits visible tools; the OAuth token remains the authorization boundary.
+Always connect to the fixed endpoint `https://mcp.takagihub.online/mcp`. The server derives visible tools from the OAuth access token's actually granted scopes; do not add a `profile` query parameter or `X-Bookworm-Mcp-Profile` header. OAuth uses pre-registered static clients with exact allowlisted localhost callbacks and PKCE. Missing scopes must go through the project consent page.
 
-- `public`: catalog, published lyrics, and public comments.
-- `listener`: public tools plus recommendations, library reads, listening history, playback position, profile, and AI-session reads.
-- `library`: listener tools plus collection, subscription, bookshelf, comment, and playback-position previews.
-- `creator`: library tools plus owned content reads. Metadata changes and subtitle submission still require their own scopes.
+- `catalog:read`, `lyrics:read_published`, and `community:read_public` expose public reads.
+- `recommendations:personalize`, `library:read_self`, `history:read_self`, `playback:read_self`, `profile:read_self`, and `assistant:messages_read` expose the corresponding signed-in-user reads.
+- Write and creator tools require their individual scopes and approval flow.
 
 `recommendations:refresh`, AI-session deletion, metadata changes, and subtitle submission are never selected automatically.
 

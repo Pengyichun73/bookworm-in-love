@@ -14,6 +14,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -51,13 +54,47 @@ public class McpOAuthApiController {
     }
 
     @PostMapping(value = "/token", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
-    public Map<String, Object> token(@RequestParam Map<String, String> form) { return oauth.token(form); }
+    public Map<String, Object> token(@RequestParam Map<String, String> form,
+                                     @RequestHeader(value = "Authorization", required = false) String authorization) {
+        Map<String, String> values = new LinkedHashMap<>(form);
+        if (authorization != null && authorization.regionMatches(true, 0, "Basic ", 0, 6)) {
+            String decoded = new String(Base64.getDecoder().decode(authorization.substring(6).trim()), StandardCharsets.UTF_8);
+            int split = decoded.indexOf(':');
+            if (split > 0) {
+                values.putIfAbsent("client_id", decoded.substring(0, split));
+                values.putIfAbsent("client_secret", decoded.substring(split + 1));
+            }
+        }
+        return oauth.token(values);
+    }
 
     @GetMapping("/connections")
     @TingshuLogin
     public Result<List<Map<String, Object>>> connections() {
         requireEnabled();
         return Result.ok(oauth.connections(AuthContextHolder.getUserId()));
+    }
+
+    @GetMapping("/keys")
+    @TingshuLogin
+    public Result<List<Map<String, Object>>> keys() {
+        requireEnabled();
+        return Result.ok(oauth.keys(AuthContextHolder.getUserId()));
+    }
+
+    @PostMapping(value = "/keys", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
+    @TingshuLogin
+    public Result<Map<String, Object>> createKey(@RequestParam String name, @RequestParam(required = false) List<String> scopes) {
+        requireEnabled();
+        return Result.ok(oauth.createKey(AuthContextHolder.getUserId(), name, scopes == null ? List.of() : scopes));
+    }
+
+    @PostMapping("/keys/revoke")
+    @TingshuLogin
+    public Result<Void> revokeKey(@RequestParam String keyId) {
+        requireEnabled();
+        oauth.revokeKey(AuthContextHolder.getUserId(), keyId);
+        return Result.ok();
     }
 
     @PostMapping("/connections/revoke")

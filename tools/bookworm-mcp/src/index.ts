@@ -6,7 +6,6 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import { config } from "./config.js";
 import { tokenVerifier } from "./auth.js";
 import { registerTools } from "./tools.js";
-import { MCP_PROFILES, readProfile } from "./profiles.js";
 
 const serverUrl = new URL(config.audience);
 const handler = createMcpHandler(({ authInfo }) => {
@@ -36,14 +35,6 @@ app.get(metadataPath, (_request, result) => result
   .status(200)
   .json(resourceMetadata));
 app.all("/mcp", requireAuth, (request: Request & { auth?: AuthInfo }, result) => {
-  const query = readProfile(request.query.profile);
-  const header = readProfile(request.get("x-bookworm-mcp-profile"));
-  if ((query.present && !query.profile) || (header.present && !header.profile) || (query.profile && header.profile && query.profile !== header.profile)) {
-    result.status(400).json({ error: "invalid_profile", profiles: MCP_PROFILES });
-    return;
-  }
-  const profile = query.profile ?? header.profile ?? "public";
-  if (request.auth) request.auth = { ...request.auth, extra: { ...request.auth.extra, profile } };
   void nodeHandler(request, result, request.body);
 });
 

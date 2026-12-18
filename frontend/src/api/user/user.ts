@@ -84,6 +84,9 @@ class UserApi extends Service {
   getMcpConnections() { return this.get<Array<{ family: string; clientId: string; scopes: string[]; createdAt?: string }>>({ url: '/api/user/mcp/oauth/connections' }) }
   revokeMcpConnection(family?: string) { const data = new URLSearchParams(); if (family) data.set('family', family); else data.set('all', 'true'); return this.post<void>({ url: '/api/user/mcp/oauth/connections/revoke', data, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }) }
   revokeMcpScopes(family: string, scopes: string[]) { const data = new URLSearchParams({ family }); scopes.forEach(scope => data.append('scopes', scope)); return this.post<void>({ url: '/api/user/mcp/oauth/connections/scopes', data, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }) }
+  getMcpKeys() { return this.get<Array<{ id: string; name: string; prefix: string; scopes: string[]; createdAt?: string }>>({ url: '/api/user/mcp/oauth/keys' }) }
+  createMcpKey(name: string, scopes: string[]) { const data = new URLSearchParams({ name }); scopes.forEach(scope => data.append('scopes', scope)); return this.post<{ id: string; name: string; prefix: string; secret: string; scopes: string[] }>({ url: '/api/user/mcp/oauth/keys', data, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }) }
+  revokeMcpKey(keyId: string) { return this.post<void>({ url: '/api/user/mcp/oauth/keys/revoke', data: new URLSearchParams({ keyId }), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }) }
     approveMcpLibraryPreview(previewId: string) { return this.post<Record<string, unknown>>({ url: `/api/user/mcp/confirm/${encodeURIComponent(previewId)}` }) }
 
   completeOAuthCallback(provider: string, code: string, state: string) {

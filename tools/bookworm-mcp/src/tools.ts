@@ -3,7 +3,6 @@ import * as z from "zod/v4";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { bookwormGet, bookwormPost } from "./api.js";
 import { requireScope } from "./auth.js";
-import { readProfile, scopesForProfile } from "./profiles.js";
 
 const response = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], structuredContent: value as Record<string, unknown> });
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -28,9 +27,7 @@ const commentFields = (value: unknown): Record<string, unknown> => {
 const pageResult = (value: unknown) => { const body = record(value); return { records: Array.isArray(body.records) ? body.records : [], total: body.total, page: body.current ?? body.page, pages: body.pages }; };
 
 export function registerTools(server: McpServer, auth: AuthInfo): void {
-  const selected = readProfile(auth.extra?.profile);
-  if (selected.present && !selected.profile) throw new Error("MCP profile is invalid");
-  const allowed = scopesForProfile(selected.profile ?? "public", auth.scopes);
+  const allowed = new Set(auth.scopes);
   const original = server.registerTool.bind(server);
   const hidden = { disable() {}, enable() {}, remove() {}, update() {} };
   server.registerTool = ((name: string, config: { description?: string }, callback: Parameters<McpServer["registerTool"]>[2]) => {

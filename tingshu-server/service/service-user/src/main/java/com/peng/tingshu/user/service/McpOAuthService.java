@@ -47,6 +47,8 @@ public class McpOAuthService {
     private static final String SUBJECT = "mcp:oauth:subject:";
     private static final String ACCESS_FAMILY = "mcp:oauth:access-family:";
     private static final String BLOCK = "mcp:oauth:scope-block:";
+    private static final String API_KEY = "mcp:key:";
+    private static final String API_KEY_USER = "mcp:key:user:";
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
     private final UserInfoMapper users;
@@ -77,7 +79,7 @@ public class McpOAuthService {
                 "response_types_supported", List.of("code"),
                 "grant_types_supported", List.of("authorization_code", "refresh_token"),
                 "code_challenge_methods_supported", List.of("S256"),
-                "token_endpoint_auth_methods_supported", List.of("none"),
+                "token_endpoint_auth_methods_supported", authMethods(),
                 "scopes_supported", SCOPES);
     }
 
@@ -235,6 +237,7 @@ public String consentRedirect(String requestId) {
 
     public Map<String, Object> inspect(String token) {
         requireEnabled();
+        if (token != null && token.startsWith("bwm_")) return inspectKey(token);
         Map<String, Object> claims = claims(token);
         if (claims == null || Boolean.TRUE.equals(redis.hasKey(REVOKED + claims.get("jti")))
                 || !String.valueOf(claims.get("sub")).equals(redis.opsForValue().get(ACCESS + claims.get("jti")))) throw invalid("MCP 令牌无效或已撤销");
@@ -247,6 +250,67 @@ public String consentRedirect(String requestId) {
         }
         if (granted.isEmpty()) throw invalid("MCP 权限不足");
         return Map.of("active", true, "scopes", granted);
+    }
+
+    public Map<String, Object> createKey(long userId, String name, List<String> scopes) {
+        requireEnabled();
+        if (userId <= 0) throw invalid("请先登录");
+        String label = name == null ? "" : name.trim();
+        if (!label.matches("[\\p{L}\\p{N}][\\p{L}\\p{N} ._\\-]{0,39}")) throw invalid("密钥名称无效");
+        List<String> granted = (scopes == null ? List.<String>of() : scopes).stream().filter(SCOPES::contains).distinct().toList();
+        if (granted.isEmpty()) throw invalid("请至少选择一项权限");
+        java.util.Set<String> existing = redis.opsForSet().members(API_KEY_USER + userId);
+        if (existing != null && existing.size() >= 8) throw invalid("API 密钥数量已达上限");
+        String id = UUID.randomUUID().toString();
+        String secret = "bwm_" + b64(randomBytes(32));
+        Map<String, Object> record = new LinkedHashMap<>();
+        record.put("id", id);
+        record.put("userId", userId);
+        record.put("name", label);
+        record.put("scopes", granted);
+        record.put("prefix", secret.substring(0, 12));
+        record.put("createdAt", Instant.now().toString());
+        writePersistent(API_KEY + hash(secret), record);
+        redis.opsForSet().add(API_KEY_USER + userId, id + ":" + hash(secret));
+        Map<String, Object> created = new LinkedHashMap<>(record);
+        created.put("secret", secret);
+        return created;
+    }
+
+    public List<Map<String, Object>> keys(long userId) {
+        if (userId <= 0) return List.of();
+        java.util.Set<String> members = redis.opsForSet().members(API_KEY_USER + userId);
+        if (members == null) return List.of();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (String member : members) {
+            int split = member.indexOf(':');
+            if (split < 1) continue;
+            Map<String, Object> record = read(API_KEY + member.substring(split + 1));
+            if (record == null || number(record.get("userId")) != userId) continue;
+            Map<String, Object> row = new LinkedHashMap<>(record);
+            row.remove("userId");
+            rows.add(row);
+        }
+        return List.copyOf(rows);
+    }
+
+    public void revokeKey(long userId, String keyId) {
+        if (keyId == null || !keyId.matches("[0-9a-fA-F-]{36}")) throw invalid("API 密钥不存在");
+        java.util.Set<String> members = redis.opsForSet().members(API_KEY_USER + userId);
+        if (members == null) throw invalid("API 密钥不存在");
+        String member = members.stream().filter(item -> item.startsWith(keyId + ":")).findFirst().orElse(null);
+        if (member == null) throw invalid("API 密钥不存在");
+        redis.delete(API_KEY + member.substring(keyId.length() + 1));
+        redis.opsForSet().remove(API_KEY_USER + userId, member);
+    }
+
+    private Map<String, Object> inspectKey(String token) {
+        if (!token.matches("bwm_[A-Za-z0-9_-]{32,128}")) throw invalid("MCP 令牌无效或已撤销");
+        Map<String, Object> record = read(API_KEY + hash(token));
+        if (record == null) throw invalid("MCP 令牌无效或已撤销");
+        List<String> granted = strings(record.get("scopes"));
+        if (granted.isEmpty()) throw invalid("MCP 权限不足");
+        return Map.of("active", true, "scopes", granted, "sub", String.valueOf(record.get("userId")), "clientId", "api-key");
     }
 
     private List<Map<String, Object>> activeRefreshes(long userId) {
@@ -288,6 +352,7 @@ public String consentRedirect(String requestId) {
         redis.delete(key);
         if (pending == null || !challenge(form.get("code_verifier")).equals(pending.get("codeChallenge"))
                 || !form.get("redirect_uri").equals(pending.get("redirectUri"))
+                || !authenticateClient(form)
                 || !form.get("client_id").equals(pending.get("clientId"))
                 || !properties.getAudience().equals(form.get("resource"))) throw invalid("授权码、PKCE 或回调校验失败");
         return issue(number(pending.get("userId")), String.valueOf(pending.get("clientId")), strings(pending.get("scopes")), UUID.randomUUID().toString());
@@ -297,7 +362,7 @@ public String consentRedirect(String requestId) {
         String presented = form.get("refresh_token");
         String key = REFRESH + hash(presented);
         Map<String, Object> stored = read(key);
-        if (stored == null || !form.get("client_id").equals(stored.get("clientId"))) throw invalid("刷新令牌无效");
+        if (stored == null || !authenticateClient(form) || !form.get("client_id").equals(stored.get("clientId"))) throw invalid("刷新令牌无效");
         String family = String.valueOf(stored.get("family"));
         if (Boolean.TRUE.equals(stored.get("used")) || redis.hasKey(FAMILY + family)) {
             redis.opsForValue().set(FAMILY + family, "revoked", properties.getRefreshTtl());
@@ -337,11 +402,13 @@ public String consentRedirect(String requestId) {
     }
 
     private void validateRequest(Map<String, String> query) {
-        if (!"code".equals(query.get("response_type")) || !clientId(query.get("client_id")) || !state(query.get("state"))
+        McpOAuthProperties.McpClient client = client(query.get("client_id"));
+        if (!"code".equals(query.get("response_type")) || client == null || !state(query.get("state"))
                 || !"S256".equals(query.get("code_challenge_method")) || !challengeValue(query.get("code_challenge"))) throw invalid("授权请求不完整");
         URI redirect = URI.create(query.get("redirect_uri"));
         if (redirect.getUserInfo() != null || redirect.getFragment() != null || !Set.of("https", "http").contains(redirect.getScheme())
                 || ("http".equals(redirect.getScheme()) && !Set.of("127.0.0.1", "localhost", "[::1]").contains(redirect.getHost()))) throw invalid("回调地址无效");
+        if (!client.getRedirectUris().contains(query.get("redirect_uri"))) throw invalid("回调地址未预注册");
         if (!properties.getAudience().equals(query.get("resource"))) throw invalid("资源标识不匹配");
         if (requestedScopes(query.get("scope")).isEmpty()) throw invalid("未申请可用权限");
     }
@@ -417,9 +484,35 @@ public String consentRedirect(String requestId) {
 
     private void requireEnabled() { if (!enabled()) throw new GuiguException(503, "MCP 授权服务尚未启用"); }
     private void write(String key, Object value, long seconds) { try { redis.opsForValue().set(key, json.writeValueAsString(value), seconds, TimeUnit.SECONDS); } catch (Exception failure) { throw new IllegalStateException(failure); } }
+    private void writePersistent(String key, Object value) { try { redis.opsForValue().set(key, json.writeValueAsString(value)); } catch (Exception failure) { throw new IllegalStateException(failure); } }
+    private byte[] randomBytes(int size) { byte[] value = new byte[size]; new java.security.SecureRandom().nextBytes(value); return value; }
     private Map<String, Object> read(String key) { try { String raw = redis.opsForValue().get(key); return raw == null ? null : json.readValue(raw, new TypeReference<>() { }); } catch (Exception failure) { return null; } }
     private String challenge(String verifier) { try { if (!verifier.matches("[A-Za-z0-9._~-]{43,128}")) throw invalid("PKCE 校验值无效"); return b64(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII))); } catch (GuiguException failure) { throw failure; } catch (Exception failure) { throw new IllegalStateException(failure); } }
-    private boolean clientId(String value) { return value != null && value.matches("[A-Za-z0-9._~-]{8,200}"); }
+    private McpOAuthProperties.McpClient client(String value) {
+        if (value == null || !value.matches("[A-Za-z0-9._~\\-]{8,200}")) return null;
+        return properties.getClients().stream().filter(item -> value.equals(item.getClientId())).findFirst().orElse(null);
+    }
+
+    private boolean authenticateClient(Map<String, String> form) {
+        McpOAuthProperties.McpClient client = client(form.get("client_id"));
+        if (client == null) return false;
+        if (!StringUtils.hasText(client.getClientSecret())) return true;
+        return StringUtils.hasText(form.get("client_secret")) && MessageDigest.isEqual(
+                client.getClientSecret().getBytes(StandardCharsets.UTF_8),
+                form.get("client_secret").getBytes(StandardCharsets.UTF_8));
+    }
+
+    private List<String> authMethods() {
+        boolean secret = properties.getClients().stream().anyMatch(item -> StringUtils.hasText(item.getClientSecret()));
+        boolean open = properties.getClients().stream().anyMatch(item -> !StringUtils.hasText(item.getClientSecret()));
+        java.util.ArrayList<String> methods = new java.util.ArrayList<>();
+        if (secret) {
+            methods.add("client_secret_post");
+            methods.add("client_secret_basic");
+        }
+        if (open || methods.isEmpty()) methods.add("none");
+        return List.copyOf(methods);
+    }
     private boolean state(String value) { return value != null && value.matches("[A-Za-z0-9._~-]{16,200}"); }
     private boolean challengeValue(String value) { return value != null && value.matches("[A-Za-z0-9_-]{43}"); }
     private long number(Object value) { return value instanceof Number number ? number.longValue() : Long.parseLong(String.valueOf(value)); }

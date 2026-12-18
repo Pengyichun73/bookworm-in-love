@@ -4,6 +4,8 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 @Data
 @ConfigurationProperties(prefix = "mcp.oauth")
@@ -17,4 +19,14 @@ public class McpOAuthProperties {
     private String privateKeyPem = "";
     private String publicKeyPem = "";
     private String consentUrl = "http://localhost:5173/mcp/consent";
+    /** 预注册 MCP 客户端；列表为空时拒绝 OAuth 授权。 */
+    private List<McpClient> clients = new ArrayList<>();
+
+    @Data
+    public static class McpClient {
+        private String clientId = "";
+        private String name = "";
+        private String clientSecret = "";
+        private List<String> redirectUris = new ArrayList<>();
+    }
 }
