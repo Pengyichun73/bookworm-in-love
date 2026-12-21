@@ -49,6 +49,8 @@ public class SearchServiceImpl implements SearchService {
     private ElasticsearchClient elasticsearchClient;
     @org.springframework.beans.factory.annotation.Value("${app.search.suggest-read-index:suggestinfo_read}")
     private String suggestReadIndex;
+    @org.springframework.beans.factory.annotation.Value("${app.search.exclude-labeled-demo:true}")
+    private boolean excludeLabeledDemo;
 
     @SneakyThrows
     @Override
@@ -208,6 +210,7 @@ public class SearchServiceImpl implements SearchService {
         // 3.1 判断关键字是否携带
         String keyword = albumIndexQuery.getKeyword();
         if (!StringUtils.isEmpty(keyword)) {
+            boolQueryBuilder.should(qb -> qb.matchPhrasePrefix(mqb -> mqb.field("albumTitle").query(keyword).boost(14.0F)));
             boolQueryBuilder.should(qb -> qb.matchPhrase(mqb -> mqb.field("albumTitle").query(keyword).boost(6.0F)));
             boolQueryBuilder.should(qb -> qb.match(mqb -> mqb.field("albumTitle").query(keyword).boost(2.0F)));
             boolQueryBuilder.should(qb -> qb.match(mqb -> mqb.field("albumIntro").query(keyword)));
@@ -363,6 +366,7 @@ public class SearchServiceImpl implements SearchService {
 
         LinkedHashMap<SuggestionKey, RankedSuggestion> ranked = new LinkedHashMap<>();
         for (Hit<SuggestIndex> hit : response.hits().hits()) {
+            if (isLabeledDemo(hit.source())) continue;
             SearchSuggestionVo suggestion = toSuggestion(hit.source());
             if (suggestion == null) continue;
             var fragments = hit.highlight().get("title");
@@ -377,6 +381,15 @@ public class SearchServiceImpl implements SearchService {
                         .thenComparing(Comparator.comparing(RankedSuggestion::score).reversed())
                         .thenComparing(v -> v.value().getTitle(), String.CASE_INSENSITIVE_ORDER))
                 .map(RankedSuggestion::value).toList());
+    }
+
+    private boolean isLabeledDemo(SuggestIndex suggestion) {
+        if (!excludeLabeledDemo || suggestion == null) return false;
+        return startsWithDemoLabel(suggestion.getTitle()) || startsWithDemoLabel(suggestion.getSubtitle());
+    }
+
+    private boolean startsWithDemoLabel(String value) {
+        return value != null && (value.startsWith("演示·") || value.startsWith("演示片段"));
     }
 
     private String normalizeSuggestInput(String input) {

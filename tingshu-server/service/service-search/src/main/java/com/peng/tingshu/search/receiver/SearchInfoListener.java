@@ -5,6 +5,7 @@ import com.alibaba.fastjson.JSONObject;
 import com.peng.tingshu.common.rabbit.constant.MqConst;
 import com.peng.tingshu.common.util.MD5;
 import com.peng.tingshu.search.service.MqOpsService;
+import com.peng.tingshu.search.service.SearchFailureStore;
 import com.rabbitmq.client.Channel;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
@@ -46,6 +47,9 @@ public class SearchInfoListener {
     @Autowired
     private StringRedisTemplate redisTemplate;
 
+    @Autowired
+    private SearchFailureStore failureStore;
+
 
     @RabbitListener(bindings = @QueueBinding(value = @Queue(value = MqConst.QUEUE_ALBUM_UPPER, durable = "true"),
             exchange = @Exchange(value = MqConst.EXCHANGE_ALBUM, durable = "true"),
@@ -62,6 +66,15 @@ public class SearchInfoListener {
     @SneakyThrows
     public void listenAlbumInfoLower(String albumId, Message message, Channel channel) {
         consumeAlbum("lower", albumId, message, channel, () -> mqOpsService.albumLower(albumId));
+    }
+
+    @RabbitListener(bindings = @QueueBinding(value = @Queue(value = MqConst.QUEUE_CREATOR_SEARCH_UPDATE, durable = "true"),
+            exchange = @Exchange(value = MqConst.EXCHANGE_USER, durable = "true"),
+            key = {MqConst.ROUTING_CREATOR_SEARCH_UPDATE, MqConst.ROUTING_CREATOR_SEARCH_ELIGIBILITY}))
+    public void listenCreatorChanged(String userId, Message message, Channel channel) throws IOException {
+        boolean refreshWorks = MqConst.ROUTING_CREATOR_SEARCH_UPDATE.equals(message.getMessageProperties().getReceivedRoutingKey());
+        consumeAlbum(refreshWorks ? "creator-profile" : "creator-eligibility", userId, message, channel,
+                () -> mqOpsService.creatorChanged(userId, refreshWorks));
     }
 
     @RabbitListener(bindings = @QueueBinding(value = @Queue(value = MqConst.QUEUE_ES_ALBUM_STAT, durable = "true"),
@@ -140,6 +153,14 @@ public class SearchInfoListener {
 
     private boolean retainFailure(String operation, String content, Message message, Channel channel, Exception failure)
             throws IOException {
+        try {
+            failureStore.retain(operation, message, failure);
+        } catch (Exception storageFailure) {
+            if (storageFailure instanceof InterruptedException) Thread.currentThread().interrupt();
+            log.error("ES 消息未能存入失败队列，operation={}，消息重新入队", operation);
+            channel.basicNack(message.getMessageProperties().getDeliveryTag(), false, true);
+            return false;
+        }
         JSONObject record = new JSONObject();
         record.put("operation", operation);
         record.put("messageId", message.getMessageProperties().getMessageId());
@@ -153,13 +174,11 @@ public class SearchInfoListener {
                 throw new IllegalStateException("ES failure record unavailable");
             }
         } catch (RuntimeException storageFailure) {
-            log.error("ES 消息失败记录不可用，operation={}，消息重新入队", operation);
-            channel.basicNack(message.getMessageProperties().getDeliveryTag(), false, true);
-            return false;
+            log.warn("ES 消息已存入失败队列，Redis 摘要不可用，operation={}", operation);
         }
-        log.error("ES 消息处理失败，已保存有限恢复记录，operation={}，failureType={}，failureKey={}",
-                operation, failure.getClass().getSimpleName(), FAILURE_KEY);
-        channel.basicNack(message.getMessageProperties().getDeliveryTag(), false, false);
+        log.error("ES 消息处理失败，完整消息已保存，operation={}，failureType={}，failureQueue={}",
+                operation, failure.getClass().getSimpleName(), MqConst.QUEUE_SEARCH_FAILURE);
+        channel.basicAck(message.getMessageProperties().getDeliveryTag(), false);
         return true;
     }
 }

@@ -3,6 +3,7 @@ import type { ContentVisualFields } from '../api/albums/interfaces';
 export interface ListeningAlbum extends ContentVisualFields {
   id: number | string;
   title: string;
+  titleHighlight?: string;
   creator: string;
   creatorId?: number;
   category: string;

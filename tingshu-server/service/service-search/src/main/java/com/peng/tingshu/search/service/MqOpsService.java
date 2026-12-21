@@ -18,6 +18,8 @@ public interface MqOpsService {
      */
     void albumLower(String albumId);
 
+    void creatorChanged(String userId, boolean refreshWorks);
+
     /**
      * 更新专辑的购买量
      *

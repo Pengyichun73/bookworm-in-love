@@ -60,10 +60,19 @@ public class PublicSongLookupChecks {
                     require("completed".equals(status), "completed history");
                 }
             };
-            var chat = new AiChatService(properties,null,null,sessions,null,null,null,null,null);
+            var chat = new AiChatService(properties, null, null, sessions, null, null, null, null,
+                    new FaqAnswerService(null));
             var field = AiChatService.class.getDeclaredField("songQuestions");
             field.setAccessible(true);
             field.set(chat,service);
+            var audio = new AudioContentService(null, null, null, new com.fasterxml.jackson.databind.ObjectMapper(), null,
+                    null, properties, true, 1000, 60);
+            var router = new IntentRouter(service, new CreatorQuestionService(null),
+                    new RankingQueryService(null), new FaqAnswerService(null), audio,
+                    new CatalogQuestionService(null), null, new com.fasterxml.jackson.databind.ObjectMapper());
+            var routerField = AiChatService.class.getDeclaredField("intentRouter");
+            routerField.setAccessible(true);
+            routerField.set(chat, router);
             var request = new com.peng.tingshu.ai.vo.ChatRequest();
             request.setQuestion("这首歌的歌手是谁");
             request.setTrackId(51974L);

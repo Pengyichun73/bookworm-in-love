@@ -15,6 +15,8 @@ public interface ItemService {
      */
     void albumOnSale(Long albumId);
 
+    void refreshCreatorSuggestion(Long userId);
+
     void batchAlbumOnSale();
 
 

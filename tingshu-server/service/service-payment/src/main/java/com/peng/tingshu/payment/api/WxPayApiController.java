@@ -40,7 +40,7 @@ public class WxPayApiController {
     public Result queryPayStatus(@PathVariable(value = "orderNo") String orderNo) {
 
         Transaction transaction = wxPayService.queryPayStatus(orderNo, AuthContextHolder.getUserId());
-        if (transaction != null && transaction.getTradeState().equals(Transaction.TradeStateEnum.SUCCESS)) {
+        if (transaction != null && Transaction.TradeStateEnum.SUCCESS.equals(transaction.getTradeState())) {
             // 对于订单支付以及充值成功后进行处理
             wxPayService.paySuccess(orderNo, transaction);
             return Result.ok(true);

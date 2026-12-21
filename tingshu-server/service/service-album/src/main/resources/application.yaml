@@ -6,6 +6,13 @@ ai:
     enabled: ${AI_CONTENT_EVENTS_ENABLED:false}
     poll-ms: 5000
 
+search:
+  index-notifications:
+    enabled: ${SEARCH_INDEX_NOTIFICATIONS_ENABLED:true}
+  index-outbox:
+    enabled: ${SEARCH_INDEX_OUTBOX_ENABLED:false}
+    poll-ms: ${SEARCH_INDEX_OUTBOX_POLL_MS:3000}
+
 spring:
   # MySQL
   datasource:

@@ -54,8 +54,9 @@ public class IntentRouter {
         String question = request.getQuestion().trim();
         boolean explicitAnalysis = request.getSpoilerUntilMs() != null
                 || request.getAnalysisMode() != null && !"question".equals(request.getAnalysisMode());
+        boolean deterministicSongFact = SongQuestionService.isDeterministicFact(question);
         boolean songAllowed = request.getSpoilerUntilMs() == null
-                && (request.getAnalysisMode() == null || "question".equals(request.getAnalysisMode()));
+                && (request.getAnalysisMode() == null || "question".equals(request.getAnalysisMode()) || deterministicSongFact);
         Set<QuestionIntent> candidates = new LinkedHashSet<>();
         if (songAllowed && songs.supports(question)) candidates.add(QuestionIntent.SONG);
         Decision explicit = first(question, List.of(
@@ -82,19 +83,32 @@ public class IntentRouter {
             }
         }
         String intentText = QuestionScope.withoutTitles(question);
+        boolean currentLyricQuestion = request.getTrackId() != null
+                && (request.getAnalysisMode() == null || "question".equals(request.getAnalysisMode()))
+                && audio.supports(question)
+                && !candidates.contains(QuestionIntent.SONG);
         boolean scopedRanking = candidates.contains(QuestionIntent.RANKING)
                 && rankings.supports(question, request.getRankingCategoryId());
         boolean scopedCreator = candidates.contains(QuestionIntent.CREATOR)
                 && intentText.matches("(?s).*(创作者|主播|用户主页|用户排名).*");
         boolean ambiguousTitle = QuestionScope.title(question) != null && !songs.supports(question)
+                && !currentLyricQuestion
                 && !intentText.matches("(?s).*(专辑|合集|有声书).*") && !scopedRanking && !scopedCreator
                 && !catalog.isCommentQuestion(question, request.getAlbumId());
         boolean contextualRule = request.getTrackId() != null && candidates.contains(QuestionIntent.FAQ);
+        boolean currentTrackLyric = request.getTrackId() != null && "question".equals(request.getAnalysisMode())
+                && question.matches("(?s).*(歌词|字幕|lyric|lyrics).*")
+                && !SongQuestionService.isDeterministicFact(question)
+                && !candidates.contains(QuestionIntent.RANKING)
+                && !candidates.contains(QuestionIntent.FAQ);
+        if (currentTrackLyric) return decision(QuestionIntent.AUDIO_CONTENT, question, "current_track_lyric_question", false);
         Decision literal = first(question, List.of(
                 new Rule("scoped_chart_capability", scopedRanking && !candidates.contains(QuestionIntent.SONG)
                         && !candidates.contains(QuestionIntent.FAQ) && !candidates.contains(QuestionIntent.AUDIO_CONTENT), QuestionIntent.RANKING),
                 new Rule("single_scoped_content_capability", candidates.equals(Set.of(QuestionIntent.AUDIO_CONTENT))
-                        && request.getTrackId() != null && "question".equals(request.getAnalysisMode()) && !ambiguousTitle, QuestionIntent.AUDIO_CONTENT),
+                        && request.getTrackId() != null
+                        && (request.getAnalysisMode() == null || "question".equals(request.getAnalysisMode()))
+                        && !ambiguousTitle, QuestionIntent.AUDIO_CONTENT),
                 new Rule("literal_capability", candidates.size() == 1 && !ambiguousTitle && !contextualRule
                         && (!candidates.contains(QuestionIntent.CREATOR) || scopedCreator) && !candidates.contains(QuestionIntent.AUDIO_CONTENT),
                         candidates.size() == 1 ? candidates.iterator().next() : QuestionIntent.CATALOG_OR_KNOWLEDGE)));

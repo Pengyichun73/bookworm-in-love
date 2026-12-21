@@ -62,7 +62,7 @@ export interface AiChatResponse {
   traceId: string;
   businessEvidence?: CatalogEvidence[];
   answerMode?: 'business' | 'knowledge';
-  queryStatus?: 'ok' | 'empty' | 'unavailable' | 'clarification';
+  queryStatus?: 'ok' | 'empty' | 'unavailable' | 'clarification' | 'refused';
   ranking?: RankingSnapshot | null;
 }
 

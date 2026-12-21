@@ -9,6 +9,7 @@ import AccessBadge from './AccessBadge.vue';
 import { useImageReveal } from '../composables/useImageReveal';
 import ContextMenu from './ContextMenu.vue';
 import { usePlaylistsStore } from '../stores/playlists';
+import SearchSuggestionTitle from './SearchSuggestionTitle.vue';
 
 const props = defineProps<{ album: ListeningAlbum; compact?: boolean; priority?: boolean }>();
 const { image, ready, failed, reveal, fail } = useImageReveal(() => props.album.cover);
@@ -33,7 +34,7 @@ function play(album: ListeningAlbum) {
       <button class="art-save icon-button" :class="{ active: playlists.contains(album) }" :aria-label="`收录${album.title}到书架`" @click="playlists.choose(album)"><AppIcon name="Heart" :size="17" /></button>
       <button class="cover-play" :disabled="isCurrent && player.loading" :title="isCurrent ? isPlaying ? '暂停当前声音' : '继续当前声音' : album.demo ? '体验演示音源' : '打开专辑并选择声音'" :aria-label="isCurrent ? `${isPlaying ? '暂停' : '继续收听'}${album.title}` : album.demo ? `播放${album.title}` : `打开${album.title}并选择声音`" @click="play(album)"><AppIcon :name="isPlaying ? 'Pause' : 'Play'" :size="23" /></button>
     </div>
-    <RouterLink class="album-title" :to="`/album/${album.id}`">{{ album.title }}</RouterLink>
+    <RouterLink class="album-title" :to="`/album/${album.id}`"><SearchSuggestionTitle :title="album.title" :highlight="album.titleHighlight" /></RouterLink>
     <p>{{ album.category }} · <RouterLink v-if="album.creatorId" :to="`/creator/${album.creatorId}`">{{ album.creator }}</RouterLink><template v-else>{{ album.demo ? '示例专辑' : album.creator }}</template></p>
     <span v-if="!compact" class="album-description">{{ album.description }}</span>
   </article></ContextMenu>
@@ -41,4 +42,5 @@ function play(album: ListeningAlbum) {
 
 <style scoped>
 .album-cover-link{position:relative;display:block;width:100%;height:100%}.album-image-placeholder{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);background:var(--surface-hover)}
+.album-title :deep(strong){display:inline;font:inherit;font-weight:inherit}
 </style>

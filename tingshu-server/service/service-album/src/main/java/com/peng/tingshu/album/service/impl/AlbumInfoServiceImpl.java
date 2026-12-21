@@ -12,8 +12,6 @@ import com.peng.tingshu.album.service.ContentPermissionService;
 import com.peng.tingshu.album.service.TrackInfoService;
 import com.peng.tingshu.common.constant.SystemConstant;
 import com.peng.tingshu.common.execption.GuiguException;
-import com.peng.tingshu.common.rabbit.constant.MqConst;
-import com.peng.tingshu.common.rabbit.service.RabbitService;
 import com.peng.tingshu.common.util.AuthContextHolder;
 import com.peng.tingshu.model.album.AlbumAttributeValue;
 import com.peng.tingshu.model.album.AlbumInfo;
@@ -60,8 +58,8 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 	private AlbumAttributeValueService albumAttributeValueService;
 	@Autowired
 	private TrackInfoMapper trackInfoMapper;
-	@Autowired
-	private RabbitService rabbitService;
+	@Autowired(required = false)
+    private com.peng.tingshu.common.rabbit.service.SearchIndexNotifications searchNotifications;
 
 	@Autowired
 	private ContentPermissionService contentPermissionService;
@@ -125,11 +123,13 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 
 		// 将专辑同步到ES中（同步rpc、异步消息队列）
 		String isOpen = albumInfoVo.getIsOpen();
-		if ("1".equals(isOpen)) {
-			rabbitService.sendMessage(MqConst.EXCHANGE_ALBUM, MqConst.ROUTING_ALBUM_UPPER, albumInfo.getId().toString());
-			log.info("专辑微服务发送消息到专辑上架队列成功");
+		if ("1".equals(isOpen) && searchNotifications != null) {
+			searchNotifications.albumChanged(albumInfo.getId());
 		}
 		knowledgeOutbox.enqueue(albumInfo.getId());
+		if (searchNotifications != null) {
+			searchNotifications.creatorEligibilityChanged(albumInfo.getUserId());
+		}
 		coverCache.album(albumInfo.getId());
 		return albumInfo.getId();
 	}
@@ -252,15 +252,9 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 			log.info("保存专辑标签信息：{}", b ? "success" : "fail");
 		}
 
-		// 专辑是否公开（要不要同步到es中在首页展示）
-		String isOpen = albumInfoVo.getIsOpen();
-
-		if ("1".equals(isOpen)) {
-			rabbitService.sendMessage(MqConst.EXCHANGE_ALBUM, MqConst.ROUTING_ALBUM_UPPER, albumInfo.getId().toString());
-			log.info("专辑微服务发送消息到专辑上架队列成功");
-		} else {
-			rabbitService.sendMessage(MqConst.EXCHANGE_ALBUM, MqConst.ROUTING_ALBUM_LOWER, albumInfo.getId().toString());
-			log.info("专辑微服务发送消息到专辑下架队列成功");
+		if (searchNotifications != null) {
+			searchNotifications.albumChanged(albumInfo.getId());
+			searchNotifications.creatorEligibilityChanged(albumInfo.getUserId());
 		}
 
 		knowledgeOutbox.enqueue(albumId);
@@ -293,8 +287,10 @@ public class AlbumInfoServiceImpl extends ServiceImpl<AlbumInfoMapper, AlbumInfo
 		log.info("删除专辑的统计信息：{}", delete1 > 0? "success" : "fail");
 
 		// 4.将专辑从es中删除
-		rabbitService.sendMessage(MqConst.EXCHANGE_ALBUM, MqConst.ROUTING_ALBUM_LOWER, albumId.toString());
-		log.info("专辑微服务发送下架专辑消息到专辑上架队列成功");
+		if (searchNotifications != null) {
+			searchNotifications.albumChanged(albumId);
+			searchNotifications.creatorEligibilityChanged(ownedAlbum.getUserId());
+		}
 		knowledgeOutbox.enqueue(albumId);
 	}
 

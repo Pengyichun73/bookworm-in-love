@@ -36,7 +36,7 @@ const mainContent = ref<HTMLElement>();
 const mainOverlayStyle = useOverlayHostStyle(() => mainContent.value, false);
 const noticeOverlayStyle = useOverlayNoticeStyle();
 const sidebarCollapsed = ref(readLocal<boolean>('bookworm-sidebar-collapsed', false) === true);
-const { resize: resizeSidebar, reset: resetSidebar, keyboard: sidebarKeyboard, currentWidth: sidebarWidth } = useSidebarResize(sidebarCollapsed);
+const { resize: resizeSidebar, reset: resetSidebar, keyboard: sidebarKeyboard, currentWidth: sidebarWidth, maxWidth: sidebarMaxWidth } = useSidebarResize(sidebarCollapsed);
 watch(sidebarCollapsed, collapsed => {
   document.documentElement.classList.toggle('library-sidebar-collapsed', collapsed);
   saveLocal('bookworm-sidebar-collapsed', collapsed);
@@ -216,7 +216,7 @@ async function copyNoticeTrace() {
     </button>
   </aside>
 
-  <div class="sidebar-resizer" role="separator" tabindex="0" aria-label="调整侧栏宽度，左右键调整，Home 恢复" aria-orientation="vertical" aria-controls="library-sidebar" :aria-valuenow="sidebarWidth" :aria-valuetext="sidebarCollapsed ? '已折叠为图标侧栏' : `${sidebarWidth} 像素`" :aria-valuemin="88" :aria-valuemax="420" @pointerdown="resizeSidebar" @dblclick="resetSidebar" @keydown="sidebarKeyboard"></div>
+  <div class="sidebar-resizer" role="separator" tabindex="0" aria-label="调整侧栏宽度，左右键调整，Home 恢复" aria-orientation="vertical" aria-controls="library-sidebar" :aria-valuenow="sidebarWidth" :aria-valuetext="sidebarCollapsed ? '已折叠为图标侧栏' : `${sidebarWidth} 像素`" :aria-valuemin="88" :aria-valuemax="sidebarMaxWidth" @pointerdown="resizeSidebar" @dblclick="resetSidebar" @keydown="sidebarKeyboard"></div>
 
   <header class="topbar" :style="suggestionsOpen ? searchOverlay.style.value : undefined">
     <RouterLink class="brand" to="/" aria-label="恋上听书首页"><span class="brand-mark"><AppIcon name="Headphones" :size="24" /></span><span><strong>恋上听书</strong><small>BOOKWORM AUDIO</small></span></RouterLink>

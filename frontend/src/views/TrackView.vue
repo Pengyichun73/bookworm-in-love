@@ -16,6 +16,7 @@ import { usePlaylistsStore } from '../stores/playlists';
 import { usePublishedTranscript } from '../composables/usePublishedTranscript';
 import { useAlbumPalette } from '../composables/useAlbumPalette';
 import { formatTime } from '../utils/storage';
+import { isThemeColor } from '../utils/coverTheme';
 import AppIcon from '../components/AppIcon.vue';
 import AccessBadge from '../components/AccessBadge.vue';
 import SyncedLyrics from '../components/SyncedLyrics.vue';
@@ -87,7 +88,12 @@ const { transcript, loading: lyricsLoading, error: lyricsError, reload: reloadLy
 const hasLyrics = computed(() => Boolean(transcript.value?.available !== false && transcript.value?.cues.length));
 const view = computed(() => preference.value || (hasLyrics.value ? 'lyrics' : 'cover'));
 const cover = computed(() => detail.value?.coverUrl || chapter.value?.coverUrl || album.value?.cover || '');
-const trackPalette = useAlbumPalette(() => chapter.value?.id, () => cover.value, () => stageVisual.value || undefined);
+const paletteCover = computed(() => {
+  const visual = stageVisual.value;
+  if (detail.value || (isThemeColor(visual?.themeColor) && isThemeColor(visual?.stickyColor))) return cover.value;
+  return undefined;
+});
+const trackPalette = useAlbumPalette(() => chapter.value?.id, () => paletteCover.value, () => stageVisual.value || undefined);
 const posterSource = computed<LyricsPosterSource | undefined>(() => detail.value?.playable && transcript.value?.available !== false && transcript.value?.revisionId
   ? { trackId: detail.value.trackId, revisionId: transcript.value.revisionId, title: detail.value.trackTitle, albumTitle: detail.value.albumTitle, sourceName: transcript.value.sourceName, cover: coverFailed.value ? '' : cover.value } : undefined);
 const status = computed(() => album.value?.demo ? '演示音频 · 无正式字幕' : !detail.value?.playable ? '解锁后可查看字幕' : lyricsLoading.value ? '正在读取字幕' : lyricsError.value ? '字幕暂时无法读取' : hasLyrics.value ? '已审核字幕' : '暂无已审核字幕');
@@ -214,7 +220,7 @@ watch(() => player.chapter?.id, (next, previous) => {
   <div v-else-if="album && chapter" class="track-page" :aria-busy="loading" :inert="loading">
     <nav class="track-breadcrumb" aria-label="面包屑"><RouterLink :to="`/album/${album.id}`"><AppIcon name="ArrowLeft" :size="15" />{{ album.title }}</RouterLink><span>声音详情</span></nav>
     <header class="track-heading">
-      <AlbumHeroBackdrop :album-id="album.id" :cover="album.cover" />
+      <AlbumHeroBackdrop :album-id="album.id" :cover="paletteCover" :theme-color="stageVisual?.themeColor" :sticky-color="stageVisual?.stickyColor" />
       <div class="track-hero-art"><img v-if="cover && !coverFailed" :src="cover" :alt="chapter.title" @error="coverFailed = true" /><AppIcon v-else name="AudioLines" :size="64" /></div><div class="track-hero-copy"><span class="track-kind">{{ album.demo ? '演示音频' : '音频' }}</span><h1>{{ chapter.title }}</h1><p><strong v-if="album.creator">{{ album.creator }}<span class="track-dot">·</span></strong><RouterLink :to="`/album/${album.id}`">{{ album.title }}</RouterLink><span class="track-dot">·</span>{{ duration ? formatTime(duration) : '时长暂缺' }}<span class="track-dot">·</span>{{ detail?.accessLabel || '演示音频' }}</p></div>
     </header>
     <div class="track-primary-toolbar"><button class="track-main-play" :disabled="starting || chapter.locked" :aria-label="current && player.playing ? '暂停当前声音' : '播放当前声音'" @click="play"><AppIcon :name="starting || current && player.loading ? 'LoaderCircle' : current && player.playing ? 'Pause' : 'Play'" :size="25" :class="{ spin: starting || current && player.loading }" /></button><button class="icon-button track-save-album" :aria-label="playlists.contains(album, chapter) ? '管理当前声音的收录书架' : '收录当前声音到书架'" :title="playlists.contains(album, chapter) ? '已收录 · 点击管理' : '收录当前声音到书架'" @click="playlists.choose(album, chapter)"><AppIcon :name="playlists.contains(album, chapter) ? 'Check' : 'Plus'" :size="25" /></button><button class="icon-button" aria-label="复制声音链接" title="复制声音链接" @click="share"><AppIcon name="MoreHorizontal" :size="25" /></button><span class="track-toolbar-status"><AppIcon v-if="current && player.playing" name="AudioLines" :size="15" />{{ current && player.playing ? '正在播放' : current ? '已暂停' : '声音详情' }}</span></div>
@@ -234,7 +240,7 @@ watch(() => player.chapter?.id, (next, previous) => {
     <div class="track-layout">
       <section class="track-stage" :class="{ 'show-lyrics': view === 'lyrics' && hasLyrics }" aria-label="声音封面与字幕" tabindex="-1">
         <ListeningBackdrop v-if="!stageVisual?.canvasUrl" :scene="scene" :cover="coverFailed ? '' : cover" :motion="appearance.motion" :active="stagePlaybackActive" :lyrics="view === 'lyrics' && hasLyrics" />
-        <MediaHeroBackdrop class="track-canvas-backdrop" :url="detail?.playable ? stageVisual?.canvasUrl : null" :type="stageVisual?.canvasType" :poster="stageVisual?.canvasPosterUrl" :loop-mode="stageVisual?.canvasLoopMode" :pending="loading" :identity="chapter.id" :album-id="album.id" :cover="cover" :theme-color="stageVisual?.themeColor" :sticky-color="stageVisual?.stickyColor" :active="stagePlaybackActive" :class="{ 'canvas-empty': !loading && !stageVisual?.canvasUrl }" />
+        <MediaHeroBackdrop class="track-canvas-backdrop" :url="detail?.playable ? stageVisual?.canvasUrl : null" :type="stageVisual?.canvasType" :poster="stageVisual?.canvasPosterUrl" :loop-mode="stageVisual?.canvasLoopMode" :pending="loading" :identity="chapter.id" :album-id="album.id" :cover="paletteCover" :theme-color="stageVisual?.themeColor" :sticky-color="stageVisual?.stickyColor" :active="stagePlaybackActive" :class="{ 'canvas-empty': !loading && !stageVisual?.canvasUrl }" />
         <header class="stage-toolbar"><span class="track-subtitle-state"><AppIcon :name="hasLyrics ? 'Mic' : 'AudioLines'" :size="14" />{{ status }}</span><div class="stage-view-actions"><div class="track-view-switch" role="group" aria-label="显示模式"><button :aria-pressed="view === 'cover'" @click="selectView('cover')">封面</button><button :aria-pressed="view === 'lyrics'" @click="selectView('lyrics')">歌词</button></div><button type="button" class="stage-immersive-toggle" :disabled="!current" aria-label="展开当前播放全屏视图" :title="current ? '展开当前播放视图' : '请先播放当前声音，再展开沉浸视图'" @click="enterImmersive"><AppIcon name="Maximize2" :size="18" /></button></div></header>
         <ContentSkeleton v-if="view === 'lyrics' && lyricsLoading" class="stage-lyrics-skeleton" variant="lyrics" label="正在读取已发布字幕" />
         <SyncedLyrics v-else-if="view === 'lyrics' && hasLyrics" variant="detail" :cues="transcript!.cues" :position="current ? player.position : 0" :connected="current" :seekable="seekable" :poster-source="posterSource" @seek="player.seek" />

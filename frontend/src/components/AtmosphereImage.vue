@@ -3,9 +3,11 @@ import { computed, onMounted, onScopeDispose, ref } from 'vue';
 import type { PhotoSoundscape } from '../data/soundscapes';
 import { useImageReveal } from '../composables/useImageReveal';
 import { useListeningMotion } from '../composables/useListeningMotion';
+import { useDeferredImage } from '../composables/useDeferredImage';
 
 const props = withDefaults(defineProps<{ scene: PhotoSoundscape; active?: boolean; motion?: boolean; priority?: boolean; reading?: boolean }>(), { active: false, motion: true, priority: false, reading: false });
 const root = ref<HTMLElement>();
+const { requested } = useDeferredImage(root, () => props.priority);
 const visible = ref(false);
 const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
 const saveData = Boolean(connection?.saveData);
@@ -24,7 +26,7 @@ onScopeDispose(() => observer?.disconnect());
 
 <template>
   <div ref="root" class="atmosphere-image" :class="{ 'is-running': running, 'is-reading': reading, 'is-ready': ready }" :style="style" aria-hidden="true">
-    <img v-if="!failed && !saveData" :key="scene.image" ref="image" :src="scene.image" alt="" :loading="priority ? 'eager' : 'lazy'" :fetchpriority="priority ? 'high' : 'low'" decoding="async" width="1672" height="941" draggable="false" @load="reveal" @error="fail" />
+    <img v-if="requested && !failed && !saveData" :key="scene.image" ref="image" :src="scene.image" alt="" :loading="priority ? 'eager' : 'lazy'" :fetchpriority="priority ? 'high' : 'low'" decoding="async" width="1672" height="941" draggable="false" @load="reveal" @error="fail" />
     <div class="atmosphere-image-scrim"></div>
   </div>
 </template>

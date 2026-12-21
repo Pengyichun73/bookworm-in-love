@@ -4,6 +4,8 @@ import com.alibaba.fastjson.JSONObject;
 import com.peng.tingshu.album.client.AlbumInfoFeignClient;
 import com.peng.tingshu.common.result.Result;
 import com.peng.tingshu.common.execption.GuiguException;
+import com.peng.tingshu.common.rabbit.constant.MqConst;
+import com.peng.tingshu.common.rabbit.service.RabbitService;
 import com.peng.tingshu.model.album.TrackInfo;
 import com.peng.tingshu.model.order.OrderInfo;
 import com.peng.tingshu.model.search.AlbumInfoIndex;
@@ -46,6 +48,9 @@ public class MqOpsServiceImpl implements MqOpsService {
     @Autowired
     private RedissonClient redissonClient;
 
+    @Autowired
+    private RabbitService rabbitService;
+
     @Override
     public void albumUpper(String albumId) {
         synchronizeAlbum(Long.parseLong(albumId));
@@ -54,6 +59,39 @@ public class MqOpsServiceImpl implements MqOpsService {
     @Override
     public void albumLower(String albumId) {
         synchronizeAlbum(Long.parseLong(albumId));
+    }
+
+    @Override
+    public void creatorChanged(String userId, boolean refreshWorks) {
+        long creatorId = Long.parseLong(userId);
+        RLock lock = redissonClient.getLock("search:creator:sync:" + creatorId);
+        if (!lock.tryLock()) throw new GuiguException(503, "创作者索引同步正在执行");
+        try {
+            itemService.refreshCreatorSuggestion(creatorId);
+            if (refreshWorks) {
+                long afterId = 0;
+                while (true) {
+                    Result<java.util.List<Long>> response = albumInfoFeignClient.creatorSearchAlbumIds(creatorId, afterId, 100);
+                    if (response == null || !Integer.valueOf(200).equals(response.getCode()) || response.getData() == null) {
+                        throw new GuiguException(503, "创作者公开作品索引列表暂不可用");
+                    }
+                    var ids = response.getData();
+                    if (ids.isEmpty()) break;
+                    for (Long albumId : ids) {
+                        if (albumId == null || albumId <= afterId) throw new GuiguException(503, "创作者索引分页未前进");
+                        if (!rabbitService.sendMessage(MqConst.EXCHANGE_ALBUM,
+                                MqConst.ROUTING_ALBUM_UPPER, albumId.toString())) {
+                            throw new GuiguException(503, "创作者作品索引通知未发送");
+                        }
+                        afterId = albumId;
+                    }
+                    if (ids.size() < 100) break;
+                }
+            }
+            itemService.refreshCreatorSuggestion(creatorId);
+        } finally {
+            lock.unlock();
+        }
     }
 
     private void synchronizeAlbum(Long albumId) {

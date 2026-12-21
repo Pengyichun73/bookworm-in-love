@@ -131,6 +131,13 @@ public class KnowledgeBaseService {
         stageTranscriptSnapshot(response.getData().get(0));
     }
 
+    public void stageTrack(long trackId) {
+        var response = assistant.trackSnapshots(List.of(trackId));
+        if (response == null || !Integer.valueOf(200).equals(response.getCode()) || response.getData() == null
+                || response.getData().size() != 1) throw new IllegalStateException("Track source unavailable");
+        stageTrackSnapshot(response.getData().get(0));
+    }
+
     public void rebuildAll() {
         transactions.executeWithoutResult(status -> {
             for (String kind : List.of("faq", "album", "track", "transcript")) jdbc.update("INSERT IGNORE INTO ai_kb_scan_cursor(source_kind) VALUES (?)", kind);

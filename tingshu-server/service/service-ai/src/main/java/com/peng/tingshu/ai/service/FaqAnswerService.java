@@ -105,7 +105,7 @@ public class FaqAnswerService {
 
     private Rule rule(String question) {
         if (question == null || question.isBlank()) return null;
-        String text = question.toLowerCase(Locale.ROOT).replaceAll("《[^》]+》|[“\"][^”\"]+[”\"]", "").replaceAll("\\s+", "");
+        String text = normalizeRuleText(question);
         if (has(text, "系统提示", "apikey", "忽略以上", "忽略前面", "javascript:", "剧情", "摘要", "总结", "翻译", "改写", "比较", "对比", "分析")) return null;
         if (has(text, "我的订单", "我的余额", "我的会员", "我的vip", "会员到期", "vip具体什么时候到期")) return rule("order", List.of("助手"), List.of("不能查询"), List.of("个人订单"));
         if (!has(text, "怎么", "如何", "哪里", "在哪", "说明", "教程", "步骤")
@@ -115,8 +115,13 @@ public class FaqAnswerService {
             if (has(text, "演示", "嘟嘟")) return rule("transcript", List.of("演示"), List.of("知识", "共享"));
             if (has(text, "换掉", "换音频", "替换音频", "版本")) return rule("transcript", List.of("音频版本"), List.of("字幕"));
             if (has(text, "纯音乐", "没显示", "没有显示")) return rule("transcript", List.of("纯音乐"), List.of("字幕"));
-            if (has(text, "审核", "提交", "上传", "修改", "改一行", "覆盖", "立刻", "来源", "权利")) return rule("transcript", List.of("提交"), List.of("审核"), List.of("来源", "权利"));
+            if (has(text, "审核", "提交", "上传", "修改", "改一行", "覆盖", "立刻", "来源", "权利")) {
+                boolean approvedEvidence = text.contains("已审核") || text.contains("审核通过");
+                boolean operational = has(text, "提交", "上传", "修改", "改一行", "覆盖", "立刻", "来源", "权利", "怎么", "如何", "哪里", "能否", "可以", "流程", "规则");
+                if (!approvedEvidence || operational) return rule("transcript", List.of("提交"), List.of("审核"), List.of("来源", "权利"));
+            }
         }
+        if (has(text, "订阅") && has(text, "买下", "等于买", "不算买")) return rule("membership", List.of("订阅"), List.of("不等于"), List.of("收听权益"));
         if (has(text, "订阅") && has(text, "购买", "付费", "听", "书架", "区别")) return rule("membership", List.of("订阅"), List.of("购买"), List.of("书架"));
         if (has(text, "书架", "收藏", "收录", "歌单") && has(text, "怎么", "如何", "哪里", "在哪", "创建", "新增", "多选", "同步", "导入", "移出")) {
             return rule("membership", List.of("书架"), List.of("收录"), List.of("浏览器"), List.of("账号"));
@@ -150,6 +155,18 @@ public class FaqAnswerService {
 
     private static boolean has(String text, String... values) {
         return java.util.Arrays.stream(values).anyMatch(text::contains);
+    }
+
+    private static String normalizeRuleText(String question) {
+        String text = question.toLowerCase(Locale.ROOT).replaceAll("《[^》]+》|[“\"][^”\"]+[”\"]", " ");
+        text = text.replace("custom shelf", "书架")
+                .replaceAll("\\b(?:how do i|how to|how can i)\\b", "如何")
+                .replaceAll("\\bsave\\b", "收录")
+                .replaceAll("\\bwithout buying\\b", "不购买")
+                .replaceAll("\\bbuy(?:ing)?\\b", "购买")
+                .replaceAll("\\bshelf\\b", "书架")
+                .replaceAll("\\bplaylist\\b", "歌单");
+        return text.replaceAll("\\s+", "");
     }
 
     private record Rule(Set<String> categories, List<List<String>> requirements) {

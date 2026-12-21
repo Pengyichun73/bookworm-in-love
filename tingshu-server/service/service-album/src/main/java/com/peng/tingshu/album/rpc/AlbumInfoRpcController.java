@@ -22,6 +22,19 @@ import java.util.List;
 @RestController
 @RequestMapping("/rpc/inner/albuminfo")
 public class AlbumInfoRpcController {
+    @GetMapping("/search/creators/{userId}/albums")
+    public Result<List<Long>> creatorSearchAlbumIds(@PathVariable long userId,
+            @RequestParam(defaultValue = "0") long afterId, @RequestParam(defaultValue = "100") int limit) {
+        if (userId <= 0 || afterId < 0 || limit < 1 || limit > 100) {
+            throw new com.peng.tingshu.common.execption.GuiguException(400, "创作者索引分页参数无效");
+        }
+        var albums = albumInfoService.list(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<AlbumInfo>()
+                .select(AlbumInfo::getId).eq(AlbumInfo::getUserId, userId)
+                .eq(AlbumInfo::getIsOpen, "1").eq(AlbumInfo::getStatus, "0301")
+                .gt(AlbumInfo::getId, afterId).orderByAsc(AlbumInfo::getId).last("LIMIT " + limit));
+        return Result.ok(albums.stream().map(AlbumInfo::getId).toList());
+    }
+
     @Autowired
     private com.peng.tingshu.album.service.PublicSongLookup songLookup;
 
