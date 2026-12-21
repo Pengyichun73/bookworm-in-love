@@ -8,6 +8,7 @@ import org.springframework.validation.BindException;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseBody;
@@ -47,6 +48,17 @@ public class GlobalExceptionHandler {
     @ResponseBody
     public Result llegalArgumentException(Exception e) {
         log.warn("请求参数无效");
+        return Result.build(null, ResultCodeEnum.ARGUMENT_VALID_ERROR);
+    }
+
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    @ResponseBody
+    public Result missingRequestHeader(MissingRequestHeaderException exception) {
+        String header = exception.getHeaderName();
+        if ("Authorization".equalsIgnoreCase(header)
+                || "X-Bookworm-Mcp-Authorization".equalsIgnoreCase(header)) {
+            return Result.build(null, ResultCodeEnum.LOGIN_AUTH);
+        }
         return Result.build(null, ResultCodeEnum.ARGUMENT_VALID_ERROR);
     }
 

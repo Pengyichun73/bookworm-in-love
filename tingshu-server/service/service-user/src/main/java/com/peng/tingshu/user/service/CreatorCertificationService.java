@@ -101,7 +101,8 @@ public class CreatorCertificationService {
     }
 
     private void requireAdmin(Long actorId) {
-        if (actorId == null || !roles.findRoles(actorId).contains("SUPER_ADMIN"))
+        var assignedRoles = actorId == null ? null : roles.findRoles(actorId);
+        if (assignedRoles == null || !assignedRoles.contains("SUPER_ADMIN"))
             throw new GuiguException(403, "仅超级管理员可以审核认证");
     }
 
