@@ -77,7 +77,15 @@ async function loadRanking() {
 watch(() => [rankingCategory.value?.id, content.categoryOptions.length], () => { void loadRanking(); });
 onBeforeUnmount(() => { rankingVersion++; });
 
-const continueAlbums = computed(() => library.history.length ? library.history.slice(0, 3).map(record => record.album) : isDemoMode ? demoAlbums.slice(0, 3) : []);
+const continueAlbums = computed(() => {
+  if (library.history.length) {
+    return library.history
+      .filter(record => !/^演示·/.test(record.album.title) && !/^演示片段\s/.test(record.chapter.title))
+      .slice(0, 3)
+      .map(record => record.album);
+  }
+  return isDemoMode ? demoAlbums.slice(0, 3) : [];
+});
 
 function selectCategory(id: number | string) { activeCategory.value = id; if (!isDemoMode) void content.loadCategory(id || undefined, { userInitiated: true }); }
 function retryCategoryShelf() {

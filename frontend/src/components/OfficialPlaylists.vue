@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import AppIcon from './AppIcon.vue'
 import ContentSkeleton from './ContentSkeleton.vue'
@@ -41,17 +41,26 @@ const generatedLabel = computed(() => {
 })
 
 async function load(refresh = false) {
-  if (!auth.isAuthenticated) return
   const current = ++version
+  if (!auth.isAuthenticated) {
+    playlist.value = null
+    loading.value = false
+    refreshing.value = false
+    error.value = ''
+    return
+  }
   if (refresh) refreshing.value = true
   else { loading.value = true; playlist.value = null }
   error.value = ''
   try {
-    if (!styles.value.length) {
+    if (kind.value === 'style' && !styles.value.length) {
       const options = await recommendations.styles()
       if (current !== version) return
       styles.value = options.data
-      if (categoryId.value == null) categoryId.value = options.data[0]?.category3Id ?? null
+      if (categoryId.value == null && options.data[0]) {
+        categoryId.value = options.data[0].category3Id
+        return
+      }
     }
     if (kind.value === 'style' && categoryId.value == null) {
       playlist.value = null
@@ -94,7 +103,8 @@ async function play(track: OfficialPlaylistTrack) {
   finally { starting.value = null }
 }
 function markFailed(url?: string | null) { if (url) failedCovers.value.add(url) }
-watch([kind, categoryId, () => auth.isAuthenticated], () => { void load(false) }, { immediate: true })
+watch([kind, () => kind.value === 'style' ? categoryId.value : null, () => auth.isAuthenticated, () => auth.sessionRevision], () => { void load(false) }, { immediate: true })
+onScopeDispose(() => { version++ })
 </script>
 
 <template>

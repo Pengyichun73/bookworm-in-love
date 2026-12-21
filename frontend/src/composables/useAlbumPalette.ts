@@ -17,14 +17,22 @@ function paletteFromTheme(theme: CoverTheme, isFallback = false): AlbumPalette {
 const defaultPalette = paletteFromTheme(defaultCoverTheme, true);
 const paletteCache = new Map<string, AlbumPalette>();
 const pendingPalettes = new Map<string, Promise<AlbumPalette>>();
+const missingPalettes = new Map<string, number>();
 
 async function storedPalette(cover: string): Promise<AlbumPalette | undefined> {
   try {
     const url = new URL(cover, location.href);
     if (url.origin !== location.origin || !/^\/media\/tingshu\/[a-f0-9]{32}\.(png|jpe?g|webp|gif)$/i.test(url.pathname)) return;
+    const missingUntil = missingPalettes.get(cover);
+    if (missingUntil && missingUntil > Date.now()) return;
+    if (missingUntil) missingPalettes.delete(cover);
     url.pathname += '.palette.json';
     const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
-    if (!response.ok) return;
+    if (!response.ok) {
+      if (response.status === 404) missingPalettes.set(cover, Date.now() + 5 * 60 * 1000);
+      return;
+    }
+    missingPalettes.delete(cover);
     const value: unknown = await response.json();
     if (!value || typeof value !== 'object') return;
     const metadata = value as Record<string, unknown>;

@@ -2,23 +2,26 @@
 import { ref } from 'vue';
 import { photoSoundscapes, type PhotoSoundscapeId } from '../data/soundscapes';
 import { useAppearanceStore } from '../stores/appearance';
+import { useDeferredImage } from '../composables/useDeferredImage';
 import AppIcon from './AppIcon.vue';
 import DragRail from './DragRail.vue';
 
 defineProps<{ selected: PhotoSoundscapeId }>();
 defineEmits<{ select: [scene: PhotoSoundscapeId] }>();
 const appearance = useAppearanceStore();
+const root = ref<HTMLElement>();
+const { requested } = useDeferredImage(root);
 const saveData = Boolean((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData);
 const failed = ref(new Set<string>());
 function fail(id: string) { failed.value = new Set([...failed.value, id]); }
 </script>
 
 <template>
-  <section class="soundscape-shelf" aria-labelledby="soundscape-title">
+  <section ref="root" class="soundscape-shelf" aria-labelledby="soundscape-title">
     <header><div><span class="eyebrow">A LITTLE ROOM TO LISTEN</span><h2 id="soundscape-title">换一种光线，继续听。</h2><p>三幅原创声景。选择后同步首页与收听背景，不改变当前歌曲。</p></div><label><input v-model="appearance.motion" type="checkbox" /><span>轻动态</span><AppIcon :name="appearance.motion ? 'Waves' : 'Moon'" :size="14" /></label></header>
     <DragRail label="原创收听声景">
       <article v-for="scene in photoSoundscapes" :key="scene.id" class="soundscape-tile" :class="{ selected: selected === scene.id }" :style="{ '--tile-color': scene.color }">
-        <img v-if="!saveData && !failed.has(scene.id)" :src="scene.image" alt="" width="1672" height="941" loading="lazy" decoding="async" draggable="false" @error="fail(scene.id)" />
+        <img v-if="requested && !saveData && !failed.has(scene.id)" :src="scene.image" alt="" width="1672" height="941" loading="lazy" fetchpriority="low" decoding="async" draggable="false" @error="fail(scene.id)" />
         <div class="soundscape-tile-scrim"></div><span class="soundscape-index">{{ scene.index }} / {{ scene.mood }}</span>
         <div class="soundscape-tile-copy"><h3>{{ scene.name }}</h3><p>{{ scene.caption }}</p></div>
         <button type="button" data-rail-drag :aria-pressed="selected === scene.id" :aria-label="`将${scene.name}设为首页和收听背景`" @click="$emit('select', scene.id)"><AppIcon :name="selected === scene.id ? 'Check' : 'ArrowUpRight'" :size="18" /><span>{{ selected === scene.id ? '当前预览' : '选用声景' }}</span></button>

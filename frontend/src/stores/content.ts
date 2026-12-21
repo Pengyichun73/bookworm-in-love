@@ -6,9 +6,17 @@ import type { SearchItemInterface } from '../api/search/interfaces';
 import type { ListeningAlbum } from '../data/catalog';
 import { demoAlbums, categories } from '../data/catalog';
 import { isDemoMode } from '../config';
+import { searchHighlight } from '../utils/searchHighlight';
+
+function plainSearchTitle(value: string) {
+  return value.replace(/<font style=['"]color:red['"]>|<\/font>|<mark>|<\/mark>/gi, '');
+}
 
 export function toListeningAlbum(item: GoodsInterface | SearchItemInterface): ListeningAlbum {
-  return { id: item.id, title: item.albumTitle.replace(/<font style=['"]color:red['"]>|<\/font>/gi, ''), creator: item.announcerName, category: '', cover: item.coverUrl, description: item.albumIntro, count: item.includeTrackCount, demo: false, payType: item.payType };
+  const rawTitle = item.albumTitle ?? '';
+  const title = plainSearchTitle(rawTitle);
+  const highlighted = rawTitle !== title && searchHighlight(title, rawTitle).some(part => part.highlighted);
+  return { id: item.id, title, ...(highlighted ? { titleHighlight: rawTitle } : {}), creator: item.announcerName, category: '', cover: item.coverUrl, description: item.albumIntro, count: item.includeTrackCount, demo: false, payType: item.payType };
 }
 
 export const useContentStore = defineStore('content', () => {
