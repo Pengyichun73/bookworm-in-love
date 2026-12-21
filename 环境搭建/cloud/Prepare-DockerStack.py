@@ -58,6 +58,16 @@ def main():
                 features = json.loads(feature_path.read_text(encoding='utf-8-sig'))
                 if isinstance(features.get('listening.statistics.enabled'), bool):
                     config['listening.statistics.enabled'] = features['listening.statistics.enabled']
+        if name in {'service-album', 'service-user'}:
+            feature_path = OUTPUT / 'features.json'
+            if feature_path.is_file():
+                features = json.loads(feature_path.read_text(encoding='utf-8-sig'))
+                if isinstance(features.get('search.index-notifications.enabled'), bool):
+                    config['search.index-notifications.enabled'] = features['search.index-notifications.enabled']
+                if isinstance(features.get('search.index-outbox.enabled'), bool):
+                    config['search.index-outbox.enabled'] = features['search.index-outbox.enabled']
+                if isinstance(features.get('search.index-outbox.poll-ms'), int):
+                    config['search.index-outbox.poll-ms'] = features['search.index-outbox.poll-ms']
         if name == 'service-ai':
             local_path = OUTPUT / 'local-embedding.json'
             if local_path.is_file():
