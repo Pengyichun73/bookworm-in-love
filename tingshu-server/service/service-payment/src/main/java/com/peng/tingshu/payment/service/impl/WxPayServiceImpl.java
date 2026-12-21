@@ -2,6 +2,7 @@ package com.peng.tingshu.payment.service.impl;
 
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.peng.tingshu.common.execption.GuiguException;
 import com.peng.tingshu.common.rabbit.constant.MqConst;
 import com.peng.tingshu.common.rabbit.service.RabbitService;
 import com.peng.tingshu.common.result.Result;
@@ -27,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.Assert;
+import org.springframework.util.StringUtils;
 
 import java.util.HashMap;
 import java.util.List;
@@ -109,6 +111,25 @@ public class WxPayServiceImpl implements WxPayService {
 
 	@Override
 	public Transaction queryPayStatus(String orderNo, Long userId) {
+		Long currentUserId = AuthContextHolder.getUserId();
+		if (currentUserId == null) {
+			throw new GuiguException(208, "请先登录");
+		}
+		if (!currentUserId.equals(userId)) {
+			throw new GuiguException(403, "无权查询该支付记录");
+		}
+		if (!StringUtils.hasText(orderNo)) {
+			throw new GuiguException(400, "订单号不能为空");
+		}
+		PaymentInfo paymentInfo = paymentInfoMapper.selectOne(new LambdaQueryWrapper<PaymentInfo>()
+				.eq(PaymentInfo::getOrderNo, orderNo)
+				.eq(PaymentInfo::getUserId, currentUserId));
+		if (paymentInfo == null) {
+			throw new GuiguException(404, "支付记录不存在或不可访问");
+		}
+		if (!"1101".equals(paymentInfo.getPayWay())) {
+			throw new GuiguException(400, "该支付记录不是微信支付");
+		}
 		RSAAutoCertificateConfig config = wxPayV3Config.getConfig();
 		try {
 			// 1.构建请求对象
