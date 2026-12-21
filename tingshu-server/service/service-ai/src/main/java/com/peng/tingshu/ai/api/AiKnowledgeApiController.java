@@ -112,6 +112,12 @@ public class AiKnowledgeApiController {
         return Result.ok();
     }
 
+    @PostMapping("/sources/track/{id}/refresh")
+    public Result<Void> refreshTrack(@PathVariable long id) {
+        knowledgeBaseService.stageTrack(id);
+        return Result.ok();
+    }
+
     @PostMapping("/sources/faq/{id}/refresh")
     public Result<Void> refreshFaq(@PathVariable long id) {
         knowledgeBaseService.stageFaq(id);

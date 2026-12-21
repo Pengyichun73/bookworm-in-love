@@ -110,7 +110,9 @@ public class TranscriptIsolationChecks {
             var sourceUnavailable = new java.util.concurrent.atomic.AtomicBoolean();
             var assistant = proxy(AssistantFeignClient.class, (instance, method, values) -> {
                 if (sourceUnavailable.get()) throw new IllegalStateException("isolated source outage");
-                if (method.getName().equals("snapshots")) return Result.ok(List.of(source.knowledge(trackId)));
+                if (method.getName().equals("snapshots")) {
+                    return Result.ok(List.of(source.knowledge(trackId)));
+                }
                 throw new UnsupportedOperationException(method.getName());
             });
             var published = proxy(PublishedTranscriptFeignClient.class, (instance, method, values) -> {
@@ -122,13 +124,19 @@ public class TranscriptIsolationChecks {
             check(source.knowledge(trackId).eligible(), "published-baseline-eligible");
             var initialSource = source.knowledge(trackId);
             var transactionManager = new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource());
-            var store = new com.peng.tingshu.ai.service.KnowledgeSyncStore(jdbc, transactionManager, new KnowledgeSyncProperties(), properties);
-            var knowledge = new com.peng.tingshu.ai.service.KnowledgeBaseService(store, null, null, transactionManager, metrics, assistant);
+            var chunker = new com.peng.tingshu.ai.service.KnowledgeChunker(
+                    new com.peng.tingshu.ai.config.KnowledgeRetrievalProperties(), null, properties);
+            var store = new com.peng.tingshu.ai.service.KnowledgeSyncStore(
+                    jdbc, transactionManager, new KnowledgeSyncProperties(), properties, chunker);
+            var knowledge = new com.peng.tingshu.ai.service.KnowledgeBaseService(
+                    store, null, null, transactionManager, metrics, assistant, null,
+                    new com.peng.tingshu.ai.config.KnowledgeRetrievalProperties());
             var filter = com.peng.tingshu.ai.service.KnowledgeBaseService.class.getDeclaredMethod("currentCandidates", List.class, Map.class);
             filter.setAccessible(true);
-            var staleRow = Map.<String, Object>of("id", 1L, "point_id", "isolated-previous-point", "source_kind", "transcript", "source_id", trackId,
+            var staleRow = Map.<String, Object>of("id", 1L, "revision_id", revisionId, "point_id", "isolated-previous-point", "source_kind", "transcript", "source_id", trackId,
                     "content", initialSource.content(), "document_hash", com.peng.tingshu.ai.service.KnowledgeText.fingerprint(initialSource.title(), initialSource.content(), true));
-            var hits = Map.of(1L, new com.peng.tingshu.ai.client.QdrantClient.Hit("isolated-previous-point", .99, 1L, initialSource.title(), initialSource.content()));
+            var hits = Map.of(1L, new com.peng.tingshu.ai.client.QdrantClient.Hit(
+                    "isolated-previous-point", .99, 1L, initialSource.title(), initialSource.content()));
             check(((List<?>) filter.invoke(knowledge, List.of(staleRow), hits)).size() == 1, "baseline-vector-candidate-accepted");
             var baseline = audio.query("字幕概览", trackId, "summary", null);
             check("ok".equals(baseline.getQueryStatus()) && !baseline.getCitations().isEmpty(), "baseline-produces-current-evidence");

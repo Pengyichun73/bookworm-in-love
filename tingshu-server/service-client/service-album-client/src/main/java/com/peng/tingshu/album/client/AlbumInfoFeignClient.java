@@ -86,6 +86,11 @@ public interface AlbumInfoFeignClient {
     @GetMapping("/getAlbumInfoIdList")
     Result<List<Long>> getAlbumInfoIdList();
 
+    @GetMapping("/search/creators/{userId}/albums")
+    Result<List<Long>> creatorSearchAlbumIds(@PathVariable("userId") long userId,
+            @org.springframework.web.bind.annotation.RequestParam("afterId") long afterId,
+            @org.springframework.web.bind.annotation.RequestParam("limit") int limit);
+
     @GetMapping("/getTrackListByCurrentTrackId/{userId}/{trackId}/{trackCount}")
     Result<List<TrackInfo>> getTrackListByCurrentTrackId(@PathVariable(value = "userId") Long userId,
                                                          @PathVariable(value = "trackId") Long trackId,

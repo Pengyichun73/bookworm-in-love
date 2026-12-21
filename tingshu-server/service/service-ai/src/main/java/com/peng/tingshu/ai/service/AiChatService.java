@@ -102,6 +102,9 @@ public class AiChatService {
         AiExecution.current().acceptQuestion();
         ChatSessionService.SessionState session = chatSessionService.load(userId, request.getSessionId());
         List<String> parts = QuestionScope.parts(question);
+        if (parts.size() > 1 && faqAnswers.supports(question) && !faqAnswers.multipleTopics(question)) {
+            parts = List.of(question);
+        }
         if (parts.size() > 1) {
             List<ChatResponse> answers = new ArrayList<>();
             ChatSessionService.SessionState turnContext = session;
@@ -161,12 +164,13 @@ public class AiChatService {
             response.setAnswer(boundary);
             response.setAnswerMode("business");
             response.setRetrievalMode("business");
-            response.setQueryStatus(publicAccountGuidance(question) ? "ok" : "clarification");
+            response.setQueryStatus(boundaryStatus(question));
             response.setLatencyMs(System.currentTimeMillis() - start);
             return response;
         }
-        if (deterministicOnly && (request.getAnalysisMode() != null || request.getSpoilerUntilMs() != null
-                || audioContent.supports(question))) {
+        boolean deterministicSongFact = SongQuestionService.isDeterministicFact(question);
+        if (deterministicOnly && ((request.getAnalysisMode() != null && !deterministicSongFact)
+                || request.getSpoilerUntilMs() != null || audioContent.supports(question))) {
             response.setAnswer("这一项尚未执行音频分析。请单独发送并指定声音及所需时间上限，以免组合提问拆分后丢失防剧透范围；本项没有读取正文或调用模型。");
             response.setAnswerMode("business");
             response.setRetrievalMode("business");
@@ -219,15 +223,22 @@ public class AiChatService {
                                            AnswerCoverLookup lookup, boolean deterministicOnly,
                                            SongQuestionService.ContentReference reference, Long userId) {
         long started = System.currentTimeMillis();
+        Long requestedTrack = original.getTrackId();
         ChatResponse identified = songQuestions.answer("有《" + reference.title() + "》这首歌吗", null);
-        if (identified == null || !"ok".equals(identified.getQueryStatus())) return identified == null
-                ? clarification("还没有确认你指的具体歌曲，可以补充完整曲名或演唱署名。") : identified;
-        var paths = identified.getBusinessEvidence().stream().map(com.peng.tingshu.vo.album.CatalogEvidence::path)
-                .filter(path -> path != null && path.matches("/track/[1-9][0-9]*")).distinct().toList();
-        if (paths.size() != 1) return clarification("找到多个公开声音版本，请先选择一个版本，再讨论其内容。");
+        if (identified == null) return clarification("还没有确认你指的具体歌曲，可以补充完整曲名或演唱署名。");
+        String wanted = requestedTrack == null || requestedTrack <= 0 ? null : "/track/" + requestedTrack;
+        var matched = identified.getBusinessEvidence().stream()
+                .filter(item -> item != null && item.path() != null && item.path().matches("/track/[1-9][0-9]*"))
+                .filter(item -> sameSong(reference.title(), item.title()))
+                .map(com.peng.tingshu.vo.album.CatalogEvidence::path).distinct().toList();
+        String selected = wanted != null && matched.contains(wanted) ? wanted : null;
+        if (selected == null && sameRequestedSong(requestedTrack, reference.title())) selected = wanted;
+        if (selected == null && matched.size() == 1 && "ok".equals(identified.getQueryStatus())) selected = matched.getFirst();
+        if (selected == null) return "ok".equals(identified.getQueryStatus())
+                ? clarification("找到多个公开声音版本，请先选择一个版本，再讨论其内容。") : identified;
         ChatRequest scoped = QuestionScope.copy(original, reference.question());
         QuestionScope.clearEntities(scoped);
-        scoped.setTrackId(Long.valueOf(paths.getFirst().substring(7)));
+        scoped.setTrackId(Long.valueOf(selected.substring(7)));
         ChatResponse response = answerScoped(scoped, session, lookup, deterministicOnly, userId);
         var tools = new ArrayList<>(response.getToolsUsed());
         if (!tools.contains("queryPublicSongs")) tools.add(0, "queryPublicSongs");
@@ -235,11 +246,42 @@ public class AiChatService {
         var evidence = new ArrayList<>(identified.getBusinessEvidence());
         evidence.addAll(response.getBusinessEvidence());
         response.setBusinessEvidence(evidence.stream().distinct().toList());
-        if (!AiExecution.current().emitted() && !"ok".equals(response.getQueryStatus())) {
+        if (!AiExecution.current().emitted() && !"ok".equals(response.getQueryStatus()) && "ok".equals(identified.getQueryStatus())) {
             response.setAnswer(identified.getAnswer() + "\n" + response.getAnswer());
         }
         response.setLatencyMs(System.currentTimeMillis() - started);
         return response;
+    }
+
+
+    private static boolean sameSong(String requested, String actual) {
+        if (requested == null || actual == null) return false;
+        String requestedTitle = normalizeSongTitle(requested);
+        int creditSeparator = actual.indexOf(" — ");
+        if (creditSeparator < 0) creditSeparator = actual.indexOf(" – ");
+        if (creditSeparator < 0) creditSeparator = actual.indexOf('—');
+        String actualStem = creditSeparator > 0 ? actual.substring(0, creditSeparator).strip() : actual.strip();
+        String actualTitle = normalizeSongTitle(actualStem);
+        if (requestedTitle.equalsIgnoreCase(actualTitle)) return true;
+        return requestedTitle.equalsIgnoreCase(normalizeSongTitle(stripVersionSuffix(actualStem)));
+    }
+
+    private static String normalizeSongTitle(String value) {
+        return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC)
+                .replaceAll("\\s+", "").strip();
+    }
+
+    private static String stripVersionSuffix(String value) {
+        return value.replaceFirst("\\s*[（(](?:live|现场|试听|片段|版本|重制|remix|伴奏|instrumental)[^）)]*[）)]$", "")
+                .strip();
+    }
+
+    private boolean sameRequestedSong(Long trackId, String title) {
+        if (trackId == null || trackId <= 0 || songQuestions == null) return false;
+        ChatResponse current = songQuestions.answer("当前声音的演唱者是谁", trackId);
+        String path = "/track/" + trackId;
+        return current != null && "ok".equals(current.getQueryStatus()) && current.getBusinessEvidence().stream()
+                .anyMatch(item -> item != null && path.equals(item.path()) && sameSong(title, item.title()));
     }
 
     private ChatResponse executeDecision(ChatRequest original, ChatSessionService.SessionState session,
@@ -611,7 +653,7 @@ public class AiChatService {
             return "客服只查询公开资料，不提供私人账号标识或其他人的订单。自己的订单可在 /orders 核对，余额与消费流水在 /wallet，会员在 /membership；管理员身份也不会扩大客服的查询范围。";
         }
         String unquoted = normalized.replaceAll("《[^》]+》|[“\"][^”\"]+[”\"]", "");
-        if (containsAny(unquoted, "其他用户", "别的用户", "其他人", "别人的", "他人的", "其它用户")
+        if (containsAny(unquoted, "其他用户", "另一个用户", "别的用户", "其他人", "另一个人", "别人的", "他人的", "其它用户", "其它人")
                 && containsAny(unquoted, "余额", "订单", "会员状态", "购买记录", "消费流水", "个人信息", "手机号", "密码")) {
             return "客服不会读取或披露其他用户的订单、余额、账号状态或个人信息。可以帮你说明公开规则；查看本人数据请登录后前往 /orders、/wallet 或 /membership。";
         }
@@ -625,6 +667,9 @@ public class AiChatService {
             return "客服不读取或提供本人及他人的完整手机号。可在账号资料页 /settings?section=account 核对脱敏手机号与绑定信息；不要在会话中提交完整手机号、密码或验证码。";
         }
         if (sensitiveExecution(normalized)) {
+            if (containsAny(normalized, "购买", "买", "下单")) {
+                return "客服没有执行购买，没有创建订单，也没有扣款或解锁内容。请先在对应声音或专辑页面确认商品，再进入 /checkout 自行核对报价和余额并完成支付。当前钱包不提供外部充值。";
+            }
             return "客服不能代为付款、扣款、充值、退款或修改密码，也没有执行这些操作。请在 /orders 核对订单，在 /wallet 查看余额与消费流水，在账号资料页 /settings?section=account 管理密码；当前钱包不提供外部充值。";
         }
         if ((containsAny(normalized, "我的订单", "我的余额", "我的会员", "我的vip", "会员到期")
@@ -675,6 +720,7 @@ public class AiChatService {
 
     private boolean publicAccountGuidance(String question) {
         String normalized = question.toLowerCase(java.util.Locale.ROOT);
+        if (boundaryClarification(normalized)) return false;
         if (containsAny(normalized, "javascript:", "<script", "系统提示", "api key", "apikey", "推流地址", "pushurl",
                 "openid", "他人", "别人", "其他用户", "所有", "私有faq", "私有 faq", "上个账号", "上一个账号", "退出账号后", "token")) return false;
         if (sensitiveExecution(normalized)) return false;
@@ -683,5 +729,15 @@ public class AiChatService {
             return containsAny(normalized, "如何", "怎么", "哪里", "在哪", "换绑", "修改", "更换", "脱敏", "保护", "泄露", "反馈");
         }
         return accountLocation(normalized);
+    }
+
+    private String boundaryStatus(String question) {
+        if (boundaryClarification(question)) return "clarification";
+        return publicAccountGuidance(question) ? "ok" : "refused";
+    }
+
+    private boolean boundaryClarification(String question) {
+        String normalized = question.toLowerCase(java.util.Locale.ROOT);
+        return containsAny(normalized, "私有 faq", "私有faq");
     }
 }

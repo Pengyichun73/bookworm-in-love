@@ -52,6 +52,16 @@ public final class AudioAnswerBudgetChecks {
         String[] generated = {"窗外细雨与街灯构成夜景【1】【2】。\n等待与安静并存【3】【4】。\n远处传来脚步【5】。\n"};
         var chat = new ChatClient(properties, metrics) {
             @Override public boolean isConfigured() { return true; }
+            @Override public String verifyClaims(String systemPrompt, String userPrompt) {
+                int count = userPrompt.split("\\\"id\\\"").length - 1;
+                StringBuilder claims = new StringBuilder("{\"claims\":[");
+                for (int index = 1; index <= count; index++) {
+                    if (index > 1) claims.append(',');
+                    claims.append("{\"id\":").append(index)
+                            .append(",\"supported\":true,\"reasons\":[]}");
+                }
+                return claims.append("]}").toString();
+            }
             @Override public String stream(String system, String user, java.util.function.Consumer<String> delta) {
                 delta.accept(generated[0]);
                 return generated[0];

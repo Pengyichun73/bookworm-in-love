@@ -27,6 +27,7 @@ public class QdrantClient {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private volatile boolean collectionReady;
     private volatile QdrantClient localClient;
+    private volatile QdrantClient localSpaceClient;
 
     public QdrantClient(AiProperties properties) {
         this.properties = properties;
@@ -90,8 +91,50 @@ public class QdrantClient {
     }
 
     public void deleteRevision(long revision) {
-        delete(Map.of("must", List.of(match("pipeline", PIPELINE), match("revisionId", revision))));
-        if (isLocalAvailable()) local().deleteRevision(revision);
+        Map<String, Object> filter = Map.of("must", List.of(match("pipeline", PIPELINE), match("revisionId", revision)));
+        deleteIfPresent(filter);
+        if (countIfPresent(revision) != 0) throw DependencyFailure.temporary("qdrant_revision_remaining");
+        QdrantClient localSpace = distinctLocalSpace();
+        if (localSpace != null) {
+            localSpace.deleteIfPresent(filter);
+            if (localSpace.countIfPresent(revision) != 0) throw DependencyFailure.temporary("qdrant_revision_remaining");
+        }
+    }
+
+    private QdrantClient distinctLocalSpace() {
+        var embedding = properties.getEmbedding();
+        var qdrant = properties.getQdrant();
+        if (embedding == null || qdrant == null || qdrant.getBaseUrl() == null || qdrant.getBaseUrl().isBlank()) return null;
+        String localCollection = embedding.getLocalCollection();
+        if (localCollection == null || localCollection.isBlank() || localCollection.equals(qdrant.getCollection())) return null;
+        if (localSpaceClient == null) {
+            AiProperties localProperties = new AiProperties();
+            var target = localProperties.getQdrant();
+            target.setBaseUrl(qdrant.getBaseUrl());
+            target.setApiKey(qdrant.getApiKey());
+            target.setTimeoutSeconds(qdrant.getTimeoutSeconds());
+            target.setVectorSize(embedding.getDimensions() == null ? qdrant.getVectorSize() : embedding.getDimensions());
+            target.setCollection(localCollection);
+            localProperties.getEmbedding().setLocalCollection(localCollection);
+            localSpaceClient = new QdrantClient(localProperties);
+        }
+        return localSpaceClient;
+    }
+
+    private void deleteIfPresent(Map<String, Object> filter) {
+        if (!collectionExists()) return;
+        delete(filter);
+    }
+
+    private long countIfPresent(long revision) {
+        return collectionExists() ? countRevision(revision) : 0;
+    }
+
+    private boolean collectionExists() {
+        HttpResponse<String> response = send("GET", "", null);
+        if (response.statusCode() == 404) return false;
+        checked(response);
+        return true;
     }
 
     public long countRevision(long revision) {

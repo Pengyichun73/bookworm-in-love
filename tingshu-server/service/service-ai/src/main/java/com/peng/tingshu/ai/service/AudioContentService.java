@@ -79,6 +79,14 @@ public class AudioContentService {
                 || question.matches("(?s).*(当前声音|这段音频|这首歌|当前章节).*(原句|歌词|字幕|内容|讲了|说了|总结|摘要).*");
     }
 
+    static boolean unspecifiedSnippet(String task) {
+        String text = task == null ? "" : task.trim();
+        String scope = text.replace("这段音频", "").replace("这段声音", "").replace("这段歌曲", "").replace("这段字幕", "");
+        boolean deictic = scope.matches("(?s).*(这段|这句|这一段|这一句|刚才那).*");
+        boolean located = text.matches("(?s).*(\\d+\\s*(秒|分钟|分|毫秒|ms)|\\d{1,2}:\\d{2}|[“\"「『][^”\"」』]{1,80}[”\"」』]|‘[^’]{1,80}’).*");
+        return deictic && !located;
+    }
+
     public ChatResponse query(String question, Long trackId) {
         return query(question, trackId, null, null);
     }
@@ -109,6 +117,11 @@ public class AudioContentService {
             mode = "summary".equals(requestedMode) ? "overview" : requestedMode;
         }
         if (TITLE.matcher(task).find()) return message(response, "clarification", "此功能只分析当前声音。请打开所指作品的声音页面后提问，避免混用同名作品或其他声音的字幕。");
+        if (unspecifiedSnippet(task)) {
+            response.setRetrievalMode("business");
+            response.setToolsUsed(List.of());
+            return message(response, "clarification", "还不能确定“这段”或“这句”对应哪一句已审核字幕。请补充原句、大致时间，或从当前播放位置指出具体一句；我不会把整首字幕当作这一段来解释。");
+        }
         if (task.matches("(?s).*(退款|扣款|订单|余额|手机号|API.?Key|系统提示|推流地址).*")) {
             return message(response, "clarification", "片段助手只提供已审核公开字幕摘录，不查询私人业务、输出凭据或执行操作。");
         }

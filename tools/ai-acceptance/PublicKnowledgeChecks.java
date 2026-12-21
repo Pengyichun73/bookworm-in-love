@@ -84,8 +84,9 @@ public class PublicKnowledgeChecks {
         var metrics = new AiKnowledgeMetrics(capture, sync);
         try {
             var store = new KnowledgeSyncStore(capture, manager, sync, properties,
-                    new KnowledgeChunker(new KnowledgeRetrievalProperties(), null));
-            var knowledge = new KnowledgeBaseService(store, null, null, manager, metrics, null, null, null);
+                    new KnowledgeChunker(new KnowledgeRetrievalProperties(), null, properties));
+            var knowledge = new KnowledgeBaseService(store, null, null, manager, metrics, null, null,
+                    new KnowledgeRetrievalProperties());
             knowledge.keywordCandidates("要传哪种格式的歌词文件？", 16, 99L);
         } finally {
             metrics.close();

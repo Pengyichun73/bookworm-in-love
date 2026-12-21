@@ -18,6 +18,11 @@ import java.util.List;
 @Component
 public class AlbumInfoDegradeFeignClient implements AlbumInfoFeignClient {
     @Override
+    public Result<List<Long>> creatorSearchAlbumIds(long userId, long afterId, int limit) {
+        return Result.fail();
+    }
+
+    @Override
     public Result<List<com.peng.tingshu.vo.album.PublicSongMatch>> songs(String mode, String term, long trackId) {
         return Result.fail();
     }
