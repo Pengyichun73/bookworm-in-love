@@ -66,6 +66,10 @@ public class MqConst {
     public static final String QUEUE_USER_PAY_RECORD  = "tingshu.user.pay.record";
     public static final String QUEUE_USER_REGISTER  = "tingshu.user.register";
     public static final String QUEUE_USER_VIP_EXPIRE_STATUS = "tingshu.user.vip.expire.status";
+    public static final String ROUTING_CREATOR_SEARCH_UPDATE = "tingshu.user.creator.search.update";
+    public static final String ROUTING_CREATOR_SEARCH_ELIGIBILITY = "tingshu.user.creator.search.eligibility";
+    public static final String QUEUE_CREATOR_SEARCH_UPDATE = "tingshu.user.creator.search.update";
+    public static final String QUEUE_SEARCH_FAILURE = "tingshu.search.failure";
 
     /**
      * 热门关键字
