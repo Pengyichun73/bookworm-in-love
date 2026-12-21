@@ -108,9 +108,19 @@ const manualBoundary = ref('');
 const pageKind = computed(() => /^\/(album|track|creator)\/[1-9]\d*$/.exec(route.path)?.[1] || (route.path === '/ranking' ? 'ranking' : ''));
 const playingId = computed(() => !player.album?.demo && Number.isSafeInteger(Number(player.chapter?.id)) && Number(player.chapter?.id) > 0 ? Number(player.chapter!.id) : null);
 const subject = ref<'page' | 'playing' | 'none'>('none');
-function defaultSubject() { subject.value = pageKind.value ? 'page' : playingId.value ? 'playing' : 'none'; }
+const subjectTouched = ref(false);
+function defaultSubject() {
+  subjectTouched.value = false;
+  subject.value = pageKind.value ? 'page' : playingId.value ? 'playing' : 'none';
+}
 watch(() => route.path, defaultSubject, { immediate: true, flush: 'sync' });
-watch(playingId, id => { if (!id && subject.value === 'playing') defaultSubject(); });
+watch(playingId, id => {
+  if (!id && subject.value === 'playing') {
+    defaultSubject();
+    return;
+  }
+  if (id && !pageKind.value && !subjectTouched.value && subject.value === 'none') subject.value = 'playing';
+});
 const pageLabel = computed(() => supportPage.value?.value?.path === route.path ? supportPage.value.value.title : String(route.meta.title || '当前页面'));
 const analysisTrack = computed(() => subject.value === 'playing' ? playingId.value : subject.value === 'page' && pageKind.value === 'track' ? Number(route.params.id) : null);
 const analysisPosition = computed(() => analysisTrack.value === Number(player.chapter?.id) && !player.album?.demo
@@ -119,7 +129,7 @@ const analysisNotice = ref('');
 const contentToolsOpen = ref(false);
 const prompts = ['当前排行榜第一个的专辑是什么', '有哪些热门创作者', '最近新增的专辑有哪些', '字幕如何上传'];
 const dimensions = ['playStatNum', 'hotScore', 'subscribeStatNum', 'buyStatNum', 'commentStatNum'];
-const statusLabel = { ok: '已取得公开资料', empty: '当前无匹配结果', unavailable: '数据暂不可用', clarification: '需要补充信息' };
+const statusLabel = { ok: '已取得公开资料', empty: '当前无匹配结果', unavailable: '数据暂不可用', clarification: '需要补充信息', refused: '已说明访问边界' };
 
 function scrollToBottom() { void nextTick(() => { if (listEl.value) listEl.value.scrollTo({ top: listEl.value.scrollHeight, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }); }
 function anchorTurn(turnId?: number) {
@@ -453,7 +463,7 @@ async function copyAnswer(message: Message) {
       </div>
       <button v-if="currentSending && !followAnswers" type="button" class="ai-latest" @click="scrollToBottom">正在生成 · 查看最新<AppIcon name="ArrowRight" :size="14" /></button>
       <form class="ai-composer" @submit.prevent="sendInput()">
-        <label class="ai-subject">本次提问对象<select v-model="subject"><option v-if="pageKind" value="page">当前页面 · {{ pageLabel }}</option><option v-if="playingId" value="playing">播放器 · {{ player.chapter?.title }}</option><option value="none">通用问题</option></select></label>
+        <label class="ai-subject">本次提问对象<select v-model="subject" @change="subjectTouched = true"><option v-if="pageKind" value="page">当前页面 · {{ pageLabel }}</option><option v-if="playingId" value="playing">播放器 · {{ player.chapter?.title }}</option><option value="none">通用问题</option></select></label>
         <details v-if="analysisTrack" :open="contentToolsOpen" class="ai-content-tools" @toggle="contentToolsOpen = ($event.target as HTMLDetailsElement).open"><summary>当前声音内容助手</summary><p>仅使用公开免费、已审核且音频版本匹配的字幕。语义摘要与亮点依据实际原文生成并附时间引用；模型不可用时明确降级，不伪造分析。展开时发送也使用下方范围，收起后恢复普通问答。</p><label>字幕范围<select v-model="contentRange" :disabled="sending"><option value="heard">限定结束时间，避免后续正文</option><option value="all">允许使用全部有效字幕</option></select></label><label v-if="contentRange === 'heard'">结束时间上限（秒）<input v-model="manualBoundary" :disabled="sending" type="text" inputmode="decimal" :placeholder="analysisPosition === null ? '请手动填写；不会自动扩大范围' : `留空使用当前进度 ${analysisPosition} 秒`" /></label><small v-if="contentRange === 'heard'">只使用在上限前完整结束的句子，跨越边界的句子会排除。手填时间是本次范围，不代表已验证收听进度。概览和亮点会按需调用模型，缓存与预算由后端控制。</small><div><button type="button" :disabled="sending" @click="submitContent('overview')">章节摘要</button><button type="button" :disabled="sending" @click="submitContent('highlights')">主题亮点</button><button type="button" :disabled="sending || !input.trim()" @click="submitContent('question')">问当前声音</button></div><p v-if="analysisNotice" role="status">{{ analysisNotice }}</p></details>
         <p v-if="sending && !currentSending" class="ai-context">另一个会话正在生成，你可以继续查看历史。</p>
         <div class="ai-input"><textarea ref="inputEl" v-model="input" rows="2" maxlength="500" placeholder="问问榜首是谁，或了解一张专辑…" aria-label="输入客服问题" :disabled="sending || scope === 'restoring'" @keydown="onKeydown" /><button v-if="sending" class="ai-stop" type="button" aria-label="停止生成" title="停止生成，保留已输出内容" @click="cancelPending"><span aria-hidden="true"></span></button><button v-else class="ai-send" type="submit" :disabled="!input.trim() || historyLoading || scope === 'restoring'" aria-label="发送问题"><AppIcon name="ArrowUpRight" :size="18" /></button></div>
@@ -477,7 +487,7 @@ async function copyAnswer(message: Message) {
 .ai-welcome{padding:10px 4px}.ai-welcome .eyebrow{font-size:10px;color:var(--primary)}.ai-welcome h2{font-size:25px;line-height:1.5;font-weight:600;margin:12px 0}.ai-welcome>p{font-size:12px;line-height:1.9;color:var(--muted);max-width:320px}
 .ai-prompts{display:grid;gap:8px;margin-top:22px}.ai-prompts button{display:flex;justify-content:space-between;align-items:center;text-align:left;gap:10px;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--raised);color:var(--text);font-size:12px}.ai-prompts button:hover{border-color:var(--primary)}
 .ai-message{min-width:0;max-width:100%;flex-shrink:0}.ai-role{display:block;font-size:10px;color:var(--muted);margin-bottom:7px}.ai-message.user{align-self:flex-end;max-width:90%;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:14px 14px 3px 14px;padding:11px 14px}.ai-message.user .ai-role{color:var(--primary)}
-.ai-status{display:inline-block;margin-top:10px;font-size:12px;background:var(--accent-soft);color:var(--primary);padding:3px 9px;border-radius:999px}.ai-status.unavailable{color:var(--warning);background:var(--surface-elevated)}
+.ai-status{display:inline-block;margin-top:10px;font-size:12px;background:var(--accent-soft);color:var(--primary);padding:3px 9px;border-radius:999px}.ai-status.unavailable,.ai-status.refused{color:var(--warning);background:var(--surface-elevated)}
 .ai-cancel{font-size:11px;color:var(--primary);margin-bottom:9px;padding:5px 0}.ai-notice{color:var(--muted);font-size:10px;margin-top:8px;line-height:1.8}
 .ai-content-tools{font-size:11px;color:var(--muted);margin:0 0 12px;max-height:210px;overflow:auto}.ai-content-tools summary{cursor:pointer;color:var(--text)}.ai-content-tools p,.ai-content-tools small{font-size:10px;line-height:1.8;display:block;margin-top:8px}.ai-content-tools label{display:block;font-size:10px;margin-top:9px}.ai-content-tools select,.ai-content-tools input{display:block;width:100%;margin-top:5px;padding:7px;border:1px solid var(--line);border-radius:7px;background:var(--input-bg);color:var(--text);font:inherit;font-size:11px;box-sizing:border-box}.ai-content-tools>div{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.ai-content-tools button{font-size:10px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;color:var(--primary)}.ai-content-tools button:disabled{opacity:.5}.ai-content-tools :is(input,select,summary):focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
 .ai-composer{padding:12px 16px;border-top:1px solid var(--line);flex-shrink:0}.ai-context{display:block;color:var(--muted);font-size:10px;margin-bottom:9px}.ai-input{display:flex;align-items:flex-end;gap:8px;border:1px solid var(--line);border-radius:12px;background:var(--input-bg);padding:10px}.ai-input:focus-within{border-color:var(--focus-ring);outline:2px solid var(--focus-ring);outline-offset:3px}.ai-input textarea{resize:none;flex:1;min-width:0;max-height:100px;background:transparent;border:0;outline:none;color:var(--text);font:inherit;font-size:12px;line-height:1.8}.ai-send{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--primary);color:var(--on-primary);flex-shrink:0}.ai-send:disabled{opacity:.45;cursor:default}.ai-input-meta{display:flex;justify-content:space-between;font-size:9px;color:var(--muted);margin-top:8px}.ai-panel button:focus-visible,.ai-panel a:focus-visible,.ai-fab:focus-visible,.ai-details summary:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
