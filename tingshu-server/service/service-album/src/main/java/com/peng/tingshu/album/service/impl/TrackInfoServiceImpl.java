@@ -45,6 +45,8 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 	private com.peng.tingshu.album.service.CoverCacheInvalidation coverCache;
 	@Autowired
 	private com.peng.tingshu.album.service.ContentVisualService visuals;
+	@Autowired(required = false)
+	private com.peng.tingshu.common.rabbit.service.SearchIndexNotifications searchNotifications;
 
 
 	@Autowired
@@ -123,6 +125,10 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		int i = albumInfoMapper.updateById(albumInfo);
 		log.info("更新对应专辑：{}", i > 0 ? "success" : "fail");
 		coverCache.track(trackInfo.getId());
+		if (searchNotifications != null) {
+			searchNotifications.albumChanged(albumId);
+			searchNotifications.creatorEligibilityChanged(parentAlbum.getUserId());
+		}
 		return trackInfo.getId();
 	}
 
@@ -180,6 +186,11 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		}
 		trackInfoMapper.update(null, visualUpdate);
 		coverCache.track(trackId);
+		if (searchNotifications != null) {
+			searchNotifications.albumChanged(trackInfo.getAlbumId());
+			AlbumInfo ownerAlbum = albumInfoMapper.selectById(trackInfo.getAlbumId());
+			if (ownerAlbum != null) searchNotifications.creatorEligibilityChanged(ownerAlbum.getUserId());
+		}
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -224,6 +235,10 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 		// 2.删除声音基本数据
 		i = trackInfoMapper.deleteById(trackId);
 		coverCache.track(trackId);
+		if (searchNotifications != null) {
+			searchNotifications.albumChanged(albumId);
+			searchNotifications.creatorEligibilityChanged(albumInfo.getUserId());
+		}
 		log.info("删除声音基本数据：{}", i > 0 ? "success" : "fail");
 
 		// 3.删除声音的统计数据

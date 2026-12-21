@@ -24,6 +24,16 @@ public class ContentPermissionService {
         requireOwnerOrAdmin(Long.valueOf(owner));
     }
 
+    public void requireContentAdmin() {
+        Long userId = AuthContextHolder.getUserId();
+        if (userId == null) throw new GuiguException(208, "请先登录");
+        Result<Boolean> result = userInfoFeignClient.isContentAdmin(userId);
+        if (result == null || !Integer.valueOf(200).equals(result.getCode())) {
+            throw new GuiguException(503, "权限校验服务暂不可用");
+        }
+        if (!Boolean.TRUE.equals(result.getData())) throw new GuiguException(403, "需要超级管理员权限");
+    }
+
     public void requireOwnerOrAdmin(Long ownerId) {
         Long userId = AuthContextHolder.getUserId();
         if (userId == null) {

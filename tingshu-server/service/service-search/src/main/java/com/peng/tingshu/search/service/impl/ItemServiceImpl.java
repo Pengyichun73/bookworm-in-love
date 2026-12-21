@@ -81,6 +81,11 @@ public class ItemServiceImpl implements ItemService {
     @Autowired
     private RBloomFilter<Long> bloomFilter;
 
+    @org.springframework.beans.factory.annotation.Value("${app.search.suggest-read-index:suggestinfo_read}")
+    private String suggestIndexName;
+    @org.springframework.beans.factory.annotation.Value("${app.search.exclude-labeled-demo:true}")
+    private boolean excludeLabeledDemo;
+
     // 定义一个本地Map缓存
     Map<Long, Map<String, Object>> localCache = new HashMap<>();
     // 创建线程池
@@ -209,18 +214,22 @@ public class ItemServiceImpl implements ItemService {
         suggestIndex.setKeywordSequence(new Completion(new String[]{PinYinUtils.getFirstLetter(albumInfoIndex.getAlbumTitle())})); // wxhcyy
         suggestIndexRepository.save(suggestIndex);
         indexTracks(albumInfoIndex);
+        refreshCreatorSuggestion(albumTask.join().getUserId());
     }
 
     private void indexTracks(AlbumInfoIndex albumInfoIndex) {
         Result<List<TrackListVo>> trackResult = albumInfoFeignClient.getTrackListByAlbumId(albumInfoIndex.getId());
-        if (trackResult == null || !Integer.valueOf(200).equals(trackResult.getCode()) || CollectionUtils.isEmpty(trackResult.getData())) return;
+        if (trackResult == null || !Integer.valueOf(200).equals(trackResult.getCode()) || trackResult.getData() == null) {
+            throw new GuiguException(503, "声音目录暂不可用，保留现有搜索建议等待重试");
+        }
+        List<Long> visibleTrackIds = new ArrayList<>();
         for (TrackListVo track : trackResult.getData()) {
-            if (!Objects.equals(track.getAlbumId(), albumInfoIndex.getId())) {
-                log.warn("跳过专辑归属不符的声音建议，albumId={}，trackId={}，actualAlbumId={}",
-                        albumInfoIndex.getId(), track.getTrackId(), track.getAlbumId());
-                continue;
+            if (track == null || track.getTrackId() == null || track.getTrackId() <= 0
+                    || !Objects.equals(track.getAlbumId(), albumInfoIndex.getId())) {
+                throw new GuiguException(503, "声音目录归属不一致，停止清理搜索建议");
             }
             if (!"1".equals(track.getIsOpen()) || !"0501".equals(track.getStatus())) continue;
+            visibleTrackIds.add(track.getTrackId());
             SuggestIndex trackSuggest = new SuggestIndex();
             trackSuggest.setId("track-" + track.getTrackId());
             trackSuggest.setType("track");
@@ -235,12 +244,65 @@ public class ItemServiceImpl implements ItemService {
             trackSuggest.setKeywordSequence(new Completion(new String[]{PinYinUtils.getFirstLetter(track.getTrackTitle())}));
             suggestIndexRepository.save(trackSuggest);
         }
-        com.peng.tingshu.vo.user.CreatorPageVo creatorPage = userInfoFeignClient.creators(albumInfoIndex.getAnnouncerName()).getData();
-        if (creatorPage != null && !CollectionUtils.isEmpty(creatorPage.records())) {
-            creatorPage.records().stream()
-                    .filter(item -> java.util.Objects.equals(item.nickname(), albumInfoIndex.getAnnouncerName()))
-                    .findFirst()
-                    .ifPresent(this::saveCreatorSuggestion);
+        removeStaleTrackSuggestions(albumInfoIndex.getId(), visibleTrackIds);
+        Result<List<TrackListVo>> latest = albumInfoFeignClient.getTrackListByAlbumId(albumInfoIndex.getId());
+        if (latest == null || !Integer.valueOf(200).equals(latest.getCode()) || latest.getData() == null
+                || !trackSyncSnapshot(trackResult.getData(), albumInfoIndex.getId())
+                .equals(trackSyncSnapshot(latest.getData(), albumInfoIndex.getId()))) {
+            throw new GuiguException(503, "声音目录在同步期间变化，请重新同步");
+        }
+    }
+
+    private Set<String> trackSyncSnapshot(List<TrackListVo> tracks, Long albumId) {
+        if (tracks == null) {
+            throw new GuiguException(503, "声音目录暂不可用，保留现有搜索建议等待重试");
+        }
+        Set<String> snapshot = new TreeSet<>();
+        for (TrackListVo track : tracks) {
+            if (track == null || track.getTrackId() == null || track.getTrackId() <= 0
+                    || !Objects.equals(track.getAlbumId(), albumId)) {
+                throw new GuiguException(503, "声音目录归属不一致，停止清理搜索建议");
+            }
+            snapshot.add(String.join("\u0000",
+                    String.valueOf(track.getTrackId()),
+                    String.valueOf(track.getAlbumId()),
+                    Objects.toString(track.getTrackTitle(), ""),
+                    Objects.toString(track.getCoverUrl(), ""),
+                    Objects.toString(track.getStatus(), ""),
+                    Objects.toString(track.getIsOpen(), "")));
+        }
+        return snapshot;
+    }
+
+    @Override
+    public void refreshCreatorSuggestion(Long userId) {
+        if (userId == null || userId <= 0) throw new GuiguException(503, "创作者归属信息缺失");
+        Result<com.peng.tingshu.vo.user.PublicCreatorVo> result = userInfoFeignClient.creator(userId);
+        if (result != null && Integer.valueOf(404).equals(result.getCode())) {
+            suggestIndexRepository.deleteById("creator-" + userId);
+            return;
+        }
+        if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null
+                || !Objects.equals(result.getData().id(), userId)) {
+            throw new GuiguException(503, "创作者公开资料暂不可用");
+        }
+        saveCreatorSuggestion(result.getData());
+    }
+
+    @SneakyThrows
+    private void removeStaleTrackSuggestions(Long albumId, List<Long> visibleTrackIds) {
+        var query = new co.elastic.clients.elasticsearch._types.query_dsl.BoolQuery.Builder()
+                .filter(filter -> filter.term(term -> term.field("type").value("track")))
+                .filter(filter -> filter.term(term -> term.field("albumId").value(albumId)));
+        if (!visibleTrackIds.isEmpty()) {
+            query.mustNot(filter -> filter.terms(terms -> terms.field("refId")
+                    .terms(values -> values.value(visibleTrackIds.stream()
+                            .map(co.elastic.clients.elasticsearch._types.FieldValue::of).toList()))));
+        }
+        var result = elasticsearchClient.deleteByQuery(request -> request.index(suggestIndexName)
+                .query(query.build()._toQuery()).refresh(true));
+        if (Boolean.TRUE.equals(result.timedOut()) || !result.failures().isEmpty() || result.versionConflicts() > 0) {
+            throw new GuiguException(503, "旧声音建议清理未完成，请重试");
         }
     }
 
@@ -272,13 +334,7 @@ public class ItemServiceImpl implements ItemService {
         try {
             albumInfoIndexRepository.deleteById(albumId);
             suggestIndexRepository.deleteById(albumId.toString());
-            Result<List<TrackListVo>> tracks = albumInfoFeignClient.getTrackListByAlbumId(albumId);
-            if (tracks != null && !CollectionUtils.isEmpty(tracks.getData())) {
-                tracks.getData().stream()
-                        .filter(t -> Objects.equals(t.getAlbumId(), albumId))
-                        .map(TrackListVo::getTrackId).filter(Objects::nonNull)
-                        .map(id -> "track-" + id).forEach(suggestIndexRepository::deleteById);
-            }
+            removeStaleTrackSuggestions(albumId, List.of());
             redisTemplate.delete(RedisConstant.ALBUM_INFO_PREFIX + albumId);
             log.info("专辑下架成功");
         } catch (Exception e) {
@@ -594,7 +650,9 @@ public class ItemServiceImpl implements ItemService {
                     }
                     Map<Long, String> publicTitles = snapshots.getData().stream().filter(com.peng.tingshu.vo.album.KnowledgeSourceSnapshot::eligible)
                             .collect(Collectors.toMap(com.peng.tingshu.vo.album.KnowledgeSourceSnapshot::id, com.peng.tingshu.vo.album.KnowledgeSourceSnapshot::title));
-                    candidates.stream().filter(album -> publicTitles.containsKey(album.getId())).limit(10 - result.size()).forEach(album -> {
+                    candidates.stream().filter(album -> publicTitles.containsKey(album.getId()))
+                            .filter(album -> !excludeLabeledDemo || !publicTitles.get(album.getId()).startsWith("演示·"))
+                            .limit(10 - result.size()).forEach(album -> {
                         AlbumInfoIndexVo entry = new AlbumInfoIndexVo();
                         BeanUtils.copyProperties(album, entry);
                         entry.setAlbumTitle(publicTitles.get(album.getId()));

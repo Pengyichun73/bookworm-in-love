@@ -39,6 +39,7 @@ public class KnowledgeOutbox {
         this.transactions = new TransactionTemplate(manager);
         this.publisher = new RabbitTemplate(connections);
         this.publisher.setMandatory(true);
+        this.publisher.setReturnsCallback(returned -> { });
         this.enabled = enabled;
     }
 

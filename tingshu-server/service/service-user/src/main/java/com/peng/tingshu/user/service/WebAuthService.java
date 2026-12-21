@@ -38,6 +38,9 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class WebAuthService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.peng.tingshu.common.rabbit.service.SearchIndexNotifications searchNotifications;
+
     private static final String LOGIN_FAIL_KEY_PREFIX = "auth:login:fail:";
     private static final String OAUTH_STATE_KEY_PREFIX = "auth:oauth:state:";
     private static final int MAX_LOGIN_FAILS = 5;
@@ -200,6 +203,7 @@ public class WebAuthService {
         if (!enabled) { logout(targetId, target.getWxOpenId()); }
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public AuthUserVo updateProfile(Long userId, String nickname, String avatarUrl, String intro,
                                     boolean heroSpecified, String heroBgUrl, String heroBgType) {
         UserInfo userInfo = userInfoMapper.selectById(userId);
@@ -252,6 +256,11 @@ public class WebAuthService {
                 .set(intro != null, UserInfo::getIntro, userInfo.getIntro())
                 .set(heroSpecified, UserInfo::getHeroBgUrl, heroBgUrl)
                 .set(heroSpecified, UserInfo::getHeroBgType, heroBgType));
+            if (nickname != null || avatarUrl != null || intro != null) {
+                if (searchNotifications != null) {
+                    searchNotifications.creatorChanged(userId);
+                }
+            }
         }
         return toAuthUserVo(userInfo);
     }

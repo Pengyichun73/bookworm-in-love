@@ -31,6 +31,9 @@ public class AlbumInfoApiController {
     @Autowired
     private ContentPermissionService contentPermissionService;
 
+    @Autowired(required = false)
+    private com.peng.tingshu.common.rabbit.service.SearchIndexNotifications searchNotifications;
+
     //http://localhost:8500/api/album/albumInfo/saveAlbumInfo
     @PostMapping("/saveAlbumInfo")
     @TingshuLogin
@@ -99,6 +102,20 @@ public class AlbumInfoApiController {
         Long userId = AuthContextHolder.getUserId();
         List<AlbumInfo> albumInfoVoList = albumInfoService.findUserAllAlbumList(userId);
         return Result.ok(albumInfoVoList);
+    }
+
+    @PostMapping("/searchOutbox/{id}/replay")
+    @TingshuLogin
+    @Operation(summary = "恢复一条已停止的搜索索引事件")
+    public Result replaySearchOutbox(@PathVariable long id) {
+        contentPermissionService.requireContentAdmin();
+        if (searchNotifications == null) {
+            throw new com.peng.tingshu.common.execption.GuiguException(503, "搜索索引恢复未启用");
+        }
+        if (searchNotifications.replayDead(id) != 1) {
+            throw new com.peng.tingshu.common.execption.GuiguException(404, "没有可恢复的失败索引事件");
+        }
+        return Result.ok();
     }
 }
 

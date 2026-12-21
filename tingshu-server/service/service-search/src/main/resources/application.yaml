@@ -33,6 +33,7 @@ spring:
 app:
   search:
     suggest-read-index: ${SEARCH_SUGGEST_READ_INDEX:suggestinfo_read}
+    exclude-labeled-demo: ${SEARCH_EXCLUDE_LABELED_DEMO:true}
   threadpool:
     corePoolSize: 100
     maxPoolSize: 150

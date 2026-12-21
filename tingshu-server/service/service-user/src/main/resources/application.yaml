@@ -2,6 +2,13 @@
 server:
   port: 8511 # user微服务端口
 
+search:
+  index-notifications:
+    enabled: ${SEARCH_INDEX_NOTIFICATIONS_ENABLED:true}
+  index-outbox:
+    enabled: ${SEARCH_INDEX_OUTBOX_ENABLED:false}
+    poll-ms: ${SEARCH_INDEX_OUTBOX_POLL_MS:3000}
+
 auth:
   oauth:
     frontend-callback-url: ${AUTH_FRONTEND_CALLBACK_URL:http://localhost:5173/auth/callback}
@@ -67,6 +74,9 @@ spring:
 
 creator:
   catalog-schema: ${CREATOR_CATALOG_SCHEMA:tingshu_album}
+
+recommendations:
+  exclude-labeled-demo: ${RECOMMENDATIONS_EXCLUDE_LABELED_DEMO:true}
 
 listening:
   statistics:
