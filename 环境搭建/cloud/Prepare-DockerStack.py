@@ -56,8 +56,10 @@ def main():
             feature_path = OUTPUT / 'features.json'
             if feature_path.is_file():
                 features = json.loads(feature_path.read_text(encoding='utf-8-sig'))
-                if isinstance(features.get('listening.statistics.enabled'), bool):
-                    config['listening.statistics.enabled'] = features['listening.statistics.enabled']
+                for flag in ('listening.statistics.enabled', 'study.enabled', 'study.statistics.enabled',
+                             'study.offline-sync.enabled'):
+                    if isinstance(features.get(flag), bool):
+                        config[flag] = features[flag]
         if name in {'service-album', 'service-user'}:
             feature_path = OUTPUT / 'features.json'
             if feature_path.is_file():

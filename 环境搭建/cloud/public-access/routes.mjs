@@ -1,4 +1,8 @@
 const routes = [
+  ['GET', '/api/user/study/(?:progress/[0-9]+|attempts|requests/[a-zA-Z0-9_-]+|reviews|statistics|overview)'],
+  ['PUT', '/api/user/study/(?:progress/[0-9]+|reviews)'],
+  ['POST', '/api/user/study/(?:attempts|sync)'],
+  ['DELETE', '/api/user/study/(?:reviews/[a-fA-F0-9]{24}|records)'],
   ['GET', '/api/user/certifications/(?:me|review|public/[0-9]+)'],
   ['POST', '/api/user/certifications/(?:me|review/[0-9]+)'],
   ['GET', '/api/user/creators(?:/[0-9]+(?:/(?:albums|tracks))?)?'],

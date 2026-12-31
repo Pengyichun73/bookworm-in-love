@@ -1,6 +1,7 @@
 import Service, { type RequestSession } from '../utils/request';
 
 export interface ListeningEvent {
+  study?: import('./study').Context;
   sessionId: string; sequence: number; type: 'start' | 'sample' | 'pause' | 'seek' | 'buffering' | 'end';
   trackId: number; albumId: number; elapsedMs: number; positionStartMs: number; positionEndMs: number;
   playbackRate: number; clientEndedAt: number;

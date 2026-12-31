@@ -85,6 +85,13 @@ listening:
     clock-skew-ms: ${LISTENING_CLOCK_SKEW_MS:5000}
     position-tolerance-ms: ${LISTENING_POSITION_TOLERANCE_MS:1500}
 
+study:
+  enabled: ${STUDY_ENABLED:false}
+  statistics:
+    enabled: ${STUDY_STATISTICS_ENABLED:false}
+  offline-sync:
+    enabled: ${STUDY_OFFLINE_SYNC_ENABLED:false}
+
 turnstile:
   secret: ${TURNSTILE_SECRET:}
   hostnames: ${TURNSTILE_HOSTNAMES:}

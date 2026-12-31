@@ -44,6 +44,39 @@ listen-api.takagihub.online {
             reverse_proxy 127.0.0.1:18581
         }
 
+        @studyRead {
+            method GET
+            path_regexp studyRead ^/api/(user/study/(progress/[0-9]+|attempts|requests/[a-zA-Z0-9_-]+|reviews|statistics|overview)|user/listening/statistics|album/(trackInfo/(detail|play)|transcripts/tracks)/[0-9]+)$
+        }
+        handle @studyRead {
+            header Cache-Control "private, no-store"
+            reverse_proxy 127.0.0.1:18500
+        }
+        @studyPut {
+            method PUT
+            path_regexp studyPut ^/api/user/study/(progress/[0-9]+|reviews)$
+        }
+        handle @studyPut {
+            header Cache-Control "private, no-store"
+            reverse_proxy 127.0.0.1:18500
+        }
+        @studyPost {
+            method POST
+            path /api/user/study/attempts /api/user/study/sync /api/user/listening/events
+        }
+        handle @studyPost {
+            header Cache-Control "private, no-store"
+            reverse_proxy 127.0.0.1:18500
+        }
+        @studyDelete {
+            method DELETE
+            path_regexp studyDelete ^/api/user/study/(reviews/[a-fA-F0-9]{24}|records)$
+        }
+        handle @studyDelete {
+            header Cache-Control "private, no-store"
+            reverse_proxy 127.0.0.1:18500
+        }
+
         @upload path /api/album/trackInfo/uploadTrack
         handle @upload {
             header Cache-Control no-store

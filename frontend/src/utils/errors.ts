@@ -3,7 +3,7 @@ import type { App } from 'vue';
 export class RequestError extends Error {
   readonly traceId?: string;
 
-  constructor(message: string, traceId?: string | null) {
+  constructor(message: string, traceId?: string | null, readonly code?: number, readonly detail?: unknown) {
     super(message);
     this.name = 'RequestError';
     this.traceId = traceId && /^[a-f0-9]{32}$/i.test(traceId) ? traceId.toLowerCase() : undefined;

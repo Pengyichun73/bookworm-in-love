@@ -4,6 +4,9 @@ import { useRouter } from 'vue-router';
 import AppIcon from './AppIcon.vue';
 import OverlayBackdrop from './OverlayBackdrop.vue';
 import PlayerSlider from './PlayerSlider.vue';
+import StudyLesson from './StudyLesson.vue';
+import { studyEnabled } from '../config';
+import { useStudySync } from '../stores/studySync';
 import { useStudyFocusStore, type AbGapSeconds, type AbLoopLimit, type StudyFocusTab } from '../stores/studyFocus';
 import { usePlayerStore } from '../stores/player';
 import { useBookmarksStore, bookmarkNoteLimit, type ListeningBookmark } from '../stores/bookmarks';
@@ -17,6 +20,8 @@ import { formatTime } from '../utils/storage';
 import type { BookmarkTitleLookup } from '../utils/bookmarkExport';
 
 const focus = useStudyFocusStore();
+// 登录后即可核对本机队列，无需重新打开练习抽屉。
+if (studyEnabled) useStudySync();
 const player = usePlayerStore();
 const bookmarks = useBookmarksStore();
 const library = useLibraryStore();
@@ -53,6 +58,7 @@ const tabs: { id: StudyFocusTab; label: string; icon: string }[] = [
   { id: 'ambient', label: '声景专注', icon: 'Waves' },
   { id: 'notes', label: '快速笔记', icon: 'FileText' },
 ];
+if (studyEnabled) tabs.unshift({ id: 'study', label: '逐句练习', icon: 'BookOpen' });
 
 // --- AB helpers ---
 const hasPlayableTrack = computed(() => Boolean(player.chapter && player.duration > 0 && !player.loading));
@@ -297,7 +303,7 @@ function exportMarkdown() {
             </button>
           </header>
 
-          <nav class="focus-tabs" role="tablist" aria-label="精听工具分区">
+          <nav class="focus-tabs" :class="{ 'with-study': studyEnabled }" role="tablist" aria-label="精听工具分区">
             <button
               v-for="tab in tabs"
               :key="tab.id"
@@ -315,7 +321,8 @@ function exportMarkdown() {
 
           <div ref="bodyEl" class="focus-body">
             <!-- TAB 1: AB Repeat -->
-            <section v-if="focus.activeTab === 'ab'" class="focus-section" aria-label="AB 区间复读">
+            <StudyLesson v-if="studyEnabled && focus.activeTab === 'study'" />
+            <section v-else-if="focus.activeTab === 'ab'" class="focus-section" aria-label="AB 区间复读">
               <div class="ab-readout">
                 <div class="ab-point" :class="{ 'is-set': focus.pointA !== null }">
                   <span>A 点</span>
@@ -536,6 +543,8 @@ function exportMarkdown() {
 .focus-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px 10px}
 .focus-header h2{font-size:18px;font-weight:750;margin-top:2px}
 .focus-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:0 16px 12px;border-bottom:1px solid var(--line)}
+.focus-tabs.with-study{grid-template-columns:repeat(2,minmax(0,1fr))}
+.focus-tabs.with-study button{min-height:42px}
 .focus-tabs button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:6px 8px;border-radius:var(--radius-pill);background:var(--surface-elevated);color:var(--muted);font-size:12px;font-weight:600;transition:background-color var(--dur-fast),color var(--dur-fast)}
 .focus-tabs button.active{background:var(--selected-bg);color:var(--selected-text)}
 .tab-dot{position:absolute;top:6px;right:8px;width:6px;height:6px;border-radius:50%;background:var(--primary)}

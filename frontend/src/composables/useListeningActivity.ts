@@ -3,7 +3,7 @@ import { listeningService, type ListeningEvent } from '../api/listening';
 import type { RequestSession } from '../utils/request';
 
 interface ActivityIdentity { userId: number; token: string; revision: number }
-interface ActivitySource { trackId: number; albumId: number; valid: boolean }
+interface ActivitySource { trackId: number; albumId: number; valid: boolean; study?: ListeningEvent['study'] }
 
 export function useListeningActivity(audio: HTMLAudioElement, identity: () => ActivityIdentity | null, source: () => ActivitySource) {
   const enabled = ref(false);
@@ -27,7 +27,7 @@ export function useListeningActivity(audio: HTMLAudioElement, identity: () => Ac
   function enqueue(type: ListeningEvent['type'], elapsed: number, start: number, end: number, rate: number) {
     if (!enabled.value || !matches() || !media) return;
     if (pending.length >= 200) { status.value = 'error'; return; }
-    pending.push({ sessionId, sequence: sequence++, type, trackId: media.trackId, albumId: media.albumId, elapsedMs: Math.max(0, Math.round(elapsed)), positionStartMs: Math.max(0, Math.round(start * 1000)), positionEndMs: Math.max(0, Math.round(end * 1000)), playbackRate: rate, clientEndedAt: Date.now() });
+    pending.push({ sessionId, sequence: sequence++, type, trackId: media.trackId, albumId: media.albumId, elapsedMs: Math.max(0, Math.round(elapsed)), positionStartMs: Math.max(0, Math.round(start * 1000)), positionEndMs: Math.max(0, Math.round(end * 1000)), playbackRate: rate, clientEndedAt: Date.now(), ...(media.study ? { study: media.study } : {}) });
     persist(); status.value = 'pending';
   }
   async function send(keepalive = false) {
@@ -53,6 +53,7 @@ export function useListeningActivity(audio: HTMLAudioElement, identity: () => Ac
     if (!enabled.value || !matches() || !next.valid || audio.paused || audio.seeking || audio.readyState < 3) return;
     if (!media || next.trackId !== media.trackId || next.albumId !== media.albumId) { sessionId = crypto.randomUUID(); sequence = 0; media = { ...next }; }
     if (baseline) return;
+    media.study = next.study;
     enqueue('start', 0, audio.currentTime, audio.currentTime, audio.playbackRate);
     baseline = { clock: performance.now(), position: audio.currentTime, rate: audio.playbackRate };
   }
@@ -101,5 +102,5 @@ export function useListeningActivity(audio: HTMLAudioElement, identity: () => Ac
     handlers.forEach(([name, handler]) => audio.removeEventListener(name, handler));
     document.removeEventListener('visibilitychange', hidden); window.removeEventListener('pagehide', leaving);
   });
-  return { enabled, status };
+  return { enabled, status, boundary };
 }

@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { albumsService, user } from '../api';
 import type { ProfileListen, ProfileOverview } from '../api/user/interfaces';
-import { isDemoMode } from '../config';
+import { isDemoMode, studyEnabled } from '../config';
+import StudyStatistics from '../components/StudyStatistics.vue';
 import { useAuthStore } from '../stores/auth';
 import { useLibraryStore } from '../stores/library';
 import { usePlayerStore } from '../stores/player';
@@ -139,6 +140,7 @@ onBeforeUnmount(() => { generation++; overviewController?.abort(); resumeControl
       <p v-if="overview?.unavailableSections.length" class="soft-note" role="status">部分云端记录暂不可用，未使用零值替代。<button class="text-link" @click="load">重试</button></p>
       <div class="personal-metrics" :aria-busy="loading"><RouterLink v-for="metric in metrics" :key="metric.key" :to="metric.to" @pointermove="statSpotlight"><span><AppIcon :name="metric.icon" :size="16" />{{ metric.title }}</span><strong>{{ metricValue(metric.key) }}</strong></RouterLink></div>
       <PersonalStatisticsScope :overview="overview" :loaded-at="loadedAt" :loading="loading" />
+      <StudyStatistics v-if="studyEnabled" />
       <p class="personal-storage-note">这里展示账号的云端收听记录。前往我的书架可管理跨设备收藏。</p>
       <p v-if="!overview && !loading" class="soft-note">尚未取得云端资料，不能判断收听记录或作品是否为空。</p>
       <div v-if="overview || loading" class="personal-columns">

@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { user } from '../api';
 import type { ProfileOverview } from '../api/user/interfaces';
 import { useAuthStore } from '../stores/auth';
-import { isDemoMode } from '../config';
+import { isDemoMode, studyStatistics } from '../config';
+import StudyStatistics from '../components/StudyStatistics.vue';
 import { formatTime } from '../utils/storage';
 import AppIcon from '../components/AppIcon.vue';
 import ContentSkeleton from '../components/ContentSkeleton.vue';
@@ -66,6 +67,7 @@ onBeforeUnmount(() => { generation++; controller?.abort(); });
       <ContentSkeleton v-if="loading" variant="rows" :count="5" label="正在读取账号记录快照" />
       <PersonalRecordChart v-else :overview="overview" />
       <ListeningActivityChart v-if="statistics?.enabled" :statistics="statistics" />
+      <StudyStatistics v-if="studyStatistics" report />
       <p v-if="statisticsError" class="soft-note" role="status">{{ statisticsError }}。上报统计未知，原账号记录仍独立展示。</p>
       <section class="report-recent" aria-labelledby="report-recent-title"><header><div><h2 id="report-recent-title">最近云端断点</h2><p>概览接口最多返回 12 条最近记录；时间是最后更新，不是首次收听或播放次数。按当前浏览器时区显示。</p></div><RouterLink to="/activity?tab=history" class="text-link">查看分页历史<AppIcon name="ArrowRight" :size="14" /></RouterLink></header>
         <ContentSkeleton v-if="loading" variant="rows" :count="3" label="正在读取最近云端断点" />

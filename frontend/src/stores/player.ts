@@ -8,6 +8,7 @@ import { readLocal, saveLocal } from '../utils/storage';
 import { useLibraryStore } from './library';
 import { useMediaSession } from '../composables/useMediaSession';
 import { usePlaybackChannel } from '../composables/usePlaybackChannel';
+import type { Context } from '../api/study';
 import { useAuthStore } from './auth';
 import type { RequestSession } from '../utils/request';
 import { chooseListeningPosition, useListeningProgressStore } from './listeningProgress';
@@ -94,6 +95,64 @@ export const usePlayerStore = defineStore('player', () => {
   let repeatBoundary: (() => boolean) | undefined;
   function setRepeatBoundary(handler?: () => boolean) { repeatBoundary = handler; }
 
+  // 练习复用已经核权并加载的媒体。回到原位置之前禁止普通断点采样。
+  const practicing = ref(false);
+  let studyContext: Context | undefined;
+  let studyOrigin = 0;
+  let studyEnd = 0;
+  let studyTimer: ReturnType<typeof setTimeout> | undefined;
+  let studyFinish: ((completed: boolean) => void) | undefined;
+
+  function stopPractice(complete = false) {
+    if (!practicing.value) return;
+    clearTimeout(studyTimer);
+    const done = studyFinish;
+    studyFinish = undefined;
+    listeningActivity.boundary('pause');
+    audio.pause();
+    playing.value = false;
+    if (currentSource() && audio.readyState >= 1) {
+      audio.currentTime = studyOrigin;
+      position.value = studyOrigin;
+    }
+    studyContext = undefined;
+    practicing.value = false;
+    done?.(complete);
+  }
+  function checkPractice() {
+    if (!practicing.value) return;
+    if (!currentSource() || sleep.checkDeadline() || sleep.expired.value || audio.error) { stopPractice(); return; }
+    const remaining = (studyEnd - audio.currentTime) / audio.playbackRate;
+    if (remaining <= 0 || audio.ended) { stopPractice(true); return; }
+    studyTimer = setTimeout(checkPractice, Math.max(12, Math.min(120, remaining * 1000)));
+  }
+  async function playPractice(track: number, startMs: number, endMs: number, context?: Context) {
+    stopPractice();
+    if (!currentSource() || Number(chapter.value?.id) !== track || loading.value || restoredPending.value ||
+        audio.readyState < 1 || !Number.isFinite(audio.duration) || startMs < 0 || endMs <= startMs ||
+        startMs / 1000 >= audio.duration || !allowPlayback(false)) {
+      throw new Error('请先在普通播放器中载入当前声音，再开始练习。');
+    }
+    studyOrigin = audio.currentTime;
+    progress.record(true);
+    listeningActivity.boundary('pause');
+    audio.pause();
+    pausedResume = null;
+    practicing.value = true;
+    studyContext = context;
+    studyEnd = Math.min(audio.duration, endMs / 1000);
+    const result = new Promise<boolean>(resolve => { studyFinish = resolve; });
+    const operation = studyFinish;
+    try {
+      audio.currentTime = startMs / 1000;
+      await audio.play();
+      if (studyFinish === operation) checkPractice();
+    } catch (error) {
+      if (studyFinish === operation) { stopPractice(); throw error; }
+    }
+    return result;
+  }
+
   function pauseForRepeat() {
     pausePlayback();
     const version = playVersion;
@@ -103,7 +162,7 @@ export const usePlayerStore = defineStore('player', () => {
   let pausedResume: { identity: PlaybackIdentity; trackId: string; source: string; position: number; pausedAt: number } | null = null;
   const progress = usePlaybackProgress({
     read: () => {
-      if (!currentSource() || !sourceHasPlayed || !album.value || !chapter.value || audio.readyState < 1 || !Number.isFinite(audio.currentTime)) return null;
+      if (practicing.value || !currentSource() || !sourceHasPlayed || !album.value || !chapter.value || audio.readyState < 1 || !Number.isFinite(audio.currentTime)) return null;
       return {
         ...identity(), refreshToken: localStorage.getItem('refreshToken') || '',
         album: { ...album.value }, chapter: { ...chapter.value, duration: duration.value || chapter.value.duration },
@@ -152,6 +211,7 @@ export const usePlayerStore = defineStore('player', () => {
     return { version: playVersion, identity: identity() };
   }
   function pausePlayback() {
+    if (practicing.value) { stopPractice(); return; }
     rememberPause();
     progress.record(true);
     invalidatePending();
@@ -160,6 +220,7 @@ export const usePlayerStore = defineStore('player', () => {
     playing.value = false;
   }
   function clearPlayback() {
+    stopPractice();
     recoveryMessage.value = '';
     restoredPending.value = false;
     pausedResume = null;
@@ -248,6 +309,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function handlePlaybackEnd() {
+    if (practicing.value) { stopPractice(true); return; }
     if (!currentSource() || !audio.ended || loading.value || endedHandled) return;
     endedHandled = true;
     playing.value = false;
@@ -274,7 +336,7 @@ export const usePlayerStore = defineStore('player', () => {
   usePlaybackChannel(audio, pausePlayback, () => currentSource() && !audio.paused && !sleep.expired.value && !sleep.checkDeadline());
   const listeningActivity = useListeningActivity(audio,
     () => auth.isAuthenticated && auth.profile ? { userId: auth.profile.id, token: auth.token, revision: auth.sessionRevision } : null,
-    () => ({ trackId: Number(chapter.value?.id || 0), albumId: Number(album.value?.id || 0), valid: Boolean(currentSource() && !album.value?.demo && !loading.value) }));
+    () => ({ trackId: Number(chapter.value?.id || 0), albumId: Number(album.value?.id || 0), valid: Boolean(currentSource() && !album.value?.demo && !loading.value), study: studyContext }));
   useMediaSession(audio, () => album.value && chapter.value ? {
     title: chapter.value.title, artist: album.value.creator, album: album.value.title, cover: album.value.cover,
   } : null, {
@@ -291,6 +353,7 @@ export const usePlayerStore = defineStore('player', () => {
     resumeAt = 0;
   });
   audio.addEventListener('timeupdate', () => {
+    if (practicing.value) return;
     if (!currentSource() || audio.readyState < 1 || audio.currentSrc !== sourceUrl) return;
     if (sleep.checkDeadline()) return;
     if (!audio.paused && !audio.ended && repeatBoundary?.()) return;
@@ -305,6 +368,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (!audio.paused) playing.value = true;
   });
   audio.addEventListener('playing', () => {
+    if (practicing.value) return;
     if (!currentSource() || audio.paused || sleep.checkDeadline()) return;
     if (sleep.expired.value) { pausePlayback(); return; }
     if (!audio.ended) endedHandled = false;
@@ -316,6 +380,7 @@ export const usePlayerStore = defineStore('player', () => {
     progress.record();
   });
   audio.addEventListener('pause', () => {
+    if (practicing.value) return;
     if (!currentSource() || !audio.paused) return;
     playing.value = false;
     if (!loading.value) { rememberPause(); progress.record(true); }
@@ -326,6 +391,7 @@ export const usePlayerStore = defineStore('player', () => {
   async function playAlbum(nextAlbum: ListeningAlbum, nextChapters: ListeningChapter[], index = 0, paging?: { page: number; pageSize: number; pages: number }, automatic = false, shelf?: { entries: PreviewEntry[]; next: ReturnType<typeof shelfReader> | null }) {
     prepareMedia();
     if (nextAlbum.demo && !demoAudioUrl) { library.notify('旧示例音源已停用，请从发现页选择真实音乐。'); return; }
+    stopPractice();
     const nextChapter = nextChapters[index];
     if (!nextChapter) { library.notify('这张专辑暂时没有可播放的章节。'); return; }
     if (!allowPlayback(automatic)) return;
@@ -520,6 +586,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function toggle() {
+    if (practicing.value) { stopPractice(); return; }
     if (restoredPending.value && album.value && chapter.value) {
       const staged = chapters.value.map((item, index) => index === chapterIndex.value ? { ...item, resumePosition: position.value } : item);
       const paging = queuePaging.value;
@@ -564,6 +631,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function skip(direction: number, automatic = false) {
+    stopPractice();
     if (!album.value || loading.value || queuePageLoading.value || (direction !== -1 && direction !== 1)) return;
     if (!allowPlayback(automatic)) return;
     const request = beginRequest();
@@ -614,6 +682,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function seek(seconds: number) {
+    stopPractice();
     if (restoredPending.value && Number.isFinite(seconds) && duration.value > 0) {
       position.value = Math.max(0, Math.min(duration.value, seconds));
       recoveryMessage.value = '起播位置已选择，点击继续播放后生效。';
@@ -818,7 +887,7 @@ export const usePlayerStore = defineStore('player', () => {
   watch([() => auth.ready, () => auth.token, () => auth.profile?.id, () => auth.sessionRevision], () => { void restoreLatestPaused(); }, { immediate: true, flush: 'post' });
 
   return { album, chapter, chapters, chapterIndex, playing, loading, position, duration, volume, speed, queueOpen, timerMinutes, timerEndsAt,
-    listeningActivityStatus: listeningActivity.status,
+    listeningActivityStatus: listeningActivity.status, playPractice, stopPractice, practicing,
     spectrumCapability,
     queueEntries, currentQueueEntryId, pendingQueueCount, canEditQueue, queueSource, queuePageLoading, queueRevision: queueVersion,
     movePendingEntry, reorderPendingEntry, removePendingEntry, clearPendingQueue, resumeQueueContinuation, playQueueEntry, loadShelfPage, hasShelfContinuation: computed(() => !!shelfContinuation.value), queueContinuationEnabled,

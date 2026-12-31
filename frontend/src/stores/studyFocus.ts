@@ -6,7 +6,7 @@ import { useAppearanceStore } from './appearance';
 import { AmbientAudioEngine, ambientScenePresets, isAmbientSceneId, type AmbientSceneId } from '../utils/ambientAudio';
 import { formatTime, readLocal, saveLocal } from '../utils/storage';
 
-export type StudyFocusTab = 'ab' | 'ambient' | 'notes';
+export type StudyFocusTab = 'ab' | 'ambient' | 'notes' | 'study';
 export type AbLoopLimit = 0 | 3 | 5;
 export type AbGapSeconds = 0 | 1 | 2;
 export type PomodoroPhase = 'idle' | 'focus' | 'break';
