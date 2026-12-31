@@ -8,7 +8,10 @@ stop() { [ -n "$child" ] && kill "$child" 2>/dev/null || true; exit 0; }
 trap stop TERM INT
 failures=0
 while :; do
+  # 仅在认证和转发建立后标记成功，避免长连接断开时累计之前的失败。
+  : > /tmp/bookworm-ssh/connected
   ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes \
+    -o PermitLocalCommand=yes -o 'LocalCommand=echo ok > /tmp/bookworm-ssh/connected' \
     -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/bookworm/known_hosts \
     -o "HostKeyAlias=$BOOKWORM_SSH_ALIAS" -o ConnectTimeout=10 \
     -o TCPKeepAlive=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
@@ -31,10 +34,11 @@ while :; do
   status=$?
   set -e
   child=""
-  case "$status" in
-    0) failures=0 ;;
-    *) failures=$((failures + 1)) ;;
-  esac
+  if [ -s /tmp/bookworm-ssh/connected ] || [ "$status" -eq 0 ]; then
+    failures=0
+  else
+    failures=$((failures + 1))
+  fi
   printf '%s attempt=%s exit=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$failures" "$status"
   [ "$failures" -ge 5 ] && exit "$status"
   sleep $((failures < 3 ? 5 : 20))
