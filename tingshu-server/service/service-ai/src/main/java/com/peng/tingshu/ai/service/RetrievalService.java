@@ -137,9 +137,13 @@ public class RetrievalService {
                 List<SiliconFlowClient.ChunkCandidate> hydeCandidates = hydeResult.value();
                 if (!hydeCandidates.isEmpty()) {
                     branches.add(new RankedBranch(hydeCandidates, rrf.getVectorWeight()));
-                    Ranking expanded = rank(question, fuseWeighted(branches, limit));
+                    var expandedFusion = fuseWeighted(branches, limit);
+                    Ranking expanded = rank(question, expandedFusion);
                     stages.put("hyde-rerank", expanded.outcome());
-                    if (expanded.reranked()) ranking = expanded;
+                    if (expanded.reranked()) {
+                        fused = expandedFusion;
+                        ranking = expanded;
+                    }
                 }
             }
         }
@@ -215,7 +219,10 @@ public class RetrievalService {
         }
         QueryOutcome outcome = outcome(top, ranking, stages);
         log.info("知识检索完成 outcome={}, stages={}", outcome, stages);
-        return new RetrievalResult(top, mode, hydeUsed, ranking.reranked() && !top.isEmpty(), outcome, stages);
+        var result = new RetrievalResult(top, mode, hydeUsed, ranking.reranked() && !top.isEmpty(), outcome,
+                stages, traceCandidates(top, fused, ranking));
+        if (execution != null) execution.recordRetrieval(result);
+        return result;
     }
 
     private QueryResult<List<SiliconFlowClient.ChunkCandidate>> vectorRecall(String question, int limit, Long trackId) {
@@ -537,6 +544,7 @@ public class RetrievalService {
     @Getter
     public static class RetrievalResult {
         private final List<SiliconFlowClient.ScoredChunk> chunks;
+        private final List<CandidateTrace> candidates;
         private final String mode;
         private final boolean hydeUsed;
         private final boolean generationAllowed;
@@ -545,13 +553,41 @@ public class RetrievalService {
 
         public RetrievalResult(List<SiliconFlowClient.ScoredChunk> chunks, String mode, boolean hydeUsed, boolean generationAllowed,
                                QueryOutcome outcome, Map<String, QueryOutcome> stages) {
+            this(chunks, mode, hydeUsed, generationAllowed, outcome, stages, List.of());
+        }
+
+        public RetrievalResult(List<SiliconFlowClient.ScoredChunk> chunks, String mode, boolean hydeUsed, boolean generationAllowed,
+                               QueryOutcome outcome, Map<String, QueryOutcome> stages, List<CandidateTrace> candidates) {
             this.chunks = chunks;
             this.mode = mode;
             this.hydeUsed = hydeUsed;
             this.generationAllowed = generationAllowed;
             this.outcome = outcome;
             this.stages = Map.copyOf(stages);
+            this.candidates = List.copyOf(candidates);
         }
+    }
+
+    public record CandidateTrace(Long candidateId, String sourceKind, Long sourceId, Long revisionId,
+                                 int selectedRank, Double rrfScore, Integer rerankRank, Double rerankScore) {}
+
+    private List<CandidateTrace> traceCandidates(List<SiliconFlowClient.ScoredChunk> selected,
+                                                  List<SiliconFlowClient.ScoredChunk> fused, Ranking ranking) {
+        Map<Long, Double> scores = new LinkedHashMap<>();
+        for (var item : fused) scores.put(item.getCandidate().getChunkId(), item.getScore());
+        Map<Long, Integer> ranks = new LinkedHashMap<>();
+        if (ranking.reranked()) {
+            for (var item : ranking.chunks()) ranks.put(item.getCandidate().getChunkId(), ranks.size() + 1);
+        }
+        List<CandidateTrace> traces = new ArrayList<>();
+        for (var item : selected) {
+            var candidate = item.getCandidate();
+            Long id = candidate.getChunkId();
+            traces.add(new CandidateTrace(id, candidate.getSourceKind(), candidate.getSourceId(),
+                    candidate.getRevisionId(), traces.size() + 1, scores.get(id), ranks.get(id),
+                    ranking.reranked() ? item.getScore() : null));
+        }
+        return traces;
     }
 
     private record Ranking(List<SiliconFlowClient.ScoredChunk> chunks, boolean reranked, QueryOutcome outcome) {}

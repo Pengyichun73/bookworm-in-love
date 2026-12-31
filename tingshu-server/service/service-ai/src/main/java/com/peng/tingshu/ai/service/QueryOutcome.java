@@ -1,6 +1,7 @@
 package com.peng.tingshu.ai.service;
 
 enum QueryOutcome {
+    ANSWERED("ok"),
     MATCH("ok"),
     EMPTY("empty"),
     SOURCE_INVALID("unavailable"),
@@ -8,6 +9,8 @@ enum QueryOutcome {
     DEPENDENCY_UNAVAILABLE("unavailable"),
     CONFIGURATION_MISSING("unavailable"),
     CLARIFICATION_REQUIRED("clarification"),
+    REFUSED("refused"),
+    GENERATION_FAILED("generation_failed"),
     NOT_APPLICABLE("empty");
 
     private final String queryStatus;
