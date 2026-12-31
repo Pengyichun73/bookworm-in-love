@@ -77,9 +77,10 @@ public class AiChatService {
     private ChatResponse answer(ChatRequest request, Long userId, String ip, AnswerCoverLookup lookup) {
         long start = System.currentTimeMillis();
         ChatResponse response = new ChatResponse();
-        response.setTraceId(TraceContext.ensureId());
+        String traceId = TraceContext.ensureId();
+        response.setTraceId(traceId);
 
-        String question = request.getQuestion() == null ? "" : request.getQuestion().trim();
+        String question = AiRequestContext.normalizeQuestion(request == null ? null : request.getQuestion());
         if (question.isEmpty()) {
             response.setAnswer("请先告诉我你想咨询的问题。");
             return response;
@@ -99,6 +100,9 @@ public class AiChatService {
             return response;
         }
         request.setSessionId(chatSessionService.ensureSessionId(request.getSessionId()));
+        AiRequestContext context = AiRequestContext.from(request, userId, ip, traceId);
+        request.setQuestion(context.question());
+        AiExecution.current().setRequestContext(context);
         AiExecution.current().acceptQuestion();
         ChatSessionService.SessionState session = chatSessionService.load(userId, request.getSessionId());
         List<String> parts = QuestionScope.parts(question);
@@ -112,9 +116,10 @@ public class AiChatService {
             for (int index = 0; index < Math.min(parts.size(), 4); index++) {
                 AiExecution.current().check();
                 ChatRequest scoped = QuestionScope.copy(request, parts.get(index));
-                if (entityChanged) QuestionScope.clearEntities(scoped);
+                boolean explicitSubject = QuestionScope.explicitSubject(scoped.getQuestion());
+                if (entityChanged && !explicitSubject) QuestionScope.clearEntities(scoped);
                 scoped = QuestionScope.resolve(scoped, turnContext);
-                ChatResponse part = entityChanged && QuestionScope.followUp(scoped.getQuestion())
+                ChatResponse part = entityChanged && !explicitSubject && QuestionScope.followUp(scoped.getQuestion())
                         && QuestionScope.title(scoped.getQuestion()) == null && turnContext.getSlots().isEmpty()
                         ? clarification("前一项未确认唯一可承接的公开实体。本项尚未处理，请注明声音、专辑或创作者，避免沿用原页面中的其他声音。")
                         : answerScoped(scoped, turnContext, lookup, true, userId);
@@ -200,8 +205,10 @@ public class AiChatService {
             taste.setLatencyMs(System.currentTimeMillis() - start);
             return taste;
         }
+        // 拆分、追问和按曲名定位后，路由与执行必须使用同一个已解析对象。
         var decision = intentRouter.decide(request, !deterministicOnly);
         flow.select(decision);
+        AiExecution.current().recordRoute(decision.intent().name());
         if (decision.clarification()) {
             return clarification("我还不能确定你想查的是作品署名、平台创作者、规则，还是字幕内容。可以补充具体作品名或想核对的事实，我再选择对应来源查询。");
         }
@@ -512,7 +519,7 @@ public class AiChatService {
                 log.warn("知识回答安全回退 failureType={} providerCallsRemaining={}", failure.getClass().getSimpleName(),
                         execution == null ? -1 : execution.remainingProviderCalls());
                 validate.run();
-                response.setQueryStatus("unavailable");
+                response.setQueryStatus("generation_failed");
                 answer = fallbackAnswer(knowledge.toString(), toolContext, true);
             }
         } else {

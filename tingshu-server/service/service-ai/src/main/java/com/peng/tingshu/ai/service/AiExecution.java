@@ -22,6 +22,20 @@ public final class AiExecution {
     private Consumer<List<MediaCardVo>> cardsListener = items -> {};
     private Consumer<List<MediaPatchVo>> patchListener = patches -> {};
     private Consumer<com.peng.tingshu.ai.vo.ChatResponse> mediaEvidence;
+    private AiRequestContext requestContext;
+    private final List<String> routes = new java.util.ArrayList<>();
+    private final List<RetrievalAudit> retrievals = new java.util.ArrayList<>();
+
+    record RetrievalAudit(String mode, boolean hydeUsed, QueryOutcome outcome,
+                          java.util.Map<String, QueryOutcome> stages, List<RetrievalService.CandidateTrace> selected) {}
+
+    synchronized void recordRoute(String route) { routes.add(route); }
+    synchronized List<String> routes() { return List.copyOf(routes); }
+    synchronized void recordRetrieval(RetrievalService.RetrievalResult result) {
+        retrievals.add(new RetrievalAudit(result.getMode(), result.isHydeUsed(), result.getOutcome(),
+                result.getStages(), result.getCandidates()));
+    }
+    synchronized List<RetrievalAudit> retrievals() { return List.copyOf(retrievals); }
     void onMediaEvidence(Consumer<com.peng.tingshu.ai.vo.ChatResponse> listener) { mediaEvidence = listener; }
     void mediaEvidence(com.peng.tingshu.ai.vo.ChatResponse response) {
         check();
@@ -60,6 +74,8 @@ public final class AiExecution {
     public boolean isCancelled() { return cancelled.get(); }
     public boolean isUserCancelled() { return userCancelled.get(); }
     public boolean isTimedOut() { return timedOut.get(); }
+    public synchronized void setRequestContext(AiRequestContext context) { requestContext = context; }
+    public synchronized AiRequestContext requestContext() { return requestContext; }
     public void expire() { timedOut.set(true); cancel(); }
     public synchronized boolean isCompleted() { return completed; }
     public synchronized void acceptQuestion() { check(); questionAccepted = true; }

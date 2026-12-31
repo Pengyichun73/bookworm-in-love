@@ -20,12 +20,16 @@ public class SongQuestionService {
     private static final Pattern TITLE_EXISTENCE = Pattern.compile("^(.{2,180}?)\\s*(?:有收录吗|收录了吗|曲库里有吗|平台有吗|有没有收录)$");
     private static final Pattern QUOTED_LYRIC_SOURCE = Pattern.compile("^[‘“「\\\"](.{2,180}?)[’”」\\\"](?:是)?(?:哪(?:个|一)?(?:声音|曲目)(?:里|中)?|哪(?:一)?首歌(?:里|中的)?|什么歌(?:曲)?(?:里|中的)?)(?:的(?:歌词)?)?$");
     private static final Pattern ENGLISH_TITLE_PERFORMER = Pattern.compile("(?i)^(?:who\\s+(?:performs|sings)|who\\s+is\\s+the\\s+(?:singer|performer)\\s+of)\\s+(.{1,180})$");
-    private static final Pattern ENGLISH_CONTEXT_PERFORMER = Pattern.compile("(?i)^(?:who\\s+(?:sings|performs)\\s+(?:this\\s+song|it)|who\\s+is\\s+the\\s+singer)$");
+    private static final Pattern ENGLISH_CONTEXT_PERFORMER = Pattern.compile(
+            "(?i)^who\\s+(?:(?:sings|performs)\\s+|is\\s+the\\s+(?:singer|performer)(?:\\s+of\\s+|$))"
+            + "(?:it|this\\s+(?:song|track)|the\\s+(?:song|track)\\s+(?:(?:currently|now)\\s+playing|on\\s+this\\s+page)|$)$");
     private static final Pattern JAPANESE_CONTEXT_PERFORMER = Pattern.compile("^(?:(?:この|今聴いている)?曲(?:の)?|現在再生中の曲の?)(?:歌手|歌い手|ボーカル)は誰(?:ですか)?$");
     private static final Pattern TITLE_PERFORMER = Pattern.compile("^[《“「\"](.{1,180}?)[》”」\"](?:这首歌(?:曲)?)?(?:的)?(?:(?:歌手|演唱者|原唱|平台署名|署名)(?:是谁|是哪位|是什么)|是?谁(?:演)?唱的)$");
     private static final Pattern NESTED_PERFORMER = Pattern.compile("^《[^》]{1,80}》里的《([^》]{1,180})》(?:这首(?:公开)?曲目|这首歌(?:曲)?)?(?:的)?(?:演唱者是谁|演唱署名是什么)(?:[，,]\\s*音频时长大约多久)?$");
     private static final Pattern NESTED_PAIR = Pattern.compile("^《[^》]{1,80}》里的《([^》]{1,80})》和《([^》]{1,80})》分别由谁演唱$");
-    private static final Pattern PERFORMER = Pattern.compile("^(?:(?:当前(?:播放|正在播放)?的?(?:歌(?:曲)?|声音|曲目)?|这(?:首)?(?:歌(?:曲)?|声音|曲目)?|该(?:歌(?:曲)?|声音|曲目)?)(?:的)?)?(?:歌手是谁|演唱者是谁|谁唱的|是谁唱的|谁演唱的)$");
+    private static final Pattern PERFORMER = Pattern.compile(
+            "^(?:(?:(?:当前|现在)?(?:正在播放|在播放|播放|正在听|在听|聆听)|播放器(?:中|里)?|当前页面(?:上)?|本页|当前)(?:的)?)?"
+            + "(?:(?:这(?:首)?|该)?(?:歌(?:曲)?|声音|曲目)?(?:的)?)?(?:歌手是谁|演唱者是谁|谁唱的|是谁唱的|谁演唱的)$");
     private static final Pattern NAMED_CONTENT = Pattern.compile("^(?:请问|帮我看看|帮我了解一下|只根据|仅根据|请根据|根据|按照|请)?\\s*(?:[《“「\"]([^》”」\"]{1,80})[》”」\"](?:这首歌(?:曲)?)?|(.{1,80}?)这首歌(?:曲)?)(.+)$", Pattern.DOTALL);
     private static final Pattern APPRAISAL = Pattern.compile("(?s).*(?:这首歌(?:曲)?|歌曲|声音|音频)(?:你觉得|你认为)?(?:如何|怎么样|怎样|好听吗|值得听吗|适合我听吗)[？?。！!\\s]*$");
 
@@ -60,14 +64,14 @@ public class SongQuestionService {
                 .replaceFirst("^(?:请问|帮我查一下)[,，\\s]*","").replaceFirst("[?？。！!]+$","").strip();
         var titledPerformer = TITLE_PERFORMER.matcher(question);
         if (titledPerformer.matches() && !titledPerformer.group(1).isBlank()) return new Query("titlePerformer", titledPerformer.group(1).strip());
+        if (ENGLISH_CONTEXT_PERFORMER.matcher(question).matches()) return new Query("performer", "");
         var englishPerformer = ENGLISH_TITLE_PERFORMER.matcher(question);
         if (englishPerformer.matches() && !englishPerformer.group(1).isBlank()) return new Query("titlePerformer", englishPerformer.group(1).strip());
         var nested = NESTED_PERFORMER.matcher(question);
         if (nested.matches() && !nested.group(1).isBlank()) return new Query("titlePerformer", nested.group(1).strip());
         var pair = NESTED_PAIR.matcher(question);
         if (pair.matches()) return new Query("titlePair", pair.group(1).strip() + "\n" + pair.group(2).strip());
-        if (PERFORMER.matcher(question).matches() || JAPANESE_CONTEXT_PERFORMER.matcher(question).matches()
-                || ENGLISH_CONTEXT_PERFORMER.matcher(question).matches()) return new Query("performer","");
+        if (PERFORMER.matcher(question).matches() || JAPANESE_CONTEXT_PERFORMER.matcher(question).matches()) return new Query("performer","");
         var quotedLyric = QUOTED_LYRIC_SOURCE.matcher(question);
         if (quotedLyric.matches()) return new Query("lyric", unquote(quotedLyric.group(1)));
         var lyrics = LYRIC.matcher(question);

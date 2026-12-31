@@ -13,4 +13,8 @@ public class ChatRequest {
     private String rankingDimension;
     private String analysisMode;
     private Long spoilerUntilMs;
+    private String pagePath;
+    private String pageTitle;
+    private Long playbackPositionMs;
+    private String sourceVersion;
 }

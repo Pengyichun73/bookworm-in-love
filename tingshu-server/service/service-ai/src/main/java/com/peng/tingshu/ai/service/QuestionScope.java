@@ -104,6 +104,10 @@ final class QuestionScope {
         part.setLength(0);
     }
 
+    static boolean explicitSubject(String question) {
+        return withoutTitles(question).matches("(?is).*(?:当前页面|本页|播放器[中里]?|(?:正在|现在|当前)(?:在)?(?:播放(?!列表)|听|聆听)|今聴いている|現在再生中|now playing|currently playing|on this page).*");
+    }
+
     static boolean followUp(String question) { return FOLLOW_UP.matcher(question).matches(); }
 
     static boolean conflictingReference(ChatRequest request) {
@@ -144,6 +148,8 @@ final class QuestionScope {
     static void clearEntities(ChatRequest request) {
         request.setAlbumId(null);
         request.setTrackId(null);
+        request.setPlaybackPositionMs(null);
+        request.setSourceVersion(null);
         request.setCreatorId(null);
         request.setRankingCategoryId(null);
         request.setRankingDimension(null);
@@ -159,6 +165,10 @@ final class QuestionScope {
         scoped.setRankingCategoryId(original.getRankingCategoryId());
         scoped.setRankingDimension(original.getRankingDimension());
         scoped.setAnalysisMode(original.getAnalysisMode());
+        scoped.setPagePath(original.getPagePath());
+        scoped.setPageTitle(original.getPageTitle());
+        scoped.setPlaybackPositionMs(original.getPlaybackPositionMs());
+        scoped.setSourceVersion(original.getSourceVersion());
         scoped.setSpoilerUntilMs(original.getSpoilerUntilMs());
         return scoped;
     }
