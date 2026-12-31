@@ -2,6 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { usePlayerStore } from '../stores/player';
 import { usePlaylistsStore } from '../stores/playlists';
+import { useStudyFocusStore } from '../stores/studyFocus';
 import { formatTime } from '../utils/storage';
 import AppIcon from './AppIcon.vue';
 import TranscriptPanel from './TranscriptPanel.vue';
@@ -20,14 +21,22 @@ import { seekBackwardSeconds, seekForwardSeconds } from '../utils/playback';
 import { useImageReveal } from '../composables/useImageReveal';
 import { demoAudioUrl } from '../config';
 import { useOverlay, useOverlayHostStyle } from '../composables/useOverlay';
+import { useSwipeDismiss } from '../composables/useSwipeDismiss';
+import { useAlbumPalette } from '../composables/useAlbumPalette';
 import OverlayBackdrop from './OverlayBackdrop.vue';
 import { hasTranscriptSidebar, transcriptSidebarTab } from '../composables/useTranscriptSidebar';
 
 const player = usePlayerStore();
 const playlists = usePlaylistsStore();
+const studyFocus = useStudyFocusStore();
 const playerRoot = ref<HTMLElement>();
 const playerOverlayStyle = useOverlayHostStyle(() => playerRoot.value);
 const { image, ready, failed, reveal, fail } = useImageReveal(() => player.album?.cover);
+const playerPalette = useAlbumPalette(() => player.album?.id, () => player.chapter?.coverUrl || player.album?.cover, () => player.chapter ?? undefined);
+const playerBarStyle = computed(() => ({
+  ...playerOverlayStyle.value,
+  '--player-ambient': hasTrack.value ? playerPalette.value.accent : 'transparent',
+}));
 const positionPreview = ref<number | null>(null);
 const displayPosition = computed(() => positionPreview.value ?? player.position);
 const timeLabel = ref<HTMLElement>();
@@ -51,7 +60,9 @@ const progressScale = computed(() => Number.isFinite(player.duration) && player.
 const formatVolume = (value: number) => `${Math.round(value * 100)}%`;
 const queueClose = ref<HTMLButtonElement>();
 const queuePanel = ref<HTMLElement>();
+const queueBody = ref<HTMLElement>();
 const queueOverlay = useOverlay({ open: () => player.queueOpen, close: () => { player.queueOpen = false; }, panel: () => queuePanel.value, initialFocus: () => queueClose.value, modal: 'mobile' });
+const queueSwipe = useSwipeDismiss({ enabled: () => player.queueOpen, onDismiss: () => { player.queueOpen = false; }, scrollEl: () => queueBody.value, handleSelector: '.queue-drag-handle, .queue-panel > header' });
 watch(identityKey, () => { positionPreview.value = null; }, { flush: 'sync' });
 watch(() => player.queueOpen, value => document.documentElement.classList.toggle('queue-panel-open', value), { immediate: true, flush: 'sync' });
 onBeforeUnmount(() => document.documentElement.classList.remove('queue-panel-open'));
@@ -59,7 +70,7 @@ function returnToDetails(tab: 'listening' | 'manage') { transcriptSidebarTab.val
 </script>
 
 <template>
-  <footer ref="playerRoot" class="player-bar" :style="playerOverlayStyle" :class="{ 'has-track': hasTrack }" aria-label="音频播放器">
+  <footer ref="playerRoot" class="player-bar" :style="playerBarStyle" :class="{ 'has-track': hasTrack, 'is-playing': player.playing }" aria-label="音频播放器">
     <div class="playing-info">
       <Transition name="playing-swap"><div :key="identityKey" class="playing-identity">
         <RouterLink v-if="player.album && player.chapter" class="playing-cover" :to="`/track/${player.chapter.id}`" aria-label="查看当前声音详情"><img v-if="player.album.cover && !failed" ref="image" :key="player.album.cover" :src="player.album.cover" :alt="player.album.title" :class="{ 'is-ready': ready }" decoding="async" width="56" height="56" @load="reveal" @error="fail" /><AppIcon v-else name="BookOpen" :size="25" /></RouterLink>
@@ -79,26 +90,28 @@ function returnToDetails(tab: 'listening' | 'manage') { transcriptSidebarTab.val
         <button class="icon-button" :disabled="!hasTrack || player.loading || player.queuePageLoading" aria-label="下一章" @click="player.skip(1)"><AppIcon name="SkipForward" :size="19" /></button>
         <button class="icon-button minor-control" :disabled="!player.duration || player.loading" :aria-label="`前进${seekForwardSeconds}秒`" :title="`前进${seekForwardSeconds}秒（→）`" @click="player.seekBy(1)"><AppIcon name="RotateCw" :size="17" /></button>
       </div>
-      <div class="timeline"><span ref="timeLabel" :class="{ 'is-scrubbing': positionPreview !== null }">{{ formatTime(displayPosition) }}</span><PlayerSlider label="播放进度" :value="player.position" :max="player.duration" :disabled="!player.duration" :reset-key="identityKey" :format-value="formatTime" :read-live-value="player.readPosition" :live="player.playing" @preview="positionPreview = $event" @commit="player.seek" /><span class="timeline-total">{{ formatTime(player.duration) }}<PlaybackRemaining v-if="hasTrack" compact :position="displayPosition" /></span></div>
+      <div class="timeline"><span ref="timeLabel" :class="{ 'is-scrubbing': positionPreview !== null }">{{ formatTime(displayPosition) }}</span><PlayerSlider label="播放进度" :value="player.position" :max="player.duration" :disabled="!player.duration" :reset-key="identityKey" :format-value="formatTime" :read-live-value="player.readPosition" :live="player.playing" :range-start="studyFocus.pointA" :range-end="studyFocus.pointB" :range-active="studyFocus.abActive" @preview="positionPreview = $event" @commit="player.seek" /><span class="timeline-total">{{ formatTime(player.duration) }}<PlaybackRemaining v-if="hasTrack" compact :position="displayPosition" /></span></div>
     </div>
     <div class="player-options">
       <SleepCountdown />
       <PlaybackHelp />
+      <button type="button" class="icon-button player-focus-entry" :class="{ active: studyFocus.panelOpen || studyFocus.hasActiveTool }" :aria-label="studyFocus.panelOpen ? '收起精听与专注工具' : '打开精听与专注工具'" aria-controls="study-focus-panel" :aria-expanded="studyFocus.panelOpen" title="精听与专注（AB 复读 / 声景 / 速记）" @click="studyFocus.togglePanel()"><AppIcon name="Sparkles" :size="18" /><span>{{ studyFocus.pomodoroPhase !== 'idle' ? formatTime(studyFocus.pomodoroRemainingSeconds) : '精听' }}</span><i v-if="studyFocus.hasActiveTool" class="focus-active-dot" aria-hidden="true" /></button>
       <div class="option-chip" :class="{ 'is-active': player.speed !== 1 }"><PlaybackSpeedControl /></div>
       <div class="option-chip" :class="{ 'is-active': player.timerMinutes > 0 || player.timerAtChapterEnd }"><SleepTimerControl /></div>
       <button class="icon-button player-queue-entry" :class="{ active: player.queueOpen }" :aria-label="player.queueOpen ? '收起播放队列' : '点击打开播放队列'" aria-controls="playback-queue-panel" :aria-expanded="player.queueOpen" @click="player.queueOpen = !player.queueOpen"><AppIcon name="ListMusic" :size="20" /><span>队列</span></button>
       <div class="volume-control"><button class="icon-button" :aria-label="player.volume ? '静音' : '恢复音量'" @click="player.setVolume(player.volume ? 0 : 0.7)"><AppIcon :name="player.volume ? 'Volume2' : 'VolumeX'" :size="18" /></button><PlayerSlider label="音量" :value="player.volume" :max="1" :step="0.01" :format-value="formatVolume" commit-on-input @commit="player.setVolume" /></div>
     </div>
-    <div class="mobile-play-control"><button class="icon-button" :class="{ active: player.queueOpen }" aria-label="打开移动端播放队列" :aria-expanded="player.queueOpen" @click="player.queueOpen = !player.queueOpen"><AppIcon name="ListMusic" :size="20" /></button><button class="main-play" :disabled="!hasTrack || player.loading" :aria-label="player.playing ? '暂停' : '播放'" @click="player.toggle()"><AppIcon :name="player.loading ? 'LoaderCircle' : player.playing ? 'Pause' : 'Play'" :size="19" :class="{ spin: player.loading }" /></button></div>
+    <div class="mobile-play-control"><button type="button" class="icon-button mobile-focus-btn" :class="{ active: studyFocus.panelOpen || studyFocus.hasActiveTool }" aria-label="精听与专注工具" :aria-expanded="studyFocus.panelOpen" @click="studyFocus.togglePanel()"><AppIcon name="Sparkles" :size="18" /></button><button class="icon-button" :class="{ active: player.queueOpen }" :aria-label="player.queueOpen ? '关闭移动端播放队列' : '打开移动端播放队列'" :aria-controls="player.queueOpen ? 'playback-queue-panel' : undefined" :aria-expanded="player.queueOpen" @click="player.queueOpen = !player.queueOpen"><AppIcon name="ListMusic" :size="20" /></button><button class="main-play" :disabled="!hasTrack || player.loading" :aria-label="player.playing ? '暂停' : '播放'" @click="player.toggle()"><AppIcon :name="player.loading ? 'LoaderCircle' : player.playing ? 'Pause' : 'Play'" :size="19" :class="{ spin: player.loading }" /></button></div>
     <span v-if="hasTrack" class="mobile-progress-track" aria-hidden="true"><i :style="{ transform: `scaleX(${progressScale})` }" /></span>
   </footer>
   <Teleport to="body">
   <OverlayBackdrop :visible="player.queueOpen && queueOverlay.modal.value && queueOverlay.blocking.value" :layer="queueOverlay.layer.value" />
-  <Transition name="queue-replace" :duration="320"><div v-if="player.queueOpen" class="queue-stage" :style="queueOverlay.style.value"><aside id="playback-queue-panel" ref="queuePanel" class="queue-panel" role="dialog" :aria-modal="queueOverlay.modal.value || undefined" aria-label="当前播放列表">
+  <Transition name="queue-replace" :duration="320"><div v-if="player.queueOpen" class="queue-stage" :style="queueOverlay.style.value"><aside id="playback-queue-panel" ref="queuePanel" class="queue-panel" :class="{ 'is-dragging': queueSwipe.dragging.value }" :style="queueSwipe.dragStyle.value" role="dialog" :aria-modal="queueOverlay.modal.value || undefined" aria-label="当前播放列表" v-on="queueSwipe.handlers">
+    <div class="queue-drag-handle" aria-hidden="true"><span></span></div>
     <header><div><span class="eyebrow">LISTENING QUEUE</span><h2>播放列表 <small v-if="player.chapters.length" class="queue-counter" aria-label="当前声音序号与已载入数量">{{ player.chapterIndex + 1 }} / {{ player.chapters.length }} 已载入</small></h2></div><button ref="queueClose" class="icon-button" aria-label="关闭播放列表" @click="player.queueOpen = false"><AppIcon name="X" /></button></header>
     <nav class="queue-tabs" aria-label="声音侧栏视图"><template v-if="hasTranscriptSidebar()"><button @click="returnToDetails('listening')">正在聆听</button><button @click="returnToDetails('manage')">字幕管理</button></template><button aria-pressed="true">队列</button></nav>
     <div class="queue-tools"><div class="option-chip" :class="{ 'is-active': player.speed !== 1 }"><PlaybackSpeedControl /></div><div class="option-chip" :class="{ 'is-active': player.timerMinutes > 0 || player.timerAtChapterEnd }"><SleepTimerControl /></div></div>
-    <div class="queue-body"><PlaybackQueue /><details class="queue-secondary-tools"><summary>进度、书签与更多播放工具</summary><div class="queue-quick-tools"><SeekControls /><SleepCountdown /></div><p v-if="player.album?.demo" class="soft-note">{{ demoAudioUrl ? '演示音源仅用于播放器体验，并非书籍正文。' : '未配置演示音源，请选择真实音乐。' }}</p>
+    <div ref="queueBody" class="queue-body"><PlaybackQueue /><details class="queue-secondary-tools"><summary>进度、书签与更多播放工具</summary><div class="queue-quick-tools"><SeekControls /><SleepCountdown /></div><p v-if="player.album?.demo" class="soft-note">{{ demoAudioUrl ? '演示音源仅用于播放器体验，并非书籍正文。' : '未配置演示音源，请选择真实音乐。' }}</p>
     <ProgressSyncStatus />
     <PlaybackRemaining v-if="hasTrack" />
     <ListeningBookmarks v-if="player.album && player.chapter" :album="player.album" :chapter="player.chapter" />
@@ -135,5 +148,16 @@ function returnToDetails(tab: 'listening' | 'manage') { transcriptSidebarTab.val
 @media(max-width:720px){.track-expand-link,.player-favorite{display:none}.playing-identity{gap:10px}.playing-copy strong{font-size:12px}.playing-copy>span{font-size:10px}.playing-info{gap:5px}}
 @media(max-width:720px){.mobile-progress-track{display:block;position:absolute;left:12px;right:12px;bottom:0;height:2px;border-radius:2px;background:var(--border-default);overflow:hidden;pointer-events:none}.mobile-progress-track>i{display:block;width:100%;height:100%;background:var(--primary);transform-origin:left center;transition:transform var(--motion-hover) linear}}
 @media(prefers-reduced-motion:reduce){.main-play,.queue-row,.mobile-progress-track>i{transition:none}.main-play:hover:not(:disabled),.main-play:active:not(:disabled),.player-actions .icon-button:active:not(:disabled),.mobile-play-control .icon-button:active:not(:disabled){transform:none}}
-.player-queue-entry{display:flex;align-items:center;gap:5px}.player-queue-entry>span{font-size:12px}.player-queue-entry.active{color:var(--primary)}.queue-secondary-tools{margin-top:24px;font-size:12px;color:var(--muted);line-height:1.7}.queue-secondary-tools>summary{cursor:pointer;margin-bottom:12px}.queue-tabs{display:flex;gap:8px}.queue-tabs button{border-radius:999px;padding:8px 12px;background:var(--surface-elevated);font-size:12px}.queue-tabs button[aria-pressed=true]{background:var(--selected-bg);color:var(--selected-text)}
+.player-queue-entry{display:flex;align-items:center;gap:5px;flex-shrink:0;white-space:nowrap}.player-queue-entry>span{display:inline-block;flex-shrink:0;white-space:nowrap;font-size:12px}.player-queue-entry.active{color:var(--primary)}.queue-secondary-tools{margin-top:24px;font-size:12px;color:var(--muted);line-height:1.7}.queue-secondary-tools>summary{cursor:pointer;margin-bottom:12px}.queue-tabs{display:flex;gap:8px}.queue-tabs button{border-radius:999px;padding:8px 12px;background:var(--surface-elevated);font-size:12px}.queue-tabs button[aria-pressed=true]{background:var(--selected-bg);color:var(--selected-text)}
+.player-bar.has-track::before{content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(48% 120% at 14% 0%,color-mix(in srgb,var(--player-ambient,transparent) 24%,transparent),transparent 72%);opacity:.85;transition:opacity var(--motion-ambient) var(--ease-standard)}
+.player-bar>*{position:relative;z-index:1}
+.player-focus-entry{position:relative;display:inline-flex;align-items:center;gap:5px;flex-shrink:0;white-space:nowrap;padding:6px 8px;border-radius:var(--radius-pill)}
+.player-focus-entry>span{font-size:12px;font-variant-numeric:tabular-nums}
+.player-focus-entry.active,.mobile-focus-btn.active{color:var(--primary)}
+.focus-active-dot{position:absolute;top:5px;right:4px;width:5px;height:5px;border-radius:50%;background:var(--primary)}
+.queue-drag-handle{display:none;justify-content:center;padding:0 0 8px;touch-action:none}
+.queue-drag-handle span{width:36px;height:4px;border-radius:999px;background:var(--border-strong)}
+.queue-panel.is-dragging{transition:none!important}
+@media(max-width:720px){.queue-drag-handle{display:flex}.playing-info{max-width:calc(100% - 128px)}}
+@media(min-width:721px) and (max-width:1100px){.player-focus-entry>span{display:none}}
 </style>

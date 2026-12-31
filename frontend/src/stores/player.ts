@@ -91,6 +91,15 @@ export const usePlayerStore = defineStore('player', () => {
   let sourceTrackId: string | null = null;
   let resumeVersion = 0;
   let seekVersion = 0;
+  let repeatBoundary: (() => boolean) | undefined;
+  function setRepeatBoundary(handler?: () => boolean) { repeatBoundary = handler; }
+
+  function pauseForRepeat() {
+    pausePlayback();
+    const version = playVersion;
+    const seek = seekVersion;
+    return () => version === playVersion && seek === seekVersion && currentSource() && allowPlayback(true);
+  }
   let pausedResume: { identity: PlaybackIdentity; trackId: string; source: string; position: number; pausedAt: number } | null = null;
   const progress = usePlaybackProgress({
     read: () => {
@@ -245,6 +254,7 @@ export const usePlayerStore = defineStore('player', () => {
     progress.record(true);
     if (sleep.checkDeadline() || sleep.expired.value) return;
     if (sleep.checkChapterEnd(String(chapter.value?.id))) return;
+    if (repeatBoundary?.()) return;
     pausedResume = null;
     if (pendingQueueCount.value > 0 || (queueContinuationEnabled.value && (shelfContinuation.value || queuePaging.value && queuePaging.value.lastPage < queuePaging.value.pages))) void skip(1, true);
   }
@@ -283,6 +293,7 @@ export const usePlayerStore = defineStore('player', () => {
   audio.addEventListener('timeupdate', () => {
     if (!currentSource() || audio.readyState < 1 || audio.currentSrc !== sourceUrl) return;
     if (sleep.checkDeadline()) return;
+    if (!audio.paused && !audio.ended && repeatBoundary?.()) return;
     position.value = audio.currentTime;
     progress.record();
     prefetchNext();
@@ -816,5 +827,5 @@ export const usePlayerStore = defineStore('player', () => {
     localProgressStatus: progress.localStatus, cloudProgressStatus: progress.cloudStatus, pendingProgressCount: progress.pendingCount,
     progressSyncBusy: progress.busy, retryProgressSync: progress.retry,
     recoveryMessage, restoring, restoredPending, restorationRevision, playStartRevision, restoreLatestPaused, resumeLatest, resumeCloudRecord,
-    readPosition, captureBookmarkPosition, enqueue, playAlbum, toggle, skip, seek, seekBy, setVolume, setSpeed, setTimer, cycleSpeed, cycleTimer };
+    readPosition, captureBookmarkPosition, setRepeatBoundary, pauseForRepeat, enqueue, playAlbum, toggle, skip, seek, seekBy, setVolume, setSpeed, setTimer, cycleSpeed, cycleTimer };
 });

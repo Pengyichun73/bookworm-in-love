@@ -204,6 +204,25 @@ button:active:not(:disabled), .primary-button:active:not(:disabled), .secondary-
 .account-dialog p { font-size: 13px; line-height: 1.9; }
 .account-dialog > small { font-size: 11px; }
 .toast-message { --toast-offset: calc(var(--player) + 24px); background: var(--selected-bg); color: var(--selected-text); border: 0; border-radius: var(--radius-control); box-shadow: var(--shadow-card); bottom: var(--toast-offset); left:50%; z-index: 250; font-size: 13px; max-width: calc(100vw - 32px); }
+.toast-message { overflow: hidden; }
+.toast-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: currentColor; opacity: .35; transform-origin: left center; animation: toast-countdown 4.2s linear forwards; pointer-events: none; }
+.toast-message.error-notice .toast-progress { animation-duration: 12s; }
+@keyframes toast-countdown { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes heart-pop { 0% { transform: scale(1); } 40% { transform: scale(1.24); } 75% { transform: scale(.92); } 100% { transform: scale(1); } }
+.art-save.active svg, .player-favorite.active svg { animation: heart-pop 320ms var(--ease-out-expo); }
+.album-art { position: relative; }
+.album-art::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(125deg, rgba(255,255,255,.11) 0%, transparent 42%); opacity: 0; transition: opacity var(--dur-base) var(--ease-spotify); }
+@media (hover: hover) and (pointer: fine) {
+  .album-card:hover .album-art::after, .album-card:focus-within .album-art::after { opacity: 1; }
+  .album-card { transition: background-color var(--dur-fast) var(--ease-spotify), box-shadow var(--dur-base) var(--ease-spotify); }
+  .album-card:hover, .album-card:focus-within { box-shadow: 0 10px 26px rgba(0, 0, 0, .24); }
+}
+.route-surface { animation: surface-fade var(--motion-reveal) var(--ease-out-expo); }
+@keyframes surface-fade { from { opacity: .01; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .toast-progress, .art-save.active svg, .player-favorite.active svg, .route-surface { animation: none !important; }
+  .album-art::after { display: none; }
+}
 .toast-enter-active, .toast-leave-active { transition: opacity var(--motion-hover) var(--ease-standard), transform var(--motion-hover) var(--ease-standard); }
 .toast-enter-from, .toast-leave-to { opacity: 0; bottom: var(--toast-offset); transform: translate3d(-50%, 8px, 0); }
 .toast-message.error-notice { background: var(--danger-notice-bg); color: var(--danger-notice-text); }
@@ -332,7 +351,10 @@ button:active:not(:disabled), .primary-button:active:not(:disabled), .secondary-
   .album-overview h1 { font-size: 26px; }
   .album-intro { font-size: 10px; }
   .album-facts { font-size: 10px; }
-  .detail-actions .primary-button, .detail-actions .secondary-button { font-size: 11px; min-height: 38px; padding: 9px 12px; }
+  .detail-actions .primary-button, .detail-actions .secondary-button { font-size: 11px; min-height: 44px; padding: 10px 14px; }
+  .category-chips button, .browse-categories button { min-height: 38px; }
+  .mobile-play-control .icon-button, .mobile-play-control .main-play { min-width: 40px; min-height: 40px; }
+  .topbar-actions .icon-button { min-width: 40px; min-height: 40px; }
   .chapter-row { min-height: 68px; padding: 12px 4px; }
   .chapter-row strong { font-size: 12px; }
   .settings-panel, .editor-panel { padding: 22px 18px; }
@@ -341,8 +363,8 @@ button:active:not(:disabled), .primary-button:active:not(:disabled), .secondary-
   .playing-cover { width: 44px; height: 44px; }
   .playing-info strong { font-size: 12px; }
   .playing-info span { font-size: 10px; }
-  .playing-info { max-width: calc(100% - 92px); }
-  .mobile-play-control { display: flex; align-items: center; gap: 8px; }
+  .playing-info { max-width: calc(100% - 134px); }
+  .mobile-play-control { display: flex; align-items: center; gap: 4px; }
   .mobile-navigation { background: var(--surface-canvas); border: 0; height: calc(58px + env(safe-area-inset-bottom)); min-height: calc(58px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); backdrop-filter: none; }
   .mobile-navigation a { color: var(--muted); font-size: 10px; }
   .mobile-navigation a.selected { color: var(--text); }
