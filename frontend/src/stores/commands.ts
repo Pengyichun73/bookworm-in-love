@@ -5,13 +5,16 @@ import { usePlayerStore } from './player';
 import { useLibraryStore } from './library';
 import { usePlaylistsStore } from './playlists';
 import { useAuthStore } from './auth';
+import { useStudyFocusStore } from './studyFocus';
 import { isDemoMode } from '../config';
 import type { ListeningAlbum } from '../data/catalog';
 import { seekBackwardSeconds, seekForwardSeconds } from '../utils/playback';
 import { hasModalOverlay } from '../composables/useOverlay';
 
 export type CommandId = 'search.focus' | 'player.toggle' | 'player.backward' | 'player.forward' | 'player.previous' | 'player.next'
-  | 'player.queue' | 'player.detail' | 'player.latest' | 'album.open' | 'album.save' | 'album.copy'
+  | 'player.queue' | 'player.detail' | 'player.latest'
+  | 'focus.open' | 'focus.abA' | 'focus.abB' | 'focus.abClear' | 'focus.quickNote' | 'focus.ambientToggle'
+  | 'album.open' | 'album.save' | 'album.copy'
   | 'nav.discovery' | 'nav.categories' | 'nav.library' | 'nav.history' | 'nav.activity' | 'nav.profile' | 'nav.settings';
 export interface CommandInvocation { id: CommandId; album?: ListeningAlbum }
 export interface CommandView {
@@ -31,6 +34,7 @@ export const useCommandsStore = defineStore('commands', () => {
   const library = useLibraryStore();
   const playlists = usePlaylistsStore();
   const auth = useAuthStore();
+  const studyFocus = computed(() => useStudyFocusStore());
   const open = ref(false);
   const hosts = shallowRef(new Map<HostCommandId, () => unknown | Promise<unknown>>());
   const busy = ref(new Set<string>());
@@ -47,6 +51,12 @@ export const useCommandsStore = defineStore('commands', () => {
   define('player.queue', () => ({ label: player.value.queueOpen ? '关闭播放队列' : '打开播放队列', description: '查看当前队列、定时与书签', icon: 'ListMusic', run: () => { player.value.queueOpen = !player.value.queueOpen; } }));
   define('player.detail', () => ({ label: '查看当前声音', description: player.value.chapter?.title || '先选择一段声音', icon: 'Headphones', disabled: !player.value.chapter, run: () => player.value.chapter && router.push(`/track/${encodeURIComponent(String(player.value.chapter.id))}`) }));
   define('player.latest', () => ({ label: '继续最近收听', description: auth.isAuthenticated ? '比较当前账号的本机与云端记录' : '登录并连接内容服务后可用', icon: 'History', disabled: isDemoMode || !auth.isAuthenticated || player.value.loading, run: player.value.resumeLatest }));
+  define('focus.open', () => ({ label: studyFocus.value.panelOpen ? '关闭精听与专注' : '打开精听与专注', description: 'AB 复读、声景混音、番茄专注与快速笔记', icon: 'Sparkles', run: () => studyFocus.value.togglePanel() }));
+  define('focus.abA', () => ({ label: 'AB 复读：设为 A 点', description: '标记当前播放位置为复读起点', icon: 'Repeat', shortcut: '[', disabled: !player.value.chapter || !player.value.duration || player.value.loading, run: () => studyFocus.value.setPointA() }));
+  define('focus.abB', () => ({ label: 'AB 复读：设为 B 点', description: '标记当前播放位置为复读终点并开启复读', icon: 'Repeat', shortcut: ']', disabled: !player.value.chapter || !player.value.duration || player.value.loading, run: () => studyFocus.value.setPointB() }));
+  define('focus.abClear', () => ({ label: 'AB 复读：清除区间', description: '清除当前 AB 复读标记', icon: 'X', shortcut: '\\', disabled: studyFocus.value.pointA === null && studyFocus.value.pointB === null, run: () => studyFocus.value.resetAb() }));
+  define('focus.quickNote', () => ({ label: '快速时间戳笔记', description: '捕获当前时间并打开精听速记面板', icon: 'FileText', shortcut: 'Alt+N', run: () => studyFocus.value.openQuickNote() }));
+  define('focus.ambientToggle', () => ({ label: studyFocus.value.ambientEnabled ? '关闭背景声景混音' : '开启背景声景混音', description: 'Web Audio 柔和环境声与主音频混音', icon: 'Waves', disabled: !studyFocus.value.ambientSupported, run: () => studyFocus.value.toggleAmbient() }));
   const routes: { id: CommandId; label: string; path: string; icon: string }[] = [
     { id: 'nav.discovery', label: '前往发现', path: '/', icon: 'Compass' },
     { id: 'nav.categories', label: '浏览分类', path: '/categories', icon: 'LayoutGrid' },

@@ -8,6 +8,9 @@ export interface AiChatRequest {
   rankingDimension?: string;
   analysisMode?: 'summary' | 'highlights' | 'question';
   spoilerUntilMs?: number;
+  pagePath?: string;
+  pageTitle?: string;
+  playbackPositionMs?: number;
 }
 
 export interface CatalogEvidence { albumId: number | null; title: string; path: string; text: string; source: string }
@@ -62,7 +65,7 @@ export interface AiChatResponse {
   traceId: string;
   businessEvidence?: CatalogEvidence[];
   answerMode?: 'business' | 'knowledge';
-  queryStatus?: 'ok' | 'empty' | 'unavailable' | 'clarification' | 'refused';
+  queryStatus?: 'ok' | 'empty' | 'unavailable' | 'clarification' | 'refused' | 'generation_failed';
   ranking?: RankingSnapshot | null;
 }
 

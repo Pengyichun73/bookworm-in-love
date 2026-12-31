@@ -129,7 +129,7 @@ const analysisNotice = ref('');
 const contentToolsOpen = ref(false);
 const prompts = ['当前排行榜第一个的专辑是什么', '有哪些热门创作者', '最近新增的专辑有哪些', '字幕如何上传'];
 const dimensions = ['playStatNum', 'hotScore', 'subscribeStatNum', 'buyStatNum', 'commentStatNum'];
-const statusLabel = { ok: '已取得公开资料', empty: '当前无匹配结果', unavailable: '数据暂不可用', clarification: '需要补充信息', refused: '已说明访问边界' };
+const statusLabel = { ok: '已取得公开资料', empty: '当前无匹配结果', unavailable: '数据暂不可用', clarification: '需要补充信息', refused: '已说明访问边界', generation_failed: '回答生成失败，已安全降级' };
 
 function scrollToBottom() { void nextTick(() => { if (listEl.value) listEl.value.scrollTo({ top: listEl.value.scrollHeight, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }); }
 function anchorTurn(turnId?: number) {
@@ -280,10 +280,31 @@ watch(analysisTrack, () => { contentRange.value = 'heard'; manualBoundary.value 
 
 function requestSession() { return { token: auth.token, refreshToken: localStorage.getItem('refreshToken') || undefined }; }
 
-function contextRequest(question: string): AiChatRequest {
+function resolveSubject(question: string): { target: typeof subject.value; error?: string } {
+  const text = question.normalize('NFKC').replace(/[《“「"][^》”」"]*[》”」"]/gu, '');
+  const playing = /(?:当前|现在)(?:(?:正在|在)?播放(?!列表)|(?:正在|在)?听|聆听)|正在播放(?!列表)|正在听|播放器[中里]?|今聴いている|現在再生中|\b(?:currently|now)\s+playing\b/iu.test(text);
+  const page = /当前页面|本页|\bon\s+this\s+page\b/iu.test(text);
+  if (playing && page) return { target: 'none', error: '问题同时指向播放器和当前页面，请分开提问或写明作品名。' };
+  if (playing && !playingId.value) return { target: 'none', error: '播放器中没有可查询的声音，请先选择声音或写明曲名。' };
+  if (page && !pageKind.value) return { target: 'none', error: '当前页面没有可查询的作品，请打开详情页或写明作品名。' };
+  return { target: playing ? 'playing' : page ? 'page' : subject.value };
+}
+
+const inputSubject = computed(() => resolveSubject(input.value));
+const subjectHint = computed(() => {
+  const { target, error } = inputSubject.value;
+  if (error) return error;
+  if (target === subject.value) return '';
+  const label = target === 'playing' ? player.chapter?.title : pageLabel.value;
+  return contentToolsOpen.value && analysisTrack.value
+    ? '提问对象与字幕范围不一致，请切换对象或收起内容助手。'
+    : '根据问题，本次将查询「' + label + '」。';
+});
+
+function contextRequest(question: string, target: typeof subject.value): AiChatRequest {
   const request: AiChatRequest = { sessionId: sessionId.value, question };
-  if (subject.value === 'playing' && playingId.value) request.trackId = playingId.value;
-  if (subject.value !== 'page') return request;
+  if (target === 'playing' && playingId.value) request.trackId = playingId.value;
+  if (target !== 'page') return request;
   if (pageKind.value === 'creator') request.creatorId = Number(route.params.id);
   if (pageKind.value === 'track') request.trackId = Number(route.params.id);
   if (pageKind.value === 'album') request.albumId = Number(route.params.id);
@@ -297,6 +318,7 @@ function contextRequest(question: string): AiChatRequest {
 
 async function submitContent(mode: 'overview' | 'highlights' | 'question') {
   if (sending.value || !analysisTrack.value) return;
+  if (mode !== 'overview' && inputSubject.value.target !== subject.value) return;
   analysisNotice.value = '';
   let question = mode === 'overview' ? '字幕概览' : mode === 'highlights' ? `精彩片段：${input.value.trim()}` : `原文问答：${input.value.trim()}`;
   if (mode === 'question' && !input.value.trim()) { analysisNotice.value = '请先输入要核对的具体问题、主题或词语。'; return; }
@@ -322,7 +344,19 @@ async function submit(question = input.value.trim(), previous?: Message, explici
     rememberCurrent();
     return;
   }
-  const request = { ...(previous?.request || explicitRequest || contextRequest(question)), sessionId: sessionId.value };
+  const saved = previous?.request || explicitRequest;
+  const resolved = resolveSubject(question);
+  if (!saved && resolved.error) return;
+  const request = { ...(saved || contextRequest(question, resolved.target)), sessionId: sessionId.value };
+  if (!previous?.request) {
+    if (pageKind.value) {
+      request.pagePath = route.path;
+      request.pageTitle = pageLabel.value;
+    }
+    if (request.trackId && request.trackId === playingId.value && Number.isFinite(player.position) && player.position >= 0) {
+      request.playbackPositionMs = Math.floor(player.position * 1000);
+    }
+  }
   const turn = ++sequence;
   messages.value.push({ key: turn, role: 'user', content: question }); input.value = '';
   const reply: Message = { key: ++sequence, role: 'assistant', content: '', request, turnId: turn };
@@ -456,7 +490,7 @@ async function copyAnswer(message: Message) {
             :clarification="message.data?.queryStatus === 'clarification'" />
           <AiCitationList v-if="message.data?.citations?.length" :citations="message.data.citations" />
           <AiQueryDetails v-if="message.data" :response="message.data" />
-          <AiAnswerActions v-if="message.role === 'assistant' && message.content && !message.cancelled && !message.pending" :trace-id="message.data?.traceId" :feedback="message.feedback" :pending="message.feedbackPending" :retryable="Boolean(message.request) && (message.failed || message.data?.queryStatus === 'unavailable')" :busy="sending" @copy="copyAnswer(message)" @feedback="(helpful, reason) => rate(message, helpful, reason)" @retry="submit(message.request?.question, message)" />
+          <AiAnswerActions v-if="message.role === 'assistant' && message.content && !message.cancelled && !message.pending" :trace-id="message.data?.traceId" :feedback="message.feedback" :pending="message.feedbackPending" :retryable="Boolean(message.request) && (message.failed || message.data?.queryStatus === 'unavailable' || message.data?.queryStatus === 'generation_failed')" :busy="sending" @copy="copyAnswer(message)" @feedback="(helpful, reason) => rate(message, helpful, reason)" @retry="submit(message.request?.question, message)" />
           <div v-if="message.cancelled" class="ai-stopped"><span>已停止生成</span><button v-if="message.content" @click="copyAnswer(message)">复制片段</button><button v-if="message.request" :disabled="sending" @click="submit(message.request.question, message)">重新生成</button></div>
           <p v-if="message.notice" class="ai-notice" role="status">{{ message.notice }}</p>
         </article>
@@ -465,6 +499,7 @@ async function copyAnswer(message: Message) {
       <form class="ai-composer" @submit.prevent="sendInput()">
         <label class="ai-subject">本次提问对象<select v-model="subject" @change="subjectTouched = true"><option v-if="pageKind" value="page">当前页面 · {{ pageLabel }}</option><option v-if="playingId" value="playing">播放器 · {{ player.chapter?.title }}</option><option value="none">通用问题</option></select></label>
         <details v-if="analysisTrack" :open="contentToolsOpen" class="ai-content-tools" @toggle="contentToolsOpen = ($event.target as HTMLDetailsElement).open"><summary>当前声音内容助手</summary><p>仅使用公开免费、已审核且音频版本匹配的字幕。语义摘要与亮点依据实际原文生成并附时间引用；模型不可用时明确降级，不伪造分析。展开时发送也使用下方范围，收起后恢复普通问答。</p><label>字幕范围<select v-model="contentRange" :disabled="sending"><option value="heard">限定结束时间，避免后续正文</option><option value="all">允许使用全部有效字幕</option></select></label><label v-if="contentRange === 'heard'">结束时间上限（秒）<input v-model="manualBoundary" :disabled="sending" type="text" inputmode="decimal" :placeholder="analysisPosition === null ? '请手动填写；不会自动扩大范围' : `留空使用当前进度 ${analysisPosition} 秒`" /></label><small v-if="contentRange === 'heard'">只使用在上限前完整结束的句子，跨越边界的句子会排除。手填时间是本次范围，不代表已验证收听进度。概览和亮点会按需调用模型，缓存与预算由后端控制。</small><div><button type="button" :disabled="sending" @click="submitContent('overview')">章节摘要</button><button type="button" :disabled="sending" @click="submitContent('highlights')">主题亮点</button><button type="button" :disabled="sending || !input.trim()" @click="submitContent('question')">问当前声音</button></div><p v-if="analysisNotice" role="status">{{ analysisNotice }}</p></details>
+        <p v-if="subjectHint" class="ai-context" role="status">{{ subjectHint }}</p>
         <p v-if="sending && !currentSending" class="ai-context">另一个会话正在生成，你可以继续查看历史。</p>
         <div class="ai-input"><textarea ref="inputEl" v-model="input" rows="2" maxlength="500" placeholder="问问榜首是谁，或了解一张专辑…" aria-label="输入客服问题" :disabled="sending || scope === 'restoring'" @keydown="onKeydown" /><button v-if="sending" class="ai-stop" type="button" aria-label="停止生成" title="停止生成，保留已输出内容" @click="cancelPending"><span aria-hidden="true"></span></button><button v-else class="ai-send" type="submit" :disabled="!input.trim() || historyLoading || scope === 'restoring'" aria-label="发送问题"><AppIcon name="ArrowUpRight" :size="18" /></button></div>
         <div class="ai-input-meta"><span>Enter 发送 · Shift + Enter 换行</span><span>{{ input.length }}/500</span></div>
@@ -487,7 +522,7 @@ async function copyAnswer(message: Message) {
 .ai-welcome{padding:10px 4px}.ai-welcome .eyebrow{font-size:10px;color:var(--primary)}.ai-welcome h2{font-size:25px;line-height:1.5;font-weight:600;margin:12px 0}.ai-welcome>p{font-size:12px;line-height:1.9;color:var(--muted);max-width:320px}
 .ai-prompts{display:grid;gap:8px;margin-top:22px}.ai-prompts button{display:flex;justify-content:space-between;align-items:center;text-align:left;gap:10px;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--raised);color:var(--text);font-size:12px}.ai-prompts button:hover{border-color:var(--primary)}
 .ai-message{min-width:0;max-width:100%;flex-shrink:0}.ai-role{display:block;font-size:10px;color:var(--muted);margin-bottom:7px}.ai-message.user{align-self:flex-end;max-width:90%;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:14px 14px 3px 14px;padding:11px 14px}.ai-message.user .ai-role{color:var(--primary)}
-.ai-status{display:inline-block;margin-top:10px;font-size:12px;background:var(--accent-soft);color:var(--primary);padding:3px 9px;border-radius:999px}.ai-status.unavailable,.ai-status.refused{color:var(--warning);background:var(--surface-elevated)}
+.ai-status{display:inline-block;margin-top:10px;font-size:12px;background:var(--accent-soft);color:var(--primary);padding:3px 9px;border-radius:999px}.ai-status.unavailable,.ai-status.refused,.ai-status.generation_failed{color:var(--warning);background:var(--surface-elevated)}
 .ai-cancel{font-size:11px;color:var(--primary);margin-bottom:9px;padding:5px 0}.ai-notice{color:var(--muted);font-size:10px;margin-top:8px;line-height:1.8}
 .ai-content-tools{font-size:11px;color:var(--muted);margin:0 0 12px;max-height:210px;overflow:auto}.ai-content-tools summary{cursor:pointer;color:var(--text)}.ai-content-tools p,.ai-content-tools small{font-size:10px;line-height:1.8;display:block;margin-top:8px}.ai-content-tools label{display:block;font-size:10px;margin-top:9px}.ai-content-tools select,.ai-content-tools input{display:block;width:100%;margin-top:5px;padding:7px;border:1px solid var(--line);border-radius:7px;background:var(--input-bg);color:var(--text);font:inherit;font-size:11px;box-sizing:border-box}.ai-content-tools>div{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.ai-content-tools button{font-size:10px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;color:var(--primary)}.ai-content-tools button:disabled{opacity:.5}.ai-content-tools :is(input,select,summary):focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
 .ai-composer{padding:12px 16px;border-top:1px solid var(--line);flex-shrink:0}.ai-context{display:block;color:var(--muted);font-size:10px;margin-bottom:9px}.ai-input{display:flex;align-items:flex-end;gap:8px;border:1px solid var(--line);border-radius:12px;background:var(--input-bg);padding:10px}.ai-input:focus-within{border-color:var(--focus-ring);outline:2px solid var(--focus-ring);outline-offset:3px}.ai-input textarea{resize:none;flex:1;min-width:0;max-height:100px;background:transparent;border:0;outline:none;color:var(--text);font:inherit;font-size:12px;line-height:1.8}.ai-send{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--primary);color:var(--on-primary);flex-shrink:0}.ai-send:disabled{opacity:.45;cursor:default}.ai-input-meta{display:flex;justify-content:space-between;font-size:9px;color:var(--muted);margin-top:8px}.ai-panel button:focus-visible,.ai-panel a:focus-visible,.ai-fab:focus-visible,.ai-details summary:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
