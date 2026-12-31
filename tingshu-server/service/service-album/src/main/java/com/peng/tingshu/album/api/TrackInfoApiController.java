@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.peng.tingshu.album.mapper.TrackInfoMapper;
 import com.peng.tingshu.album.service.TrackInfoService;
+import com.peng.tingshu.album.service.TrackUploadRequestService;
 import com.peng.tingshu.album.service.ContentPermissionService;
 import com.peng.tingshu.model.album.TrackInfo;
 import com.peng.tingshu.common.login.annotation.TingshuLogin;
@@ -30,6 +31,8 @@ public class TrackInfoApiController {
 
 	@Autowired
 	private TrackInfoService trackInfoService;
+	@Autowired
+	private TrackUploadRequestService uploadRequests;
     @Autowired
     private TrackInfoMapper trackInfoMapper;
 	@Autowired
@@ -57,11 +60,20 @@ public class TrackInfoApiController {
 	@TingshuLogin
 	@Operation(summary = "上传声音")
 	@AuditLog(action = "TRACK_UPLOAD", resourceType = "track")
-	public Result uploadTrack(MultipartFile file) {
+	public Result uploadTrack(MultipartFile file, @RequestParam(required = false) String requestId) {
 		// 文件在vod中的id mediaFileId
 		// 文件在vod中的地址 mediaUrl
-		Map<String, Object> map = trackInfoService.uploadTrack(file);
+		Map<String, Object> map = trackInfoService.uploadTrack(file, requestId);
 		return Result.ok(map);
+	}
+
+	@GetMapping("/uploadResult")
+	@TingshuLogin
+	@Operation(summary = "核对本人原上传请求或媒体编号对应的声音")
+	public Result<Map<String, Object>> uploadResult(@RequestParam(required = false) String requestId,
+			@RequestParam(required = false) String mediaFileId, jakarta.servlet.http.HttpServletResponse response) {
+		response.setHeader("Cache-Control", "private, no-store");
+		return Result.ok(uploadRequests.result(requestId, mediaFileId));
 	}
 
 	// Request URL: http://192.168.200.1:8500/api/album/trackInfo/saveTrackInfo

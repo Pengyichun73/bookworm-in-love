@@ -65,8 +65,8 @@ public class TrackInfoServiceImpl extends ServiceImpl<TrackInfoMapper, TrackInfo
 	private com.peng.tingshu.album.service.ListeningAccessService listeningAccessService;
 
 	@Override
-	public Map<String, Object> uploadTrack(MultipartFile file) {
-		return vodService.uploadTrack(file);
+	public Map<String, Object> uploadTrack(MultipartFile file, String requestId) {
+		return vodService.uploadTrack(file, requestId);
 	}
 
 	@Transactional(rollbackFor = Exception.class)

@@ -32,13 +32,13 @@ public class KnowledgeOperations {
     public List<Map<String, Object>> feedback(int page, int size) {
         size = limit(size);
         return jdbc.queryForList("SELECT f.id,f.helpful,f.question,f.reason,f.trace_id,f.create_time,COALESCE(r.state,'open') AS resolution_state,r.note,r.faq_id "
-                + "FROM ai_feedback f LEFT JOIN ai_feedback_resolution r ON r.feedback_id=f.id ORDER BY f.id DESC LIMIT ? OFFSET ?", size, offset(page, size));
+                + "FROM ai_feedback f LEFT JOIN ai_feedback_resolution r ON r.feedback_id=f.id WHERE f.helpful IS NOT NULL ORDER BY f.id DESC LIMIT ? OFFSET ?", size, offset(page, size));
     }
 
     @Transactional
     public void resolve(long id, String state, String note, Long faqId) {
         if (!List.of("open", "reviewed", "knowledge_updated", "not_a_gap").contains(state == null ? "" : state) || note == null || note.isBlank() || note.length() > 1000) throw new GuiguException(400, "请提供有效处理状态和说明");
-        if (jdbc.queryForList("SELECT id FROM ai_feedback WHERE id=? FOR UPDATE", id).isEmpty()) throw new GuiguException(404, "反馈不存在");
+        if (jdbc.queryForList("SELECT id FROM ai_feedback WHERE id=? AND helpful IS NOT NULL FOR UPDATE", id).isEmpty()) throw new GuiguException(404, "反馈不存在");
         if ("knowledge_updated".equals(state) && faqId == null) throw new GuiguException(400, "知识修订需关联真实FAQ");
         if (faqId != null && jdbc.queryForList("SELECT id FROM ai_kb_document WHERE id=? AND owner_user_id IS NULL AND is_deleted=0 AND source_type='faq'", faqId).isEmpty()) throw new GuiguException(400, "关联FAQ不是有效公共来源");
         jdbc.update("INSERT INTO ai_feedback_resolution(feedback_id,state,note,faq_id) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE state=VALUES(state),note=VALUES(note),faq_id=VALUES(faq_id),update_time=CURRENT_TIMESTAMP", id, state, note.trim(), faqId);

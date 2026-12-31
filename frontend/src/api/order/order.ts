@@ -15,6 +15,11 @@ class CateGory extends Service {
   getBalanceSummary() {
     return this.get<BalanceSummary>({ url: '/api/account/userAccount/summary' })
   }
+  balanceResult(tradeNo: string) {
+    return this.get<{ status: 'unknown'; quoteExpired?: boolean } | {
+      status: 'found'; orderNo: string; orderStatus: string; fulfillmentStatus: 'pending' | 'completed'
+    }>({ url: '/api/order/orderInfo/balanceResult/' + encodeURIComponent(tradeNo), loading: false })
+  }
   getBalanceStatus(orderNo: string | number) {
     return this.get<SubmitOrderInterface>({ url: `/api/order/orderInfo/balanceStatus/${orderNo}`, loading: false })
   }

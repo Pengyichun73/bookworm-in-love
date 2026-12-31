@@ -6,6 +6,7 @@ import com.peng.tingshu.ai.config.AiProperties;
 import com.peng.tingshu.ai.prompt.PromptTemplate;
 import com.peng.tingshu.ai.vo.ChatRequest;
 import com.peng.tingshu.ai.vo.ChatResponse;
+import com.peng.tingshu.common.execption.GuiguException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -23,6 +24,8 @@ public class AiChatService {
     private final RetrievalService retrievalService;
     private final ChatClient chatClient;
     private final ChatSessionService chatSessionService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ChatAttemptService attempts;
     private final CatalogQuestionService catalogQuestions;
     private final RankingQueryService rankingQueries;
     private final CreatorQuestionService creatorQuestions;
@@ -59,13 +62,17 @@ public class AiChatService {
         if (owned) { execution = new AiExecution(null, null); AiExecution.install(execution); }
         try (var lookup = new AnswerCoverLookup(mediaCovers, execution)) {
             execution.onMediaEvidence(lookup::start);
-            ChatResponse response = answer(request, userId, ip, lookup);
+            ChatRequest effective = attempts.prepare(userId, request, TraceContext.ensureId());
+            ChatResponse response = answer(effective, userId, ip, lookup);
             response.setSessionId(request.getSessionId());
+            response.setRequestId(request.getRequestId());
+            response.setCurrentRevisionId(execution.currentRevisionId());
             execution.check();
             lookup.finish(response);
             if (execution.hasQuestion()) {
-                execution.complete(() -> chatSessionService.record(userId, request.getSessionId(), request.getQuestion().trim(),
-                        response.getTraceId(), "completed", response, null));
+                boolean failed = "generation_failed".equals(response.getQueryStatus()) || "unavailable".equals(response.getQueryStatus());
+                execution.complete(() -> chatSessionService.record(userId, request.getSessionId(), request.getRequestId(), effective.getQuestion(),
+                        response.getTraceId(), failed ? "failed" : "completed", response, null));
             }
             return response;
         } finally {
@@ -82,15 +89,18 @@ public class AiChatService {
 
         String question = AiRequestContext.normalizeQuestion(request == null ? null : request.getQuestion());
         if (question.isEmpty()) {
+            response.setQueryStatus("invalid_question");
             response.setAnswer("请先告诉我你想咨询的问题。");
             return response;
         }
         if (question.length() > 500) {
+            response.setQueryStatus("invalid_question");
             response.setAnswer("问题太长了，请压缩到 500 字以内。");
             return response;
         }
         if (!chatSessionService.allow(userId, ip,
                 properties.getChatLimit().getUserPerHour(), properties.getChatLimit().getIpPerHour())) {
+            response.setQueryStatus("rate_limited");
             response.setAnswer("咨询太频繁了，请稍后再试。");
             return response;
         }
@@ -103,8 +113,35 @@ public class AiChatService {
         AiRequestContext context = AiRequestContext.from(request, userId, ip, traceId);
         request.setQuestion(context.question());
         AiExecution.current().setRequestContext(context);
-        AiExecution.current().acceptQuestion();
-        ChatSessionService.SessionState session = chatSessionService.load(userId, request.getSessionId());
+        if (userId == null && request.getGuestTurns() != null && !request.getGuestTurns().isEmpty()) {
+            if (!request.isGuestContextConsent() || request.getGuestTurns().size() > 6)
+                throw new GuiguException(400, "请确认仅携带当前分支最近六轮有效问答");
+            for (var turn : request.getGuestTurns()) {
+                if (turn != null && turn.question() != null && turn.question().length() <= 500
+                        && boundaryAnswer(AiRequestContext.normalizeQuestion(turn.question())) != null)
+                    throw new GuiguException(400, "请移除涉及受限操作或个人信息的历史问题");
+            }
+            var last = request.getGuestTurns().getLast();
+            if (last != null && "completed".equals(last.status()) && QuestionScope.followUp(question)
+                    && !QuestionScope.explicitSubject(question) && QuestionScope.title(question) == null
+                    && request.getTrackId() == null && request.getAlbumId() == null && request.getCreatorId() == null
+                    && request.getRankingCategoryId() == null && request.getRetryTraceId() == null) {
+                request.setTrackId(last.trackId());
+                request.setAlbumId(last.albumId());
+                request.setCreatorId(last.creatorId());
+                verifySubject(request);
+            }
+        }
+        if (request.getRetryTraceId() != null) {
+            verifySubject(request);
+            if (request.getSourceVersion() != null) audioContent.verifyRevision(request);
+        }
+        AiExecution.current().check();
+        var accepted = userId == null ? attempts.startGuest(request, traceId) : attempts.start(userId, request, traceId);
+        AiExecution.current().acceptQuestion(accepted.questionId());
+        AiExecution.current().status("retrieving");
+        AiExecution.current().onTranscript((track, revision) -> attempts.transcript(userId, request, traceId, track, revision));
+        ChatSessionService.SessionState session = accepted.history();
         List<String> parts = QuestionScope.parts(question);
         if (parts.size() > 1 && faqAnswers.supports(question) && !faqAnswers.multipleTopics(question)) {
             parts = List.of(question);
@@ -142,8 +179,22 @@ public class AiChatService {
             response = answerScoped(QuestionScope.resolve(request, session), session, lookup, false, userId);
         }
         response.setTraceId(TraceContext.ensureId());
+        response.setQuestionId(accepted.questionId());
         response.setLatencyMs(System.currentTimeMillis() - start);
         return response;
+    }
+
+    private void verifySubject(ChatRequest request) {
+        if (request.getTrackId() != null || request.getAlbumId() != null) {
+            var current = catalogQuestions.query("当前作品", request.getAlbumId(), request.getTrackId());
+            if (current.outcome() == QueryOutcome.DEPENDENCY_UNAVAILABLE)
+                throw new GuiguException(503, "原作品暂时无法核对，请稍后再试");
+            if (current.value().isEmpty()) throw new GuiguException(410, "原作品已下架或当前无权访问");
+        }
+        if (request.getCreatorId() != null) {
+            var creator = creatorQuestions.query("介绍一下这位创作者", request.getCreatorId());
+            if (!"ok".equals(creator.status())) throw new GuiguException(409, "原创作者暂不可用，请重新选择");
+        }
     }
 
     private ChatResponse answerScoped(ChatRequest request, ChatSessionService.SessionState session,
@@ -166,6 +217,7 @@ public class AiChatService {
         String question = request.getQuestion().trim();
         String boundary = boundaryAnswer(question);
         if (boundary != null) {
+            AiExecution.current().recordRoute("boundary");
             response.setAnswer(boundary);
             response.setAnswerMode("business");
             response.setRetrievalMode("business");
@@ -173,9 +225,16 @@ public class AiChatService {
             response.setLatencyMs(System.currentTimeMillis() - start);
             return response;
         }
+        if (QuestionScope.explicitSubject(question) && QuestionScope.title(question) == null
+                && request.getTrackId() == null && request.getAlbumId() == null && request.getCreatorId() == null
+                && request.getRankingCategoryId() == null && request.getRankingDimension() == null) {
+            AiExecution.current().recordRoute("missing_subject");
+            return clarification("没有收到当前页面或播放器对应的作品，请选择提问对象或写明作品名。");
+        }
         boolean deterministicSongFact = SongQuestionService.isDeterministicFact(question);
         if (deterministicOnly && ((request.getAnalysisMode() != null && !deterministicSongFact)
                 || request.getSpoilerUntilMs() != null || audioContent.supports(question))) {
+            AiExecution.current().recordRoute("compound_audio");
             response.setAnswer("这一项尚未执行音频分析。请单独发送并指定声音及所需时间上限，以免组合提问拆分后丢失防剧透范围；本项没有读取正文或调用模型。");
             response.setAnswerMode("business");
             response.setRetrievalMode("business");
@@ -184,14 +243,17 @@ public class AiChatService {
         }
         var namedContent = SongQuestionService.contentReference(question);
         if (namedContent != null && songQuestions != null && !QuestionScope.multipleTitles(question)) {
+            AiExecution.current().recordRoute("named_content");
             flow.execute();
             return answerNamedContent(request, session, lookup, deterministicOnly, namedContent, userId);
         }
         if (QuestionScope.conflictingReference(request) || QuestionScope.multipleTitles(question) && !songQuestions.supports(question)) {
+            AiExecution.current().recordRoute("subject_conflict");
             return clarification("本项涉及不同或不明确的声音、专辑或创作者，尚未执行查询。请注明对应实体，或用分号拆开多个作品，不能将专辑、声音和创作者视为同一个对象。");
         }
         if (request.getAnalysisMode() == null && request.getSpoilerUntilMs() == null
                 && faqAnswers.multipleTopics(question)) {
+            AiExecution.current().recordRoute("multiple_topics");
             response.setAnswer("本项包含多个查询主题，尚未分别处理。请用分号分开各个问题，并为每项注明作品、创作者或规则主题；我不会只回答其中一项后把整次咨询标记为已处理。");
             response.setAnswerMode("business");
             response.setRetrievalMode("business");
@@ -199,6 +261,7 @@ public class AiChatService {
             return response;
         }
         if (tasteQuestions != null && tasteQuestions.supports(question)) {
+            AiExecution.current().recordRoute("taste");
             flow.execute();
             ChatResponse taste = tasteQuestions.answer(request, session, userId);
             taste.setTraceId(response.getTraceId());
@@ -240,6 +303,8 @@ public class AiChatService {
                 .map(com.peng.tingshu.vo.album.CatalogEvidence::path).distinct().toList();
         String selected = wanted != null && matched.contains(wanted) ? wanted : null;
         if (selected == null && sameRequestedSong(requestedTrack, reference.title())) selected = wanted;
+        if (selected == null && wanted != null && original.getRetryTraceId() != null)
+            throw new GuiguException(409, "原声音与当前公开资料不匹配，请重新选择");
         if (selected == null && matched.size() == 1 && "ok".equals(identified.getQueryStatus())) selected = matched.getFirst();
         if (selected == null) return "ok".equals(identified.getQueryStatus())
                 ? clarification("找到多个公开声音版本，请先选择一个版本，再讨论其内容。") : identified;
@@ -303,6 +368,11 @@ public class AiChatService {
             case SONG -> {
                 ChatResponse song = songQuestions.answer(question, request.getTrackId());
                 if (song != null) {
+                    if (!deterministicOnly && song.getCitations().size() == 1) {
+                        var citation = song.getCitations().getFirst();
+                        if ("transcript".equals(citation.getSourceKind()) && citation.getTrackId() != null && citation.getRevisionId() != null)
+                            AiExecution.current().transcript(citation.getTrackId(), citation.getRevisionId());
+                    }
                     if (!deterministicOnly && "empty".equals(song.getQueryStatus())) song = songCandidates(question, song);
                     song.setTraceId(response.getTraceId());
                     song.setLatencyMs(System.currentTimeMillis() - start);
@@ -466,7 +536,7 @@ public class AiChatService {
         response.setCitations(citations);
 
         boolean needsTranscript = contextTrack != null && !containsAny(question, "简介", "介绍", "分类", "标签", "评论", "评价", "口碑");
-        boolean transcriptFound = retrieval.isGenerationAllowed() && retrieval.getChunks().stream().anyMatch(chunk ->
+        boolean transcriptFound = contextTrack != null && retrieval.isGenerationAllowed() && retrieval.getChunks().stream().anyMatch(chunk ->
                 "transcript".equals(chunk.getCandidate().getSourceKind()) && contextTrack.equals(chunk.getCandidate().getSourceId()));
         if (needsTranscript && !transcriptFound) {
             QueryOutcome transcriptOutcome = retrieval.getOutcome().unavailable() ? retrieval.getOutcome()
@@ -483,6 +553,7 @@ public class AiChatService {
             return response;
         }
 
+        if (transcriptFound) AiExecution.current().transcript(contextTrack, audioContent.currentRevision(contextTrack));
         String answer;
         boolean generationAllowed = retrieval.isGenerationAllowed() || businessAvailable;
         if (chatClient.isConfigured() && generationAllowed) {

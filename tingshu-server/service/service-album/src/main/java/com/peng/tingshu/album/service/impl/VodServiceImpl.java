@@ -2,6 +2,7 @@ package com.peng.tingshu.album.service.impl;
 
 import com.peng.tingshu.album.config.VodConstantProperties;
 import com.peng.tingshu.album.service.VodService;
+import com.peng.tingshu.album.service.TrackUploadRequestService;
 import com.peng.tingshu.common.execption.GuiguException;
 import com.peng.tingshu.common.util.UploadFileUtil;
 import com.peng.tingshu.vo.album.TrackMediaInfoVo;
@@ -40,8 +41,11 @@ public class VodServiceImpl implements VodService {
     @Autowired
     private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
 
+    @Autowired
+    private TrackUploadRequestService uploadRequests;
+
     @Override
-    public Map<String, Object> uploadTrack(MultipartFile file) {
+    public Map<String, Object> uploadTrack(MultipartFile file, String requestId) {
         Long subAppId = vodConstantProperties.requireSubAppId();
         String filename = file == null ? null : file.getOriginalFilename();
         if (file == null || file.isEmpty() || filename == null
@@ -52,8 +56,11 @@ public class VodServiceImpl implements VodService {
             throw new GuiguException(400, "音频文件不能超过 50 MB");
         }
 
-        String mediaFileUrl = UploadFileUtil.uploadTempPath(vodConstantProperties.getTempPath(), file);
+        uploadRequests.begin(requestId);
+        String mediaFileUrl = null;
+        boolean commitStarted = false;
         try {
+            mediaFileUrl = UploadFileUtil.uploadTempPath(vodConstantProperties.getTempPath(), file);
             VodClient vodClient = new VodClient(new Credential(vodConstantProperties.getSecretId(),
                     vodConstantProperties.getSecretKey()), vodConstantProperties.getRegion());
             String extension = filename.substring(filename.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
@@ -93,10 +100,13 @@ public class VodServiceImpl implements VodService {
             CommitUploadRequest commit = new CommitUploadRequest();
             commit.setSubAppId(subAppId);
             commit.setVodSessionKey(upload.getVodSessionKey());
+            commitStarted = true;
             CommitUploadResponse response = vodClient.CommitUpload(commit);
+            uploadRequests.uploaded(requestId, response.getFileId());
             log.info("Upload FileId = {}", response.getFileId());
 
             HashMap<String, Object> map = new HashMap<>();
+            if (requestId != null) map.put("requestId", requestId);
             map.put("mediaFileId", response.getFileId());
             map.put("mediaUrl", response.getMediaUrl());
             redisTemplate.opsForValue().set("vod:upload:owner:" + response.getFileId(),
@@ -105,10 +115,12 @@ public class VodServiceImpl implements VodService {
             return map;
         } catch (Exception e) {
             log.error("上传音频文件到VOD失败，异常类型：{}", e.getClass().getSimpleName());
+            if (!commitStarted) uploadRequests.failedBeforeCommit(requestId);
+            else if (requestId != null) throw new GuiguException(503, "上传结果未确认，请按原请求核对，避免重复上传");
             throw new GuiguException(201, "上传音频文件到vod失败");
         } finally {
             try {
-                java.nio.file.Files.deleteIfExists(java.nio.file.Path.of(mediaFileUrl));
+                if (mediaFileUrl != null) java.nio.file.Files.deleteIfExists(java.nio.file.Path.of(mediaFileUrl));
             } catch (java.io.IOException exception) {
                 log.warn("VOD 临时文件清理失败");
             }

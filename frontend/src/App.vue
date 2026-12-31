@@ -22,12 +22,17 @@ import { getContentSuggestions, type ContentSuggestion } from './utils/contentSu
 import { isComposingKey, isEditingTarget } from './utils/keyboard';
 import { readLocal, saveLocal } from './utils/storage';
 import { useSidebarResize } from './composables/useSidebarResize';
+import { onReconnect, useConnectivity } from './composables/useConnectivity';
 import { useOverlay, useOverlayHostStyle, useOverlayNoticeStyle } from './composables/useOverlay';
 
 const route = useRoute();
 const router = useRouter();
 const library = useLibraryStore();
 const auth = useAuthStore();
+const { online, restored } = useConnectivity();
+onReconnect(() => {
+  if (!route.meta.embed && auth.restoreError && !auth.loading) void auth.initialize();
+});
 const commands = useCommandsStore();
 const immersiveNowPlaying = useImmersiveNowPlaying();
 const ImmersiveNowPlaying = defineAsyncComponent(() => import('./components/ImmersiveNowPlaying.vue'));
@@ -237,7 +242,15 @@ async function copyNoticeTrace() {
     <div class="topbar-actions"><button class="icon-button command-trigger" aria-label="打开命令与搜索面板" title="命令与搜索（Ctrl / ⌘ K）" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" :aria-expanded="commands.open" @click="openCommands"><AppIcon name="Menu" :size="19" /></button><button class="icon-button notification-button" aria-label="消息通知" @click="library.notify(isDemoMode ? '通知服务尚未连接。' : '通知功能暂未开放。')"><AppIcon name="Bell" :size="19" /></button><RouterLink class="mcp-entry" to="/mcp/connections" aria-label="MCP 接入与 API 密钥"><i aria-hidden="true" /><span>MCP 接入</span></RouterLink><RouterLink class="icon-button" to="/settings" aria-label="设置"><AppIcon name="Settings" :size="19" /></RouterLink><button class="avatar" :aria-label="auth.isAuthenticated ? '查看个人中心' : '前往登录或注册'" @click="openAccountEntry"><img v-if="auth.profile?.avatarUrl" :src="auth.profile.avatarUrl" alt="" /><AppIcon v-else name="User" :size="19" /></button></div>
   </header>
 
-  <main id="main-content" ref="mainContent" class="main-content" :style="mainOverlayStyle" tabindex="-1"><RouterView v-slot="{ Component }"><Transition name="page"><div :key="viewKey" class="route-surface"><component :is="Component" /></div></Transition></RouterView></main>
+  <main id="main-content" ref="mainContent" class="main-content" :style="mainOverlayStyle" tabindex="-1">
+    <div v-if="!online || restored || auth.restoreError" class="connection-status" role="status" aria-live="polite">
+      <span v-if="!online">网络已断开，联网功能暂不可用</span>
+      <span v-else-if="auth.restoreError">{{ auth.restoreError }}</span>
+      <span v-else>网络已恢复</span>
+      <button v-if="online && auth.restoreError" type="button" :disabled="auth.restoring || auth.loading" @click="auth.initialize()">{{ auth.restoring ? '正在确认…' : '重试' }}</button>
+    </div>
+    <RouterView v-slot="{ Component }"><Transition name="page"><div :key="viewKey" class="route-surface"><component :is="Component" /></div></Transition></RouterView>
+  </main>
   <PlayerBar />
   <StudyFocusDrawer />
   <AiSupportDrawer />
@@ -268,6 +281,9 @@ async function copyNoticeTrace() {
 </template>
 
 <style scoped>
+.connection-status{position:sticky;top:0;z-index:4;display:flex;align-items:center;justify-content:center;gap:12px;padding:8px 14px;margin-bottom:12px;background:var(--surface-overlay);border:1px solid var(--border-strong);border-radius:8px;color:var(--text);font-size:13px;line-height:1.6}
+.connection-status button{flex:none;color:var(--primary);font-weight:700;padding:5px}
+.connection-status button:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
 .search-submit{flex-shrink:0;padding:5px 9px;border-radius:999px;color:var(--muted);font-size:14px}.search-submit:hover{color:var(--text);background:var(--surface-hover)}.search-submit:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
 .error-notice{border-color:var(--muted)}
 .notice-trace{display:block;overflow-wrap:anywhere;font-size:10px;user-select:text}

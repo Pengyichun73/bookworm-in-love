@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 
 final class QuestionScope {
     private static final Pattern TITLE = Pattern.compile("《([^》]{1,80})》");
-    private static final Pattern QUOTE = Pattern.compile("[“‘\"]([^”’\"]{1,180})[”’\"]");
+    private static final Pattern QUOTE = Pattern.compile("[“‘「\"]([^”’」\"]{1,180})[”’」\"]");
     private static final Pattern FOLLOW_UP = Pattern.compile("(?s).*(当前|正在播放|这首|这张|这段|这句|这个声音|该声音|该专辑|这位|这个用户|他的|她的|它的|刚才|谁唱的|介绍一下|多少集).*");
     private static final Pattern QUESTION_START = Pattern.compile("^(?:请问|帮我)?(?:怎么|如何|能否|是否|有没有|介绍|查找|搜索|谁唱的|这首|这张|这位|他的|她的|《)");
 
@@ -128,12 +128,14 @@ final class QuestionScope {
     static ChatRequest resolve(ChatRequest original, ChatSessionService.SessionState session) {
         ChatRequest scoped = copy(original, original.getQuestion());
         String question = original.getQuestion().trim();
+        if (original.getRetryTraceId() != null && (original.getTrackId() != null
+                || original.getAlbumId() != null || original.getCreatorId() != null)) return scoped;
         SongQuestionService.ContentReference namedContent = SongQuestionService.contentReference(question);
         if (title(question) != null || namedContent != null) {
             Long currentTrack = namedContent == null ? null : scoped.getTrackId();
             clearEntities(scoped);
             if (currentTrack != null && currentTrack > 0) scoped.setTrackId(currentTrack);
-        } else if (followUp(question) && original.getAlbumId() == null && original.getTrackId() == null
+        } else if (!explicitSubject(question) && followUp(question) && original.getAlbumId() == null && original.getTrackId() == null
                 && original.getCreatorId() == null && original.getRankingCategoryId() == null) {
             JSONObject slots = session.getSlots();
             if (slots != null) {
@@ -159,6 +161,7 @@ final class QuestionScope {
         ChatRequest scoped = new ChatRequest();
         scoped.setQuestion(question);
         scoped.setSessionId(original.getSessionId());
+        scoped.setRetryTraceId(original.getRetryTraceId());
         scoped.setAlbumId(original.getAlbumId());
         scoped.setTrackId(original.getTrackId());
         scoped.setCreatorId(original.getCreatorId());

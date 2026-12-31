@@ -1,4 +1,5 @@
-import { computed, ref } from 'vue';
+import { computed, onScopeDispose, ref } from 'vue';
+import { RequestError } from '../utils/errors';
 import { defineStore } from 'pinia';
 import { user as userApi } from '../api';
 import { isDemoMode } from '../config';
@@ -33,6 +34,8 @@ export const useAuthStore = defineStore('auth', () => {
   const providers = ref<OAuthProviderStatus[]>([...DEFAULT_PROVIDERS]);
   const loading = ref(false);
   const ready = ref(false);
+  const restoreError = ref('');
+  const restoring = ref(false);
   let sessionVersion = 0;
   const sessionRevision = ref(0);
   let accountRequestVersion = 0;
@@ -45,6 +48,8 @@ export const useAuthStore = defineStore('auth', () => {
   const isAuthenticated = computed(() => Boolean(token.value && profile.value));
 
   function setSession(nextToken: string, nextUser?: UserInfoInterface | null) {
+    restoreError.value = '';
+    ready.value = false;
     sessionVersion++;
     if (nextToken) {
       localStorage.setItem('token', nextToken);
@@ -95,8 +100,9 @@ export const useAuthStore = defineStore('auth', () => {
     const version = sessionVersion;
     initializationVersion = version;
     initializationOperation = accountRequestVersion;
+    restoring.value = true;
     const request = restoreIdentity(version, accountRequestVersion).finally(() => {
-      if (initialization === request) initialization = undefined;
+      if (initialization === request) { initialization = undefined; restoring.value = false; }
     });
     initialization = request;
     return request;
@@ -110,13 +116,35 @@ export const useAuthStore = defineStore('auth', () => {
     if (token.value) {
       try {
         const res = await userApi.getUserInfo();
-        if (version === sessionVersion && operation === accountRequestVersion) profile.value = res.data;
-      } catch {
-        if (version === sessionVersion && operation === accountRequestVersion) clearSession();
+        if (version !== sessionVersion || operation !== accountRequestVersion) return;
+        if (!Number.isSafeInteger(res.data?.id) || res.data.id <= 0) throw new Error();
+        profile.value = res.data;
+        restoreError.value = '';
+      } catch (failure) {
+        if (version !== sessionVersion || operation !== accountRequestVersion) return;
+        if (failure instanceof RequestError && (failure.code === 401 || failure.code === 208)) clearSession();
+        else restoreError.value = profile.value ? '账号资料暂未更新' : '暂时无法确认登录身份，个人数据已暂停加载';
+        return;
       }
     }
     if (operation === accountRequestVersion && (version === sessionVersion || !token.value)) ready.value = true;
   }
+
+  function syncSession(event: StorageEvent) {
+    if (event.storageArea !== localStorage || (event.key !== 'token' && event.key !== null)) return;
+    const current = localStorage.getItem('token') || '';
+    if (token.value === current) return;
+    accountRequestVersion++;
+    loading.value = ready.value = false;
+    restoreError.value = '';
+    profile.value = null;
+    token.value = current;
+    sessionRevision.value = ++sessionVersion;
+    if (current) void initialize();
+    else ready.value = true;
+  }
+  window.addEventListener('storage', syncSession);
+  onScopeDispose(() => window.removeEventListener('storage', syncSession));
 
   async function authenticate(request: () => Promise<{ data: LoginResponseInterface }>) {
     const operation = ++accountRequestVersion;
@@ -127,9 +155,9 @@ export const useAuthStore = defineStore('auth', () => {
       setSession(res.data.token, res.data.user || null);
       const version = sessionVersion;
       if (!profile.value) {
-        const identity = await userApi.getUserInfo();
+        await initialize();
         if (operation !== accountRequestVersion || version !== sessionVersion) throw new Error('账号状态已变化，请重新登录。');
-        profile.value = identity.data;
+        if (!profile.value) throw new Error(restoreError.value || '登录身份暂时无法确认，请重试。');
       }
       ready.value = true;
       return res.data;
@@ -175,6 +203,7 @@ export const useAuthStore = defineStore('auth', () => {
       if (operation !== accountRequestVersion || version !== sessionVersion) throw new Error('账号状态已变化，请重新登录。');
       if (res.data.token) {
         setSession(res.data.token, res.data.user || profile.value);
+        ready.value = true;
       }
       return res.data;
     } finally {
@@ -204,6 +233,8 @@ export const useAuthStore = defineStore('auth', () => {
     providers,
     loading,
     ready,
+    restoreError,
+    restoring,
     isAuthenticated,
     initialize,
     loadProviders,

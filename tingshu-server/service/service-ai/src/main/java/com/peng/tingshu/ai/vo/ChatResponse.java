@@ -8,6 +8,9 @@ import java.util.List;
 @Data
 public class ChatResponse {
     private String sessionId;
+    private String requestId;
+    private String questionId;
+    private Long currentRevisionId;
     private String answer;
     private List<Citation> citations = new ArrayList<>();
     private String retrievalMode;

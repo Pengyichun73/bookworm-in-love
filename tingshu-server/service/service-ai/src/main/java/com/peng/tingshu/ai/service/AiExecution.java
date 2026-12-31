@@ -19,6 +19,9 @@ public final class AiExecution {
     private final Consumer<String> delta;
     private final String token;
     private Consumer<String> status = value -> {};
+    private Consumer<String> accepted = id -> {};
+    private java.util.function.BiConsumer<Long, Long> transcript = (track, revision) -> {};
+    private Long currentRevisionId;
     private Consumer<List<MediaCardVo>> cardsListener = items -> {};
     private Consumer<List<MediaPatchVo>> patchListener = patches -> {};
     private Consumer<com.peng.tingshu.ai.vo.ChatResponse> mediaEvidence;
@@ -78,7 +81,19 @@ public final class AiExecution {
     public synchronized AiRequestContext requestContext() { return requestContext; }
     public void expire() { timedOut.set(true); cancel(); }
     public synchronized boolean isCompleted() { return completed; }
-    public synchronized void acceptQuestion() { check(); questionAccepted = true; }
+    public void onAccepted(Consumer<String> listener) { accepted = listener; }
+    void onTranscript(java.util.function.BiConsumer<Long, Long> listener) { transcript = listener; }
+    void transcript(long trackId, long revision) {
+        check();
+        transcript.accept(trackId, revision);
+        currentRevisionId = revision;
+    }
+    Long currentRevisionId() { return currentRevisionId; }
+    public void acceptQuestion(String questionId) {
+        synchronized (this) { questionAccepted = true; }
+        check();
+        accepted.accept(questionId);
+    }
     public synchronized boolean hasQuestion() { return questionAccepted; }
     public synchronized void complete(Runnable save) { check(); save.run(); completed = true; }
     public void markUserCancelled() { cancel(true); }

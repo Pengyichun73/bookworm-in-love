@@ -5,10 +5,12 @@ import com.peng.tingshu.ai.service.AiExecution;
 import com.peng.tingshu.ai.service.AiKnowledgeMetrics;
 import com.peng.tingshu.ai.service.AiStreamRegistry;
 import com.peng.tingshu.ai.service.ChatSessionService;
+import com.peng.tingshu.ai.service.ChatAttemptService;
 import com.peng.tingshu.ai.vo.CancelChatRequest;
 import com.peng.tingshu.ai.vo.ChatRequest;
 import com.peng.tingshu.ai.vo.ChatResponse;
 import com.peng.tingshu.common.login.annotation.TingshuLogin;
+import com.peng.tingshu.common.execption.GuiguException;
 import com.peng.tingshu.common.result.Result;
 import com.peng.tingshu.common.trace.TraceContext;
 import com.peng.tingshu.common.util.AuthContextHolder;
@@ -59,6 +61,13 @@ public class AiChatApiController {
         try (var permit = capacity.acquire(execution)) {
             response = aiChatService.chat(request, userId, servletRequest.getRemoteAddr());
             return Result.ok(response);
+        } catch (ChatAttemptService.RevisionChanged changed) {
+            ChatResponse conflict = new ChatResponse();
+            conflict.setTraceId(traceId);
+            conflict.setSessionId(request.getSessionId());
+            conflict.setRequestId(request.getRequestId());
+            conflict.setCurrentRevisionId(changed.revision());
+            return Result.build(conflict, 409, changed.getMessage());
         } catch (CancellationException failure) {
             if (execution.isTimedOut()) throw new com.peng.tingshu.common.execption.GuiguException(504, "咨询处理超时，请稍后重试。");
             throw failure;
@@ -77,6 +86,14 @@ public class AiChatApiController {
         return Result.ok(Map.of("traceId", request.getTraceId(), "status", status));
     }
 
+    @GetMapping("/chat/result")
+    @TingshuLogin(required = false)
+    public Result<Map<String, Object>> result(@RequestParam String sessionId, @RequestParam String requestId,
+                                              jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "private, no-store");
+        return Result.ok(sessions.result(AuthContextHolder.getUserId(), sessionId, requestId));
+    }
+
     @PostMapping(value = "/chat/stream", produces = "text/event-stream")
     @TingshuLogin(required = false)
     public SseEmitter stream(@RequestBody ChatRequest request, HttpServletRequest servletRequest, jakarta.servlet.http.HttpServletResponse httpResponse) {
@@ -84,6 +101,8 @@ public class AiChatApiController {
         httpResponse.setHeader("Cache-Control", "no-store, no-transform");
         httpResponse.setHeader("X-Accel-Buffering", "no");
         String traceId = TraceContext.ensureId().toLowerCase(java.util.Locale.ROOT);
+        if (request.getRequestId() == null) request.setRequestId(traceId);
+        ChatAttemptService.checkRequestId(request.getRequestId());
         Long userId = AuthContextHolder.getUserId();
         String ip = servletRequest.getRemoteAddr();
         var context = TraceContext.snapshot();
@@ -102,6 +121,8 @@ public class AiChatApiController {
             synchronized (sendLock) { send.accept("delta", Map.of("text", text)); holder.get().append(text); }
         }, servletRequest.getHeader("token"));
         execution.onStatus(stage -> send.accept("status", Map.of("stage", stage)));
+        execution.onAccepted(questionId -> send.accept("accepted", Map.of("sessionId", request.getSessionId(),
+                "traceId", traceId, "requestId", request.getRequestId(), "questionId", questionId)));
         execution.onCards(items -> send.accept("cards", Map.of("items", items)));
         execution.onMediaPatch(patches -> send.accept("media_patch", Map.of("patches", patches)));
         var active = new AiStreamRegistry.ActiveStream(userId, request.getSessionId(), ip, execution);
@@ -143,9 +164,13 @@ public class AiChatApiController {
                 metrics.beginRequest();
                 try (var permit = capacity.acquire(execution)) {
                     execution.check();
-                    send.accept("status", Map.of("stage", "retrieving"));
                     answer = aiChatService.chat(request, userId, ip);
                     execution.check();
+                    if (!execution.hasQuestion()) {
+                        String code = "rate_limited".equals(answer.getQueryStatus()) ? "AI_RATE_LIMIT" : "AI_INVALID_QUESTION";
+                        send.accept("error", Map.of("traceId", traceId, "code", code, "message", answer.getAnswer()));
+                        return null;
+                    }
                     if (!execution.emitted()) execution.emit(answer.getAnswer() == null ? "" : answer.getAnswer());
                     send.accept("result", answer);
                     send.accept("done", Map.of("traceId", traceId));
@@ -155,7 +180,15 @@ public class AiChatApiController {
                         try { send.accept("error", Map.of("traceId", traceId, "code", "AI_CAPACITY", "message", "咨询服务繁忙，请稍后再试。")); }
                         catch (RuntimeException ignoredFailure) { }
                     }
-                    else {
+                    else if (failure instanceof ChatAttemptService.RevisionChanged changed) {
+                        try { send.accept("error", Map.of("traceId", traceId, "code", "AI_REVISION_CHANGED",
+                                "currentRevisionId", changed.revision(), "message", changed.getMessage())); }
+                        catch (RuntimeException ignoredFailure) { }
+                    } else if (failure instanceof GuiguException rejected) {
+                        try { send.accept("error", Map.of("traceId", traceId, "code", "AI_REQUEST_REJECTED",
+                                "status", rejected.getCode(), "message", rejected.getMessage())); }
+                        catch (RuntimeException ignoredFailure) { }
+                    } else {
                         try { send.accept("error", Map.of("traceId", traceId, "code", "AI_STREAM_INCOMPLETE", "message", "回答未完成，已停止输出。请保留追溯号核对，不自动重试。")); }
                         catch (RuntimeException ignoredFailure) { }
                     }
@@ -185,7 +218,7 @@ public class AiChatApiController {
         emitter.onTimeout(() -> { disconnect.run(); emitter.complete(); });
         emitter.onError(failure -> disconnect.run());
         try {
-            send.accept("meta", Map.of("traceId", traceId, "sessionId", request.getSessionId()));
+            send.accept("meta", Map.of("traceId", traceId, "sessionId", request.getSessionId(), "requestId", request.getRequestId()));
             pulse.set(heartbeat.scheduleAtFixedRate(() -> {
                 try { synchronized (sendLock) { if (!closed.get()) emitter.send(SseEmitter.event().comment("keepalive")); } }
                 catch (Exception failure) { disconnect.run(); emitter.complete(); }
@@ -207,8 +240,8 @@ public class AiChatApiController {
         if (!execution.hasQuestion() || execution.isCompleted()) return;
         boolean interrupted = Thread.interrupted();
         try {
-            sessions.record(userId, request.getSessionId(), request.getQuestion().trim(), traceId,
-                    execution.isCancelled() ? "cancelled" : "failed", null, partial);
+            sessions.record(userId, request.getSessionId(), request.getRequestId(), execution.requestContext().question(), traceId,
+                    execution.isCancelled() && !execution.isTimedOut() ? "cancelled" : "failed", null, partial);
         } catch (RuntimeException failure) { log.error("AI消息终态留存失败，traceId={}", traceId); }
         finally { if (interrupted) Thread.currentThread().interrupt(); }
     }

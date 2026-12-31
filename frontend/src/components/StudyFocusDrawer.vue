@@ -47,7 +47,7 @@ const overlay = useOverlay({
 });
 
 const swipe = useSwipeDismiss({
-  enabled: () => focus.panelOpen,
+  enabled: () => focus.panelOpen && overlay.top.value,
   onDismiss: focus.closePanel,
   scrollEl: () => bodyEl.value,
   handleSelector: '.focus-drag-handle, .focus-header',

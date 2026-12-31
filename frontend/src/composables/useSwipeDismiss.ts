@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref, type Ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue';
 
 export interface SwipeDismissOptions {
   enabled: () => boolean;
@@ -32,7 +32,8 @@ export function useSwipeDismiss(options: SwipeDismissOptions) {
 
   function canStartFromTarget(target: EventTarget | null) {
     if (!(target instanceof Element)) return false;
-    if (target.closest('input, textarea, select, [contenteditable="true"], .player-slider')) return false;
+    if (target.closest('button, a, input, textarea, select, label, summary, [role="button"], [role="slider"], [contenteditable="true"], .player-slider')) return false;
+    if (window.getSelection()?.isCollapsed === false) return false;
     if (options.handleSelector && target.closest(options.handleSelector)) {
       startedOnHandle = true;
       return true;
@@ -53,9 +54,10 @@ export function useSwipeDismiss(options: SwipeDismissOptions) {
   }
 
   function onPointerDown(event: PointerEvent) {
-    if (!options.enabled() || !isMobileViewport()) return;
+    if (!event.isPrimary || pointerId !== null || !options.enabled() || !isMobileViewport()) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     if (!canStartFromTarget(event.target)) return;
+    if (startedOnHandle && event.pointerType === 'mouse' && event.cancelable) event.preventDefault();
     pointerId = event.pointerId;
     startX = event.clientX;
     startY = event.clientY;
@@ -66,6 +68,7 @@ export function useSwipeDismiss(options: SwipeDismissOptions) {
 
   function onPointerMove(event: PointerEvent) {
     if (pointerId === null || event.pointerId !== pointerId || rejected) return;
+    if (!options.enabled() || !isMobileViewport() || window.getSelection()?.isCollapsed === false) { reset(); return; }
     const dx = event.clientX - startX;
     const dy = event.clientY - startY;
 
@@ -84,6 +87,9 @@ export function useSwipeDismiss(options: SwipeDismissOptions) {
           return;
         }
       }
+      if (event.currentTarget instanceof Element && event.currentTarget.hasPointerCapture(event.pointerId) === false) {
+        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { reset(); return; }
+      }
       lockedVertical = true;
       dragging.value = true;
     }
@@ -97,16 +103,23 @@ export function useSwipeDismiss(options: SwipeDismissOptions) {
     const dy = Math.max(0, event.clientY - startY);
     const elapsed = Math.max(1, performance.now() - startTime);
     const velocity = dy / elapsed;
-    const shouldDismiss = lockedVertical && !rejected && (dy >= threshold || (dy >= 40 && velocity >= velocityThreshold));
+    const shouldDismiss = lockedVertical && !rejected && options.enabled() && isMobileViewport()
+      && window.getSelection()?.isCollapsed !== false && dy > Math.abs(event.clientX - startX) * 1.5
+      && (dy >= threshold || (dy >= 40 && velocity >= velocityThreshold));
     reset();
     if (shouldDismiss) options.onDismiss();
   }
 
   function onPointerCancel(event: PointerEvent) {
+    // 触摸指针从子元素转交给面板时，子元素也会冒泡一次捕获丢失事件。
+    if (event.type === 'lostpointercapture' && event.currentTarget instanceof Element
+      && event.currentTarget.hasPointerCapture(event.pointerId)) return;
     if (pointerId !== null && event.pointerId === pointerId) reset();
   }
 
-  onBeforeUnmount(reset);
+  watch(options.enabled, enabled => { if (!enabled) reset(); }, { flush: 'sync' });
+  window.addEventListener('blur', reset);
+  onBeforeUnmount(() => { reset(); window.removeEventListener('blur', reset); });
 
   const dragStyle = computed(() => {
     if (!dragging.value && offsetY.value === 0) return undefined;
@@ -125,6 +138,7 @@ export function useSwipeDismiss(options: SwipeDismissOptions) {
       pointermove: onPointerMove,
       pointerup: onPointerEnd,
       pointercancel: onPointerCancel,
+      lostpointercapture: onPointerCancel,
     },
   };
 }

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { transcriptsService, type TranscriptCue } from '../api/transcripts';
 import { usePlayerStore } from '../stores/player';
+import { detailsSuspended } from '../composables/useTranscriptSidebar';
 import { useOverlay } from '../composables/useOverlay';
 import { formatSubtitleTime, parseTranscript, transcriptFile, validateTranscript } from '../utils/transcriptEditing';
 import AppIcon from './AppIcon.vue';
@@ -16,7 +17,7 @@ const emit = defineEmits<{ close: []; change: [draft: TranscriptEditorDraft]; su
 const player = usePlayerStore();
 const panel = ref<HTMLElement>();
 const opened = ref(true);
-const overlay = useOverlay({ open: () => opened.value, close: () => { opened.value = false; emit('close'); }, panel: () => panel.value, modal: true });
+const overlay = useOverlay({ open: () => opened.value && !detailsSuspended.value, close: () => { if (detailsSuspended.value) return; opened.value = false; emit('close'); }, panel: () => panel.value, modal: true });
 const headingId = useId();
 let sequence = 0;
 const rows = ref(props.draft.cues.map(cue => ({ ...cue, key: ++sequence })));
@@ -153,7 +154,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Teleport to="body"><div class="transcript-editor-backdrop" :style="overlay.style.value"><section ref="panel" class="transcript-editor" role="dialog" aria-modal="true" :aria-labelledby="headingId" tabindex="-1">
+  <Teleport to="body"><div v-show="!detailsSuspended" class="transcript-editor-backdrop" :style="overlay.style.value"><section ref="panel" class="transcript-editor" role="dialog" aria-modal="true" :aria-labelledby="headingId" tabindex="-1">
     <header><div><span class="editor-kicker">SUBTITLE TIMELINE</span><h2 :id="headingId">字幕时间轴编辑副本</h2><p>{{ title }} · 服务端时长 {{ formatSubtitleTime(durationMs) }}</p></div><button type="button" class="icon-button" aria-label="关闭编辑器，保留本页副本" @click="overlay.close()"><AppIcon name="X" :size="19" /></button></header>
     <div class="editor-body"><p class="editor-note">修改仅在本页副本生效，关闭后可从字幕管理恢复；切换声音、账号或刷新页面会丢失。允许片段重叠，不生成或补写歌词。新增片段默认持续最多 1 秒，请手动调整。</p>
       <div class="editor-toolbar"><label class="secondary-button">导入本地字幕<input type="file" accept=".lrc,.srt,.vtt" :disabled="blocked" @change="importFile" /></label><button type="button" class="secondary-button" :disabled="blocked || rows.length >= 5000" @click="addCue">添加片段</button><button type="button" class="secondary-button" :disabled="blocked || !rows.length" @click="changed(); rows.sort((left, right) => left.startMs - right.startMs)">按开始时间排序</button><span>{{ rows.length }} / 5000 条</span></div>

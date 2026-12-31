@@ -33,6 +33,15 @@ public class OrderInfoApiController {
         return Result.ok(balanceCheckout.status(orderNo, AuthContextHolder.getUserId()));
     }
 
+    @GetMapping("/balanceResult/{tradeNo}")
+    @TingshuLogin
+    @Operation(summary = "按本人原交易号核对余额订单和权益状态")
+    public Result<Map<String, Object>> balanceResult(@PathVariable String tradeNo,
+                                                      jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "private, no-store");
+        return Result.ok(balanceCheckout.resultByTrade(tradeNo, AuthContextHolder.getUserId()));
+    }
+
 	@Autowired
 	private OrderInfoService orderInfoService;
 
