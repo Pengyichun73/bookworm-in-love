@@ -19,10 +19,26 @@ public final class AiExecution {
     private final Consumer<String> delta;
     private final String token;
     private Consumer<String> status = value -> {};
+    private Consumer<String> accepted = id -> {};
+    private java.util.function.BiConsumer<Long, Long> transcript = (track, revision) -> {};
+    private Long currentRevisionId;
     private Consumer<List<MediaCardVo>> cardsListener = items -> {};
     private Consumer<List<MediaPatchVo>> patchListener = patches -> {};
     private Consumer<com.peng.tingshu.ai.vo.ChatResponse> mediaEvidence;
     private AiRequestContext requestContext;
+    private final List<String> routes = new java.util.ArrayList<>();
+    private final List<RetrievalAudit> retrievals = new java.util.ArrayList<>();
+
+    record RetrievalAudit(String mode, boolean hydeUsed, QueryOutcome outcome,
+                          java.util.Map<String, QueryOutcome> stages, List<RetrievalService.CandidateTrace> selected) {}
+
+    synchronized void recordRoute(String route) { routes.add(route); }
+    synchronized List<String> routes() { return List.copyOf(routes); }
+    synchronized void recordRetrieval(RetrievalService.RetrievalResult result) {
+        retrievals.add(new RetrievalAudit(result.getMode(), result.isHydeUsed(), result.getOutcome(),
+                result.getStages(), result.getCandidates()));
+    }
+    synchronized List<RetrievalAudit> retrievals() { return List.copyOf(retrievals); }
     void onMediaEvidence(Consumer<com.peng.tingshu.ai.vo.ChatResponse> listener) { mediaEvidence = listener; }
     void mediaEvidence(com.peng.tingshu.ai.vo.ChatResponse response) {
         check();
@@ -65,7 +81,19 @@ public final class AiExecution {
     public synchronized AiRequestContext requestContext() { return requestContext; }
     public void expire() { timedOut.set(true); cancel(); }
     public synchronized boolean isCompleted() { return completed; }
-    public synchronized void acceptQuestion() { check(); questionAccepted = true; }
+    public void onAccepted(Consumer<String> listener) { accepted = listener; }
+    void onTranscript(java.util.function.BiConsumer<Long, Long> listener) { transcript = listener; }
+    void transcript(long trackId, long revision) {
+        check();
+        transcript.accept(trackId, revision);
+        currentRevisionId = revision;
+    }
+    Long currentRevisionId() { return currentRevisionId; }
+    public void acceptQuestion(String questionId) {
+        synchronized (this) { questionAccepted = true; }
+        check();
+        accepted.accept(questionId);
+    }
     public synchronized boolean hasQuestion() { return questionAccepted; }
     public synchronized void complete(Runnable save) { check(); save.run(); completed = true; }
     public void markUserCancelled() { cancel(true); }

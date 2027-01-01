@@ -134,6 +134,23 @@ public class BalanceCheckoutService {
         return jdbc.queryForList("SELECT trade_no FROM balance_checkout WHERE fulfilled=0 AND order_no IS NOT NULL ORDER BY create_time LIMIT 50", String.class);
     }
 
+    public Map<String, Object> resultByTrade(String tradeNo, Long userId) {
+        if (userId == null) throw new GuiguException(401, "请先登录");
+        var rows = jdbc.queryForList("""
+                SELECT o.order_no,o.order_status,c.fulfilled,c.expires_at<=CURRENT_TIMESTAMP AS expired
+                FROM balance_checkout c LEFT JOIN order_info o
+                  ON o.order_no=c.order_no AND o.user_id=c.user_id AND o.is_deleted=0
+                WHERE c.user_id=? AND c.trade_no=?
+                """, userId, tradeNo);
+        if (rows.isEmpty()) return Map.of("status", "unknown");
+        var row = rows.getFirst();
+        // 结算提交可能还未提交事务，报价过期也不能据此断言未扣款。
+        if (row.get("order_no") == null)
+            return Map.of("status", "unknown", "quoteExpired", ((Number) row.get("expired")).intValue() == 1);
+        return Map.of("status", "found", "orderNo", row.get("order_no"), "orderStatus", row.get("order_status"),
+                "fulfillmentStatus", ((Number) row.get("fulfilled")).intValue() == 1 ? "completed" : "pending");
+    }
+
     public Map<String, Object> status(String orderNo, Long userId) {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT fulfilled FROM balance_checkout WHERE order_no=? AND user_id=?", orderNo, userId);
         if (rows.isEmpty()) {

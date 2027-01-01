@@ -1,10 +1,10 @@
 # 恋上听书 · 用户端 Web 设计计划书
 
-**定稿范围**　桌面、平板与手机浏览器。基于本地 `master` 的 `74203b9` 和检查时工作区内的 13 个已修改、5 个未跟踪前端源文件。上游跟踪引用与本地存在分叉，本稿不合并分支，不代表线上版本。
+**范围**　覆盖桌面、平板和手机浏览器。第 02 节以原设计调研时的工作区为对照，描述当时问题和目标。已发布能力以 `09ff76bd` 与[本轮逻辑设计书](../../docs/superpowers/plans/2027-01-01-workspace-integration.md)为准。
 
 [打开双端交互示意](./spotify-web-preview.html)　｜　[现有桌面参考记录](./Spotify桌面实测升级-20261208.md)　｜　[当前路由](../src/router.ts)
 
-**精听同步范围**　第二阶段以本地 `release/bookworm-20261231` 工作树（`1473e58` 加未提交改动）的 [后端设计](../../temp/release-1231/docs/superpowers/specs/2027-01-01-listening-study-backend-design.md) 和 [StudyController](../../temp/release-1231/tingshu-server/service/service-user/src/main/java/com/peng/tingshu/user/study/StudyController.java) 为依据。八批源码已实施，三个开关默认关闭。下文第 06 节描述接入设计，第 09 节列出后续前端批次。主工作树没有这组服务实现，发布工作树的链接仅在保留该目录时有效。
+**精听接入**　前端与 [StudyController](../../tingshu-server/service/service-user/src/main/java/com/peng/tingshu/user/study/StudyController.java) 已在同一基线中。第 06 节给出交互与边界，第 09 节列举实现位置，示意页不控制实际服务。
 
 > 让回来的人第一眼找到上次那一章，让第一次来的人第一眼看到可探索的内容。桌面可以一边找书一边看当前声音，手机从底部播放条进入全屏，收起后仍在原位置。
 
@@ -19,25 +19,25 @@
 | 播放 | 绿色播放键执行播放或续播 | 封面和标题进详情，未知目标显示选章或查看权限。恢复暂停不出声 |
 | 侧面板 | 详情、队列、精听和 AI 一次显示一个 | 大屏恢复时仍可自动展开详情。主动打开的面板、手动关闭的选择优先 |
 | 画面 | 黑灰结构、白字、少量亮绿 | 取色限定在内容页头及播放视图。常规操作短反馈，持续动画集中在沉浸播放 |
-| 交付 | 用户端 Web 全覆盖，两份设计文件 | 本阶段不修改运行代码。历史小程序、独立 AI 运维台、后端、发布与部署均在范围外 |
+| 交付 | 用户端 Web 设计范围 | 示意页与业务页面分离。历史小程序、独立 AI 运维台、后端、发布与部署均在范围外 |
 
 **阅读方式**　下文的“当前”来自静态源码与仓库资料。“目标”和数值预算用于后续实现，尚未通过浏览器实测。示意使用本地演示专辑与章节，时间、历史、队列为排版样例，不请求真实音频、账号或订单。
 
 ## 02　现状与改动依据
 
-源码路径均相对 `frontend/src/`。行号按本轮工作区记录，实施时以同名组件和符号为准。
+原方案的源码路径均相对 `frontend/src/`。行号按本轮工作区记录，实施时以同名组件和符号为准。
 
 | 位置 | 当前证据 | 具体改动 |
 |---|---|---|
-| [入口](../src/main.ts#L9)、[样式入口](../src/spotify.css#L1) | `spotify.css` 引入 `theme.css` 和 `layer(legacy)` 中的 `styles.css`，随后加载 `typography.css`、`visual-preferences.css`。组件另有局部样式 | 变量放主题，壳层几何放全局，内容结构直接改页面。处理同一属性前先查层级、选择器优先级、媒体条件和局部规则 |
+| [入口](../src/main.ts)、[样式入口](../src/spotify.css#L1) | `spotify.css` 引入 `theme.css` 和 `layer(legacy)` 中的 `styles.css`，随后加载 `typography.css`、`visual-preferences.css`。组件另有局部样式 | 变量放主题，壳层几何放全局，内容结构直接改页面。处理同一属性前先查层级、选择器优先级、媒体条件和局部规则 |
 | [App.vue](../src/App.vue#L198) | 首页已有品牌链接、首页按钮与侧栏导航；书架、个人和 MCP 有多个入口。铃铛当前仅提示未开放 | 清理重复导航，保留历史前进后退、命令面板和头像。未开放的消息入口退出常驻区，避免暗示有未读消息 |
 | [发现页](../src/views/DiscoveryView.vue#L112) | 顶部已有恢复按钮。首屏的大图容器基础最小高度 420px，声景横排之后另有最多三张本机历史卡，点卡进入专辑 | 合并分散的续听信息，保留历史来源。取消首屏重复大图与引导文案，缩短到达内容的距离 |
 | [专辑卡](../src/components/AlbumCard.vue#L19)、[专辑详情](../src/views/AlbumView.vue#L68) | 普通真实专辑的三角按钮进入选章，当前专辑可切换播放，演示专辑另有逻辑；详情主操作还取决于当前分页和权限 | 三角只用于可实际播放的目标。选章用列表或箭头，权限文字紧邻内容。保留详情页既有判断 |
 | [右栏](../src/components/TranscriptPanel.vue#L205)、[AI 抽屉](../src/components/AiSupportDrawer.vue#L50)、[精听](../src/components/StudyFocusDrawer.vue#L31) | 详情和队列已有替换关系。AI 以 1280px 为分界，精听独立浮动。多个宽度策略并存，宽屏有覆盖正文的风险 | 同一时刻一个占位宽度、一个可交互面板。正文按剩余宽度排版，切换保留草稿和上下文 |
 | [播放条](../src/components/PlayerBar.vue#L72)、[沉浸视图](../src/components/ImmersiveNowPlaying.vue#L232) | 小条封面与标题都链接声音详情；手机右侧已有精听、队列和播放键。独立画中画使用 `MiniPlayer` | 手机信息区改开沉浸视图。队列和播放独立，精听进入展开层。桌面画中画保持独立 |
 | [书架](../src/views/LibraryView.vue#L187)、[自定义书架](../src/components/PlaylistLibrary.vue#L52) | 旧收藏区默认本地标签与账号书架可能同时出现。个人页云端断点和本机历史范围有别 | 让每个区块自行说明来源、筛选范围和同步状态。页头不概括成单一来源 |
-| [排版](../src/typography.css#L1)、[偏好](../src/stores/appearance.ts#L42) | 多项排版规则限于 721px 以上，部分手机说明和菜单字号低至 10px | 手机补齐字号与阅读偏好，重要操作和权限说明优先保证可读 |
-| [创作中心](../src/views/StudioView.vue#L437)、[上传记录](../src/composables/useTrackUploadQueue.ts#L84) | 页面提示离开丢失任务，但会话日志可恢复部分元数据，文件对象不能恢复 | 分开说明文件、已上传媒资、待核对保存结果，避免误导用户重复上传 |
+| [排版](../src/typography.css#L1)、[偏好](../src/stores/appearance.ts) | 多项排版规则限于 721px 以上，部分手机说明和菜单字号低至 10px | 手机补齐字号与阅读偏好，重要操作和权限说明优先保证可读 |
+| [创作中心](../src/views/StudioView.vue#L437)、[上传记录](../src/composables/useTrackUploadQueue.ts) | 页面提示离开丢失任务，但会话日志可恢复部分元数据，文件对象不能恢复 | 分开说明文件、已上传媒资、待核对保存结果，避免误导用户重复上传 |
 
 **参照边界**　仓库 `frontend/.design/spotify-reference/capture-20261208/` 的 `home/live-settled-hover.json` 记录了 1440px 视口、64px 顶栏、474×48px 搜索框和 48px 卡片播控。`artist/live-desktop-1280.json` 中的内容行高为 56px，主动作直径 56px。沿用这组节奏，栏宽随当前内容收缩。Spotify 官方的 [Your Library](https://support.spotify.com/us/article/your-library/) 说明侧栏及移动菜单的馆藏入口，[Now Playing](https://support.spotify.com/us/article/now-playing/) 说明手机小条展开、队列和桌面播放信息。以下断点、手机尺寸和工具归属是本项目的设计决定。无需复用第三方商标、字体或截图。
 
@@ -64,7 +64,7 @@
 - 面板间黑色间隙 8px，正文内边距从 24px 逐级降到 20px、16px。标题、首图左边、列表正文起点对齐。底部 88px 播放条独立，路由切换不重建音频实例。
 - 左栏顶端“我的书架”打开 `/library`，加号沿用现有创建权限。最近与书架切换、局部过滤和查看全部留在同一栏。折叠后保留展开键、封面与可读名称，用户选择的宽度继续生效。
 - 顶部头像菜单按个人主页、创作中心、设置、MCP 接入分组。未登录显示登录入口，保留公开页面可达性与登录回跳。分类、榜单、创作者在发现和搜索都有可见入口。
-- 各栏独立滚动。沿用 [路由滚动恢复](../src/router.ts#L25)，搜索翻页、书架选择、同一声音视图切换按原逻辑保持位置。面板切换不重置主区滚动，键盘焦点离开弹层后归还原控件。
+- 各栏独立滚动。沿用 [路由滚动恢复](../src/router.ts)，搜索翻页、书架选择、同一声音视图切换按原逻辑保持位置。面板切换不重置主区滚动，键盘焦点离开弹层后归还原控件。
 
 ### 手机
 
@@ -201,7 +201,7 @@ AI 保留独立宽度偏好，现有默认 560px。正文目标最小可读宽�
 | `study.statistics.enabled=false` | 仍能写入学习记录。概览若返回错句数和掌握数可展示，隐藏未开启的趋势与计时。统计关闭时的空数组不代表零次练习 |
 | `study.offline-sync.enabled=false` | 不调用批量补传，不承诺断网后自动上传。在线写入结果不明仍可按原编号核对。子开关互相独立，均受主开关约束 |
 
-开关依据为发布工作树的 [用户服务配置](../../temp/release-1231/tingshu-server/service/service-user/src/main/resources/application.yaml#L88) 和同目录源码包中的 `StudySettings`。十二个接口没有独立的能力发现接口。实施前需与发布配置明确前端如何获知能力，未确认时保持关闭。不得把服务端环境变量当成浏览器可读取的配置。示意页顶栏仅切换审阅场景。
+开关分别由[前端构建配置](../src/config.ts)和[用户服务配置](../../tingshu-server/service/service-user/src/main/resources/application.yaml)读取。前端 VITE_STUDY_ENABLED、VITE_STUDY_STATISTICS_ENABLED、VITE_STUDY_OFFLINE_SYNC_ENABLED 仅接受字符串 true，后两项依赖主开关。服务端由 study.enabled、study.statistics.enabled、study.offline-sync.enabled 独立控制。默认值关闭，发布配置可以显式开启。
 
 #### 练习页布局与动作
 
@@ -214,13 +214,13 @@ AI 保留独立宽度偏好，现有默认 560px。正文目标最小可读宽�
 | 听写 `DICTATION` | 先听再写，查看原文后标记“看过答案”。差异分替换、遗漏、多写 | 有效听写由服务端合并完成范围，不能靠保存位置或点下一句补记。即时自评与已收到的成绩分开 |
 | 复习 `REVIEW` | 从错句本重新核权、重新听写 | 一次有效复习与掌握分别判断。独立满分连续两次可达掌握。看答案后满分不增加也不中断连续次数，出错则重置 |
 
-**材料与断点。** 复用 [已发布字幕](../src/composables/usePublishedTranscript.ts) 与 [字幕接口](../src/api/transcripts.ts#L12)。进度快照的 `availability.available`、`currentRevisionId` 和当前声音的审核字幕必须相符。按 `trackId + revisionId + cueIndex` 定位。原序保留重叠、多行，零基索引在界面加一显示，选区含首尾。版本变化时收起旧原文和差异，重新选择片段，不用旧下标套新字幕。
+**材料与断点。** 复用 [已发布字幕](../src/composables/usePublishedTranscript.ts) 与 [字幕接口](../src/api/transcripts.ts)。进度快照的 `availability.available`、`currentRevisionId` 和当前声音的审核字幕必须相符。按 `trackId + revisionId + cueIndex` 定位。原序保留重叠、多行，零基索引在界面加一显示，选区含首尾。版本变化时收起旧原文和差异，重新选择片段，不用旧下标套新字幕。
 
-学习位置与首页续听独立。进入练习前保存普通播放上下文，复用同一音源。练习内定位、回跳、循环、暂停、结束、后台切换均须隔离 [普通断点写入](../src/stores/player.ts#L95)，不增加作品播放量。明确切回普通播放后恢复原写入路径。不能直接把现有 `studyFocus` 的任意时间 A/B 点当作字幕片段。现有无限循环值为 0，学习接口用 −1，秒级停顿在请求边界转成毫秒。
+学习位置与首页续听独立。进入练习前保存普通播放上下文，复用同一音源。练习内定位、回跳、循环、暂停、结束、后台切换均须隔离 [普通断点写入](../src/stores/player.ts)，不增加作品播放量。明确切回普通播放后恢复原写入路径。不能直接把现有 `studyFocus` 的任意时间 A/B 点当作字幕片段。现有无限循环值为 0，学习接口用 −1，秒级停顿在请求边界转成毫秒。
 
 #### 十二个接口与对应视图
 
-以下路径相对 `/api/user/study`，全部要求登录。对照发布工作树的 [网关方法白名单](../../temp/release-1231/环境搭建/cloud/public-access/routes.mjs#L22)、[Caddy 路由](../../temp/release-1231/环境搭建/cloud/gateway/bookworm.caddy#L49) 和 [写入字段](../../temp/release-1231/tingshu-server/service/service-user/src/main/java/com/peng/tingshu/user/study/StudyPayload.java)。白名单只说明源码允许的路径，不证明实际部署已启用。
+以下路径相对 `/api/user/study`，全部要求登录。对照仓库的 [网关方法白名单](../../环境搭建/cloud/public-access/routes.mjs#L22)、[Caddy 路由](../../环境搭建/cloud/gateway/bookworm.caddy#L49) 和 [写入字段](../../tingshu-server/service/service-user/src/main/java/com/peng/tingshu/user/study/StudyPayload.java)。白名单只说明源码允许的路径，不证明实际部署已启用。
 
 | 方法 | 路径 | 界面依据与反馈 |
 |---|---|---|
@@ -239,11 +239,11 @@ AI 保留独立宽度偏好，现有默认 560px。正文目标最小可读宽�
 
 **写入约束。** 同一操作沿用同一个 `requestId`（字母、数字、下划线或连字符）和不可变内容。按快照携带 `accountEpoch`，声音级操作还需 `trackId`、`trackEpoch`。进度路径可提供声音编号。清除 `scope=ACCOUNT` 时省略声音编号与声音清除版本，`TRACK` 时携带两者。两种清除都需 `confirmed=true`。不发送未声明字段。历史及错句分页用 `cursor`、`size`，默认 20，最大 50。读取 `items` 和 `nextCursor`，不按单页长度猜测末页。
 
-**判分与隐私。** 按 [StudyScoring](../../temp/release-1231/tingshu-server/service/service-user/src/main/java/com/peng/tingshu/user/study/StudyScoring.java) 的 v1 口径，仅对全半角变体做宽度归一，忽略英文大小写、空白与标点，保留其他符号差异。按 Unicode 码点计算字符编辑距离。标准化任一侧为空时不计分。随当前句和模式提交 `scoringVersion=1`、`referenceLength`、`substitutions`、`deletions`、`insertions`、`answerRevealed`。得分分子为原文长度扣除三类差错后取非负值，区别于 `correctCharacters`。服务端复核长度和计数。低于满分自动收录错句，状态按 `PENDING / REVIEWING / MASTERED` 展示。学习请求、日志与待补传项都不得保存原始输入、整段字幕、凭据或音频地址。
+**判分与隐私。** 按 [StudyScoring](../../tingshu-server/service/service-user/src/main/java/com/peng/tingshu/user/study/StudyScoring.java) 的 v1 口径，仅对全半角变体做宽度归一，忽略英文大小写、空白与标点，保留其他符号差异。按 Unicode 码点计算字符编辑距离。标准化任一侧为空时不计分。随当前句和模式提交 `scoringVersion=1`、`referenceLength`、`substitutions`、`deletions`、`insertions`、`answerRevealed`。得分分子为原文长度扣除三类差错后取非负值，区别于 `correctCharacters`。服务端复核长度和计数。低于满分自动收录错句，状态按 `PENDING / REVIEWING / MASTERED` 展示。学习请求、日志与待补传项都不得保存原始输入、整段字幕、凭据或音频地址。
 
 #### 异常、离线和统计
 
-[当前请求封装](../src/utils/request.ts#L70) 对非成功业务码只保留消息与追溯号。实施时需为学习请求保留 `code` 和 `data.errorType`、可选 `currentRevisionId`、`latestProgress`，兼容无结构化数据的登录异常。HTTP 错误、业务错误和成功回执内的处理状态分开判断。保留其他接口既有异常行为，禁止按中文报错文案匹配。
+[当前请求封装](../src/utils/request.ts) 对非成功业务码只保留消息与追溯号。实施时需为学习请求保留 `code` 和 `data.errorType`、可选 `currentRevisionId`、`latestProgress`，兼容无结构化数据的登录异常。HTTP 错误、业务错误和成功回执内的处理状态分开判断。保留其他接口既有异常行为，禁止按中文报错文案匹配。
 
 | 结果 | 画面与下一步 |
 |---|---|
@@ -338,17 +338,17 @@ AI 保留独立宽度偏好，现有默认 560px。正文目标最小可读宽�
 | 12　交易与授权 | CheckoutView、OrderReceiptView、McpConnectionsView、McpConsentView、McpLibraryConfirmView | 关键金额、权限、后果及确认持续可见，无自动确认 |
 | 13　补充场景 | EmbedTrackView、LiveUnavailableView、ContentUnavailable、ContentSkeleton、PlaybackHelp、MiniPlayer | 嵌入、停用、错误、加载、快捷键和画中画与主流程一致 |
 
-### 精听接入的后续批次
+### 精听接入实现与核对
 
-保留上方 13 批的范围。以下五批接续第 6、7 批的播放面板工作。路径相对 `frontend/src/`，标为“拟新增”的文件尚未创建。实施前须确认前后端采用同一发布基线和能力配置。
+以下五组列出已发布的实际文件。路径相对 `frontend/src/`，组件省略后缀。表中可观察条件用于后续验收。
 
 | 批次 | 直接目标 | 可观察的完成条件 |
 |---|---|---|
-| 14　接口与错误 | `config.ts`、`utils/request.ts`、`utils/errors.ts`，拟新增 `api/study.ts`、`api/studyTypes.ts` | 主开关关闭时无学习请求。十二个接口按方法、字段和回执分流，业务冲突可取详情，其他业务错误照旧 |
-| 15　逐句与选区 | `StudyFocusDrawer`、`stores/player.ts`、`composables/usePlaybackProgress.ts`、`composables/usePublishedTranscript.ts`，拟新增 `StudyLesson`、`stores/studySession.ts` | 核权后定位审核片段，四模式进度分离。选区复读、换章和退后台不覆盖普通断点。游客数据与账号隔离 |
-| 16　听写与复习 | 拟新增 `StudyDictation`、`StudyReviews`、`StudyHistory`、`utils/studyScoring.ts`，接入 `StudyLesson`、`stores/studySession.ts` | 输入只留本地，差异可读。查看答案的成绩单列。失权不回显原文，移除错句后保留既有成绩 |
-| 17　核对、补传与清除 | 拟新增 `stores/studySync.ts`、`utils/studyQueue.ts`、`StudyDataControls`，接入 `api/study.ts`、`stores/studySession.ts`、`StudyHistory` | 超时先查原编号，重复回执按原状态处理。断网与换账号暂停，恢复按依赖顺序逐项核对。删除和两级清除单独确认 |
-| 18　学习统计 | `api/listening.ts`、`composables/useListeningActivity.ts`、`PersonalProfileView`、`ListeningReportView`，拟新增 `StudyStatistics` | 合格事件复用原链路，普通事件不附加空上下文。统计开关独立，正确率加权、完成数跨日去重，覆盖缺口和计时缺失可辨认 |
+| 14　接口与错误 | `config.ts`、`utils/request.ts`、`utils/errors.ts`、`api/study.ts` | 主开关关闭时无学习请求。十二个接口按方法、字段和回执分流，业务冲突可取详情，其他业务错误照旧 |
+| 15　逐句与选区 | `StudyFocusDrawer`、`StudyLesson`、`stores/player.ts`、`stores/studySession.ts` | 核权后定位审核片段，四模式进度分离。选区复读、换章和退后台不覆盖普通断点。游客数据与账号隔离 |
+| 16　听写与复习 | `StudyLesson`、`StudyHistory`、`utils/studyScoring.ts`、`stores/studySession.ts` | 输入只留本地，差异可读。查看答案的成绩单列。失权不回显原文，移除错句后保留既有成绩 |
+| 17　核对、补传与清除 | `stores/studySync.ts`、`api/study.ts`、`stores/studySession.ts`、`StudyHistory` | 超时先查原编号，重复回执按原状态处理。断网与换账号暂停，恢复按依赖顺序逐项核对。删除和两级清除单独确认 |
+| 18　学习统计 | `api/listening.ts`、`composables/useListeningActivity.ts`、`PersonalProfileView`、`ListeningReportView`、`StudyStatistics` | 合格事件复用原链路，普通事件不附加空上下文。统计开关独立，正确率加权、完成数跨日去重，覆盖缺口和计时缺失可辨认 |
 
 **后续评审尺度。** 以 1440×900、1280×800、1024×768、768×1024、390×844、360×800 和 320px 窄屏为代表，同时关注 720/721、1100/1101、1199/1200、1280/1281 的切换。关键观察点为主内容无整页横滚、面板不重复留白、最后一行不被播放器遮住、长中文和大字号不遮盖金额与操作、键盘焦点可见、减动效仍能辨认状态。以首次访问、恢复暂停、持续播放、未知权限、部分数据缺失、登录切换和操作失败为主要评审场景。
 
@@ -371,6 +371,6 @@ AI 保留独立宽度偏好，现有默认 560px。正文目标最小可读宽�
 
 精听例句为单独编写的排版样例，不代表实际专辑的已审核字幕。切换到游客、离开游客、切换声音或关闭学习场景会重置本页练习样例。选择“无进度”时先选章，再切换精听场景。示意仅用内存做短句对照，正式接入仍需依据服务端回执更新状态。
 
-专辑、封面和章节名取自[仓库演示目录](../src/data/catalog.ts#L42)。目录中的演示章节时长为 0，示意页将 33:00 用作时间轴样例，历史、队列和播放进度均为临时数据。示意不加载音频、不调用 AI 或账号服务、不写入本地存储。收录、创建书架、倍速、定时等仅展示入口和反馈。
+专辑、封面和章节名取自[仓库演示目录](../src/data/catalog.ts)。目录中的演示章节时长为 0，示意页将 33:00 用作时间轴样例，历史、队列和播放进度均为临时数据。示意不加载音频、不调用 AI 或账号服务、不写入本地存储。收录、创建书架、倍速、定时等仅展示入口和反馈。
 
 本轮完成的是源码审阅、设计决策、计划书与核心画面示意。第 09 节全部实施批次留待开发。未执行应用构建、测试、浏览器验收或部署，实际渲染、设备手势、性能与可访问性仍需在获准的实现阶段核对。

@@ -12,7 +12,15 @@ export interface TrackUploadInput {
   coverUrl?: string;
 }
 
+export interface UploadedTrack { trackId: number; albumId: number; trackTitle: string }
+export type UploadResult =
+  | { status: 'saved' | 'multiple'; mediaFileId: string; tracks: UploadedTrack[] }
+  | { status: 'uploaded'; mediaFileId: string; ownerCredentialValid: boolean }
+  | { status: 'unknown' | 'failed' };
+
 export interface TrackUploadTask {
+  requestId?: string;
+  candidates?: UploadedTrack[];
   id: string;
   input: Omit<TrackUploadInput, 'file'> & { file?: File };
   fileName: string;
@@ -35,7 +43,8 @@ export interface TrackUploadRejection {
 }
 
 export interface TrackUploadQueueOptions {
-  upload: (file: File, signal: AbortSignal) => Promise<{ mediaFileId: string; mediaUrl?: string }>;
+  lookup: (task: TrackUploadTask, signal: AbortSignal) => Promise<UploadResult>;
+  upload: (file: File, signal: AbortSignal, requestId: string) => Promise<{ mediaFileId: string; mediaUrl?: string }>;
   save: (task: TrackUploadTask, signal: AbortSignal) => Promise<number>;
   onSaved?: (task: TrackUploadTask) => void;
   inspect?: (task: TrackUploadTask, signal: AbortSignal) => Promise<UploadInspectionResult>;
@@ -50,7 +59,7 @@ export const TRACK_UPLOAD_STATUS_LABEL: Record<TrackUploadStatus, string> = {
   saving: '保存中',
   saved: '已保存',
   failed: '上传未确认',
-  review: '保存待核对',
+  review: '结果待核对',
   cancelled: '已取消',
 };
 
@@ -76,7 +85,7 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
   const snapshots = computed(() => tasks.value.map(task => ({
     id: task.id, fileName: task.fileName, fileSize: task.fileSize, status: task.status,
     input: { albumId: task.input.albumId, title: task.input.title, intro: task.input.intro, isOpen: task.input.isOpen, coverUrl: task.input.coverUrl },
-    attempts: task.attempts, trackId: task.trackId, mediaFileId: task.mediaFileId,
+    requestId: task.requestId, attempts: task.attempts, trackId: task.trackId, mediaFileId: task.mediaFileId,
   })));
   watch(snapshots, records => {
     if (!journalKey) return;
@@ -94,9 +103,9 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
       tasks.value = records.map(record => {
         if (!record.input || !Number.isSafeInteger(record.input.albumId) || typeof record.id !== 'string' || typeof record.fileName !== 'string' || !Object.hasOwn(TRACK_UPLOAD_STATUS_LABEL, record.status)) throw new Error();
         const saved = record.status === 'saved' && !!record.trackId;
-        const review = record.status === 'saving' || record.status === 'review';
+        const review = !!record.requestId || !!record.mediaFileId || ['uploading', 'saving', 'review'].includes(record.status);
         return { ...record, input: { ...record.input, file: undefined }, status: saved ? 'saved' : review ? 'review' : 'cancelled',
-          error: saved ? '' : review ? '上次保存结果待核对，请按媒体编号查询已有声音。' : record.mediaFileId ? '可复用已上传媒资继续保存。' : record.attempts ? '上次上传可能已产生媒资，请核对后再选择文件。' : '请选择原文件继续。' };
+          error: saved ? '' : review ? '上次请求结果待核对，请先查询本人上传记录。' : record.mediaFileId ? '可复用已上传媒资继续保存。' : record.attempts ? '上次上传可能已产生媒资，请核对后再选择文件。' : '请选择原文件继续。' };
       });
       journalKey = key;
     } catch { journalError.value = '本标签页的上传记录无法读取，请先在本人作品中核对。'; }
@@ -141,7 +150,12 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
       if (!task.mediaFileId) {
         if (!task.input.file) throw new Error('请重新选择原文件');
         task.status = 'uploading';
-        const uploaded = await options.upload(task.input.file, controller.signal);
+        task.requestId = crypto.randomUUID();
+        if (!journalKey || journalError.value) {
+          task.requestId = undefined;
+          throw new Error('本机无法记录请求编号，尚未上传。');
+        }
+        const uploaded = await options.upload(task.input.file, controller.signal, task.requestId);
         if (!current()) return;
         if (!uploaded.mediaFileId?.trim()) throw new Error('上传响应缺少媒体编号，结果未确认；重试可能产生重复媒资。');
         task.mediaFileId = uploaded.mediaFileId;
@@ -184,6 +198,14 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
         task.status = 'failed';
         task.failedStage = 'upload';
         task.error = `上传未确认：${errorText(failure)}。重试可能产生重复媒资。`;
+      }
+      if (task.mediaFileId && task.status === 'cancelled') {
+        task.status = 'review';
+        task.error = '保存已中断，请核对作品和媒资凭据。';
+      }
+      if (task.requestId && !task.mediaFileId) {
+        task.status = 'review';
+        task.error = '上传结果尚未确认。请核对原请求，勿重复上传。';
       }
     } finally {
       task.controller = undefined;
@@ -238,7 +260,7 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
     if (checkingId.value) return false;
     const task = tasks.value.find(item => item.id === id);
     if (!task || task.controller || !['failed', 'cancelled'].includes(task.status)) return false;
-    if (!task.mediaFileId && !task.input.file) return false;
+    if (!task.mediaFileId && (!task.input.file || task.requestId)) return false;
     task.error = '';
     task.failedStage = undefined;
     task.status = 'queued';
@@ -308,6 +330,20 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
     tasks.value = tasks.value.filter(task => task.controller || checkingId.value === task.id || (task.status !== 'saved' && task.status !== 'cancelled'));
   }
 
+  function chooseTrack(id: string, trackId: number) {
+    const task = tasks.value.find(t => t.id === id);
+    const row = task?.candidates?.find(t => t.trackId === trackId);
+    if (!task || task.status !== 'review' || !row || row.albumId !== task.input.albumId ||
+        !Number.isSafeInteger(row.trackId) || row.trackId <= 0) return;
+    task.trackId = row.trackId;
+    task.status = 'saved';
+    task.candidates = undefined;
+    task.error = '';
+    task.failedStage = undefined;
+    task.finishedAt = Date.now();
+    options.onSaved?.(task);
+  }
+
   async function inspect(id: string) {
     const task = tasks.value.find(item => item.id === id);
     if (!options.inspect || !task || task.controller || activeCount.value || checkingId.value || !['review', 'saved'].includes(task.status)) return;
@@ -319,6 +355,30 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
     task.inspection = { state: 'checking' };
     const deadline = setTimeout(() => controller.abort(new DOMException('核对超过 60 秒，已停止读取；保存状态不变。', 'TimeoutError')), 60000);
     try {
+      if (task.status === 'review' && (task.requestId || task.mediaFileId)) {
+        task.candidates = undefined;
+        const outcome = await options.lookup(task, controller.signal);
+        if ('mediaFileId' in outcome && task.mediaFileId && task.mediaFileId !== outcome.mediaFileId) throw new Error('核对返回的媒体编号与原记录不符');
+        if (!current() || controller.signal.aborted) return;
+        task.inspection = undefined;
+        if (outcome.status === 'failed' && task.requestId && !task.mediaFileId) {
+          task.requestId = undefined;
+          task.status = task.input.file ? 'failed' : 'cancelled';
+          task.error = '服务端确认未提交媒资，可重新选择原文件后上传。';
+        } else if (outcome.status === 'uploaded' && outcome.mediaFileId) {
+          task.mediaFileId = outcome.mediaFileId;
+          if (outcome.ownerCredentialValid === true) {
+            task.status = 'cancelled';
+            task.error = '已核实本人媒资，尚未找到作品。请确认后复用媒资保存。';
+          } else task.error = '媒资已上传，但保存凭据已失效。请核对作品，勿重复上传。';
+        } else if ((outcome.status === 'saved' || outcome.status === 'multiple') && outcome.mediaFileId) {
+          task.mediaFileId = outcome.mediaFileId;
+          task.candidates = outcome.tracks;
+          task.error = '请按所属专辑和声音编号核对，选择要关联的作品。';
+          if (outcome.status === 'saved' && outcome.tracks.length === 1) chooseTrack(id, outcome.tracks[0]!.trackId);
+        } else task.error = '尚未确认原请求结果，请稍后再核对。';
+        return;
+      }
       const result = await options.inspect(task, controller.signal);
       if (!current() || controller.signal.aborted) return;
       task.inspection = { state: 'done', result };
@@ -353,6 +413,6 @@ export function useTrackUploadQueue(options: TrackUploadQueueOptions) {
 
   return {
     tasks, concurrency, maxTasks, activeCount, queuedCount, savedCount, attentionCount, finishedCount, busy, restore, attachFile, journalError,
-    enqueue, startAll, retry, cancel, cancelAll, remove, renameQueued, clearFinished, reset, inspect, checkingId, cancelInspection,
+    enqueue, startAll, retry, cancel, cancelAll, remove, renameQueued, clearFinished, reset, inspect, chooseTrack, checkingId, cancelInspection,
   };
 }

@@ -3,6 +3,7 @@ package com.peng.tingshu.user.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.peng.tingshu.common.execption.GuiguException;
 import com.peng.tingshu.user.client.ListeningAccessClient;
+import com.peng.tingshu.user.study.StudyListening;
 import com.peng.tingshu.vo.album.TrackDetailVo;
 import org.bson.Document;
 import org.slf4j.Logger;
@@ -37,7 +38,17 @@ public class ListeningActivityService {
     private static final String COVERAGE = "listening_activity_coverage";
     private static final int VERSION = 1;
     public record Event(String sessionId, Long sequence, String type, Long trackId, Long albumId,
-                        Long elapsedMs, Long positionStartMs, Long positionEndMs, Double playbackRate, Long clientEndedAt) { }
+                        Long elapsedMs, Long positionStartMs, Long positionEndMs, Double playbackRate, Long clientEndedAt,
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                        StudyListening.Context study) {
+        public Event(String sessionId, Long sequence, String type, Long trackId, Long albumId,
+                     Long elapsedMs, Long positionStartMs, Long positionEndMs, Double playbackRate, Long clientEndedAt) {
+            this(sessionId, sequence, type, trackId, albumId, elapsedMs, positionStartMs, positionEndMs,
+                    playbackRate, clientEndedAt, null);
+        }
+    }
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private StudyListening study;
     public record Batch(List<Event> events) { }
     private final MongoTemplate mongo;
     private final StringRedisTemplate redis;
@@ -117,6 +128,7 @@ public class ListeningActivityService {
         try {
             List<Object> accepted = new ArrayList<>(), duplicates = new ArrayList<>(), rejected = new ArrayList<>();
             Map<Long, TrackDetailVo> details = new HashMap<>();
+            var practice = study == null ? null : study.batch(userId, batch.events());
             Set<Long> inaccessible = new HashSet<>();
             Date now = new Date();
             Document coverage = mongo.findById(String.valueOf(userId), Document.class, COVERAGE);
@@ -160,11 +172,13 @@ public class ListeningActivityService {
                         .append("trackId", event.trackId()).append("albumId", event.albumId()).append("elapsedMs", event.elapsedMs()).append("positionStartMs", event.positionStartMs()).append("positionEndMs", event.positionEndMs())
                         .append("playbackRate", event.playbackRate()).append("clientEndedAt", event.clientEndedAt()).append("intervalStart", start).append("eligibleMs", eligible).append("reason", reason)
                         .append("receivedAt", now).append("expiresAt", new Date(now.getTime() + 7 * 86400000L)).append("contentHash", digest).append("metricVersion", VERSION).append("dayKeys", dates);
+                if (practice != null && event.study() != null) practice.mark(event, document);
                 requireLease(userId);
                 Document latestCoverage = mongo.findById(String.valueOf(userId), Document.class, COVERAGE);
                 if (latestCoverage != null && latestCoverage.getDate("erasedBefore") != null && event.clientEndedAt() <= latestCoverage.getDate("erasedBefore").getTime()) { rejected.add(Map.of("event", identity, "reason", "before_erasure")); continue; }
                 try { mongo.insert(document, EVENTS); accepted.add(identity); }
                 catch (DuplicateKeyException failure) { throw new GuiguException(409, "事件编号已存在，请按原内容重传"); }
+                if (study != null && document.containsKey("study")) study.discardObsolete(userId, document);
                 for (String date : dates) dirty(userId, date);
                 mongo.upsert(Query.query(Criteria.where("_id").is(String.valueOf(userId))), new Update().setOnInsert("firstObservedAt", now), COVERAGE);
                 mongo.updateFirst(Query.query(Criteria.where("_id").is(String.valueOf(userId)).and("firstObservedAt").exists(false)), new Update().set("firstObservedAt", now), COVERAGE);
@@ -186,6 +200,7 @@ public class ListeningActivityService {
         if (events.size() > 10000) throw new GuiguException(503, "当日统计事件超过当前重算预算，保留待处理状态");
         Map<String, Document> previous = new HashMap<>();
         List<long[]> intervals = new ArrayList<>();
+        List<StudyListening.Slice> slices = study == null ? null : new ArrayList<>();
         int invalid = 0;
         for (Document event : events) {
             String session = event.getString("sessionId");
@@ -200,7 +215,15 @@ public class ListeningActivityService {
             if (number(event, "eligibleMs") > 0 && continuous) {
                 long start = Math.max(dayStart, number(event, "intervalStart")), end = Math.min(dayEnd, number(event, "clientEndedAt"));
                 if (end > start) intervals.add(new long[]{start, end});
-            } else if (!"boundary".equals(event.getString("reason")) && (number(event, "elapsedMs") > 0 || !adjacent)) invalid++;
+                if (slices != null && event.containsKey("study")) {
+                    // 模式或选区切换须重新建立基线，普通播放的相邻性判断保持原样。
+                    boolean same = Objects.equals(before.get("study"), event.get("study"));
+                    slices.add(new StudyListening.Slice(event, same ? start : end, end));
+                }
+            } else {
+                if (!"boundary".equals(event.getString("reason")) && (number(event, "elapsedMs") > 0 || !adjacent)) invalid++;
+                if (slices != null && event.containsKey("study")) slices.add(new StudyListening.Slice(event, 0, 0));
+            }
         }
         intervals.sort(Comparator.comparingLong(interval -> interval[0]));
         long total = 0, left = -1, right = -1;
@@ -215,6 +238,7 @@ public class ListeningActivityService {
                 .set("computedAt", new Date()).set("expiresAt", Date.from(date.plusDays(366).atStartOfDay(zone).toInstant()));
         requireLease(userId);
         mongo.upsert(Query.query(Criteria.where("userId").is(userId).and("date").is(date.toString()).and("metricVersion").is(VERSION)), summary, DAILY);
+        if (slices != null && !slices.isEmpty()) study.rebuild(userId, date.toString(), slices);
         mongo.remove(Query.query(Criteria.where("_id").is(job.get("_id")).and("version").is(job.get("version"))), DIRTY);
     }
     private long number(Document document, String field) { return ((Number) document.get(field)).longValue(); }
@@ -249,8 +273,10 @@ public class ListeningActivityService {
         requireEnabled(); String token = lock(userId);
         try {
             requireLease(userId);
-            mongo.upsert(Query.query(Criteria.where("_id").is(String.valueOf(userId))), new Update().set("erasedBefore", new Date()).unset("firstObservedAt"), COVERAGE);
+            Date cutoff = new Date();
+            mongo.upsert(Query.query(Criteria.where("_id").is(String.valueOf(userId))), new Update().set("erasedBefore", cutoff).unset("firstObservedAt"), COVERAGE);
             for (String collection : List.of(EVENTS, DAILY, DIRTY)) mongo.remove(Query.query(Criteria.where("userId").is(userId)), collection);
+            if (study != null) study.erase(userId, cutoff);
         } finally { unlock(userId, token); }
     }
 

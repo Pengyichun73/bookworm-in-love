@@ -3,6 +3,8 @@ package com.peng.tingshu.ai.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.peng.tingshu.ai.vo.ChatResponse;
+import com.peng.tingshu.ai.vo.ChatRequest;
+import com.peng.tingshu.common.execption.GuiguException;
 import com.peng.tingshu.album.client.AssistantFeignClient;
 import com.peng.tingshu.album.client.PublishedTranscriptFeignClient;
 import com.peng.tingshu.vo.album.KnowledgeSourceSnapshot;
@@ -156,6 +158,7 @@ public class AudioContentService {
                 if (end <= endMs) cues.add(new TranscriptCue(start, end, text));
             }
             if (!reconstructed.toString().equals(source.content())) throw new IllegalStateException("Transcript content changed");
+            if (AiExecution.current() != null) AiExecution.current().transcript(trackId, revision);
             if (cues.isEmpty()) return message(response, "empty", "指定范围内没有完整结束的有效字幕句；跨越时间上限的句子不会返回，也不会使用后续内容补足。");
             String fingerprint = KnowledgeText.fingerprint(source.title(), source.content(), true);
             int modelChars = cues.stream().mapToInt(cue -> cue.text().length() + 24).sum();
@@ -215,6 +218,8 @@ public class AudioContentService {
             return message(response, semanticFallback ? "unavailable" : "ok", answer.append(semanticFallback
                     ? "语义生成暂不可用，以上为重新核对来源后的字幕摘录，不是生成式摘要；本次没有重试模型。"
                     : "未调用生成、向量或重排模型；仅供核对当前有效字幕片段。").toString());
+        } catch (GuiguException rejected) {
+            throw rejected;
         } catch (RuntimeException failure) {
             QueryOutcome.checkCancellation();
             if (AiExecution.current() != null && AiExecution.current().emitted()) throw failure;
@@ -432,6 +437,23 @@ public class AudioContentService {
             citation.setSnippet(cue.text());
             response.getCitations().add(citation);
         }
+    }
+
+    void verifyRevision(ChatRequest request) {
+        if (request.getTrackId() == null) throw new GuiguException(409, "原声音不明确，请编辑后重新提问");
+        long revision = currentRevision(request.getTrackId());
+        ChatAttemptService.checkRevision(request, revision);
+        request.setSourceVersion(Long.toString(revision));
+    }
+
+    long currentRevision(long trackId) {
+        var current = source(trackId);
+        if (!current.eligible() || current.content() == null)
+            throw new GuiguException(410, "原字幕已撤回或不再公开");
+        var header = Pattern.compile("^审核字幕；专辑ID=[0-9]+；声音ID=" + trackId + "；版本=([0-9]+)\\n")
+                .matcher(current.content());
+        if (!header.find()) throw new GuiguException(503, "暂时无法核对字幕版本");
+        return Long.parseLong(header.group(1));
     }
 
     private KnowledgeSourceSnapshot source(long trackId) {

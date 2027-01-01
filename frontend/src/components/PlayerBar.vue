@@ -24,11 +24,22 @@ import { useOverlay, useOverlayHostStyle } from '../composables/useOverlay';
 import { useSwipeDismiss } from '../composables/useSwipeDismiss';
 import { useAlbumPalette } from '../composables/useAlbumPalette';
 import OverlayBackdrop from './OverlayBackdrop.vue';
-import { hasTranscriptSidebar, transcriptSidebarTab } from '../composables/useTranscriptSidebar';
+import { useImmersiveNowPlaying } from '../composables/useImmersiveNowPlaying';
+import { hasTranscriptSidebar, transcriptSidebarTab, usePlaybackPanels } from '../composables/useTranscriptSidebar';
 
 const player = usePlayerStore();
 const playlists = usePlaylistsStore();
 const studyFocus = useStudyFocusStore();
+const immersive = useImmersiveNowPlaying();
+usePlaybackPanels(player, studyFocus, immersive.state);
+
+function openNowPlaying(event: MouseEvent) {
+  if (!player.chapter || !matchMedia('(max-width: 720px)').matches || event.button !== 0
+    || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  event.preventDefault();
+  void immersive.show({ trackKey: String(player.chapter.id), initialMode: 'cover' }, event.currentTarget as HTMLElement);
+}
+
 const playerRoot = ref<HTMLElement>();
 const playerOverlayStyle = useOverlayHostStyle(() => playerRoot.value);
 const { image, ready, failed, reveal, fail } = useImageReveal(() => player.album?.cover);
@@ -62,7 +73,7 @@ const queueClose = ref<HTMLButtonElement>();
 const queuePanel = ref<HTMLElement>();
 const queueBody = ref<HTMLElement>();
 const queueOverlay = useOverlay({ open: () => player.queueOpen, close: () => { player.queueOpen = false; }, panel: () => queuePanel.value, initialFocus: () => queueClose.value, modal: 'mobile' });
-const queueSwipe = useSwipeDismiss({ enabled: () => player.queueOpen, onDismiss: () => { player.queueOpen = false; }, scrollEl: () => queueBody.value, handleSelector: '.queue-drag-handle, .queue-panel > header' });
+const queueSwipe = useSwipeDismiss({ enabled: () => player.queueOpen && queueOverlay.top.value, onDismiss: () => { player.queueOpen = false; }, scrollEl: () => queueBody.value, handleSelector: '.queue-drag-handle, .queue-panel > header' });
 watch(identityKey, () => { positionPreview.value = null; }, { flush: 'sync' });
 watch(() => player.queueOpen, value => document.documentElement.classList.toggle('queue-panel-open', value), { immediate: true, flush: 'sync' });
 onBeforeUnmount(() => document.documentElement.classList.remove('queue-panel-open'));
@@ -73,9 +84,9 @@ function returnToDetails(tab: 'listening' | 'manage') { transcriptSidebarTab.val
   <footer ref="playerRoot" class="player-bar" :style="playerBarStyle" :class="{ 'has-track': hasTrack, 'is-playing': player.playing }" aria-label="音频播放器">
     <div class="playing-info">
       <Transition name="playing-swap"><div :key="identityKey" class="playing-identity">
-        <RouterLink v-if="player.album && player.chapter" class="playing-cover" :to="`/track/${player.chapter.id}`" aria-label="查看当前声音详情"><img v-if="player.album.cover && !failed" ref="image" :key="player.album.cover" :src="player.album.cover" :alt="player.album.title" :class="{ 'is-ready': ready }" decoding="async" width="56" height="56" @load="reveal" @error="fail" /><AppIcon v-else name="BookOpen" :size="25" /></RouterLink>
+        <RouterLink v-if="player.album && player.chapter" class="playing-cover" @click.capture="openNowPlaying" :to="`/track/${player.chapter.id}`" aria-label="查看当前声音详情"><img v-if="player.album.cover && !failed" ref="image" :key="player.album.cover" :src="player.album.cover" :alt="player.album.title" :class="{ 'is-ready': ready }" decoding="async" width="56" height="56" @load="reveal" @error="fail" /><AppIcon v-else name="BookOpen" :size="25" /></RouterLink>
         <span v-else class="playing-cover empty-cover"><AppIcon name="BookOpen" :size="25" /></span>
-        <div class="playing-copy"><RouterLink v-if="player.chapter" class="playing-title-link" :to="`/track/${player.chapter.id}`"><strong>{{ player.chapter.title }}</strong></RouterLink><strong v-else>{{ player.restoring ? '正在找回上次的声音…' : '让好故事，在耳边发生。' }}</strong><span><RouterLink v-if="player.album" :to="`/album/${player.album.id}`">{{ player.album.title }}</RouterLink>{{ player.album ? ` · ${player.album.demo ? '演示音频' : player.album.creator || '查看专辑'}` : player.recoveryMessage || '选一本喜欢的书，开始你的声音旅程' }}</span><small v-if="player.restoredPending" class="player-restored" :title="player.recoveryMessage"><AppIcon name="History" :size="10" />已恢复 {{ formatTime(player.position) }} · 点击继续</small></div>
+        <div class="playing-copy"><RouterLink v-if="player.chapter" class="playing-title-link" @click.capture="openNowPlaying" :to="`/track/${player.chapter.id}`"><strong>{{ player.chapter.title }}</strong></RouterLink><strong v-else>{{ player.restoring ? '正在找回上次的声音…' : '让好故事，在耳边发生。' }}</strong><span><RouterLink v-if="player.album" :to="`/album/${player.album.id}`">{{ player.album.title }}</RouterLink>{{ player.album ? ` · ${player.album.demo ? '演示音频' : player.album.creator || '查看专辑'}` : player.recoveryMessage || '选一本喜欢的书，开始你的声音旅程' }}</span><small v-if="player.restoredPending" class="player-restored" :title="player.recoveryMessage"><AppIcon name="History" :size="10" />已恢复 {{ formatTime(player.position) }} · 点击继续</small></div>
       </div></Transition>
       <button v-if="player.album" class="icon-button player-favorite" :class="{ active: isSaved }" :aria-label="isSaved ? '管理当前声音的收录书架' : '收录当前声音到书架'" :title="isSaved ? '已收录 · 点击管理书架' : '收录当前声音到书架'" @click="playlists.choose(player.album, player.chapter)"><AppIcon name="Heart" :size="19" /></button>
       <TranscriptPanel follow-playback trigger-label="详情" />

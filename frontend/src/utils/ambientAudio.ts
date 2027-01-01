@@ -86,6 +86,7 @@ export class AmbientAudioEngine {
   private currentScene: AmbientSceneId | null = null;
   private stopTimer: ReturnType<typeof setTimeout> | undefined;
   private targetVolume = 0.28;
+  private revision = 0;
 
   get supported(): boolean {
     return getAudioContextConstructor() !== null;
@@ -243,6 +244,7 @@ export class AmbientAudioEngine {
     clearTimeout(this.stopTimer);
     this.stopTimer = undefined;
     this.targetVolume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0.28));
+    const revision = ++this.revision;
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return false;
     try {
@@ -250,6 +252,7 @@ export class AmbientAudioEngine {
     } catch {
       return false;
     }
+    if (revision !== this.revision || ctx.state !== 'running') return false;
     if (!this.activeGraph || this.currentScene !== scene) {
       this.activeGraph?.stop();
       this.activeGraph = this.buildScene(ctx, this.masterGain, scene);
@@ -261,10 +264,11 @@ export class AmbientAudioEngine {
 
   setVolume(volume: number, fadeMs = 120) {
     this.targetVolume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0.28));
-    if (this.activeGraph) this.rampGain(this.targetVolume, fadeMs);
+    if (this.activeGraph && !this.stopTimer) this.rampGain(this.targetVolume, fadeMs);
   }
 
   pause(fadeMs = 300) {
+    this.revision++;
     clearTimeout(this.stopTimer);
     if (!this.activeGraph || !this.ctx) return;
     this.rampGain(0, fadeMs);
@@ -302,6 +306,7 @@ export class AmbientAudioEngine {
   }
 
   dispose() {
+    this.revision++;
     clearTimeout(this.stopTimer);
     this.stopTimer = undefined;
     this.activeGraph?.stop();

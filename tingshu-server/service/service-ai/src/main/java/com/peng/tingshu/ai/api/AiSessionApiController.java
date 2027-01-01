@@ -1,6 +1,7 @@
 package com.peng.tingshu.ai.api;
 
 import com.peng.tingshu.ai.service.ChatSessionService;
+import com.peng.tingshu.ai.service.ChatAttemptService;
 import com.peng.tingshu.common.login.annotation.TingshuLogin;
 import com.peng.tingshu.common.result.Result;
 import com.peng.tingshu.common.util.AuthContextHolder;
@@ -13,7 +14,11 @@ import java.util.Map;
 @RequestMapping("api/ai/sessions")
 public class AiSessionApiController {
     private final ChatSessionService sessions;
-    public AiSessionApiController(ChatSessionService sessions) { this.sessions = sessions; }
+    private final ChatAttemptService attempts;
+    public AiSessionApiController(ChatSessionService sessions, ChatAttemptService attempts) {
+        this.sessions = sessions;
+        this.attempts = attempts;
+    }
 
     @ModelAttribute
     public void preventCaching(jakarta.servlet.http.HttpServletResponse response) { response.setHeader("Cache-Control", "private, no-store"); }
@@ -28,6 +33,19 @@ public class AiSessionApiController {
     @TingshuLogin
     public Result<List<Map<String, Object>>> messages(@PathVariable String sessionId) {
         return Result.ok(sessions.messages(AuthContextHolder.getUserId(), sessionId));
+    }
+
+    @GetMapping("/{sessionId}/questions")
+    @TingshuLogin
+    public Result<List<Map<String, Object>>> questions(@PathVariable String sessionId) {
+        return Result.ok(sessions.questions(AuthContextHolder.getUserId(), sessionId));
+    }
+
+    @PostMapping("/{sessionId}/answers/{traceId}/continue")
+    @TingshuLogin
+    public Result<Map<String, Object>> continueFrom(@PathVariable String sessionId, @PathVariable String traceId) {
+        String target = attempts.continueFrom(AuthContextHolder.getUserId(), sessionId, traceId);
+        return Result.ok(Map.of("sessionId", target, "branched", !target.equals(sessionId)));
     }
 
     @DeleteMapping("/{sessionId}")

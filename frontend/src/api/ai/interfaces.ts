@@ -1,4 +1,20 @@
+export interface GuestTurn {
+  questionId: string;
+  question: string;
+  answer: string;
+  status: 'completed';
+  trackId?: number;
+  albumId?: number;
+  creatorId?: number;
+}
+
 export interface AiChatRequest {
+  requestId?: string;
+  retryTraceId?: string;
+  sourceVersion?: string;
+  confirmedRevisionId?: number;
+  guestContextConsent?: boolean;
+  guestTurns?: GuestTurn[];
   creatorId?: number;
   sessionId: string;
   question: string;
@@ -54,6 +70,9 @@ export interface MediaCard extends Omit<MediaPatch, 'coverStatus'> {
 }
 
 export interface AiChatResponse {
+  requestId?: string;
+  questionId?: string;
+  currentRevisionId?: number;
   mediaCards?: MediaCard[];
   sessionId?: string;
   answer: string;
@@ -69,13 +88,32 @@ export interface AiChatResponse {
   ranking?: RankingSnapshot | null;
 }
 
-export interface AiSessionSummary { sessionId: string; title: string; messageCount: number; lastStatus: string; updatedAt: string }
+export type AttemptStatus = 'generating' | 'completed' | 'failed' | 'cancelled' | 'unknown';
+export interface AiVersion {
+  status: AttemptStatus;
+  localOnly?: boolean;
+  requestId?: string;
+  questionId?: string;
+  traceId?: string;
+  question?: string;
+  content?: string | null;
+  snapshot?: Omit<AiChatRequest, 'sessionId'> | null;
+  data?: Omit<AiChatResponse, 'answer'> | null;
+  adopted?: boolean | 0 | 1;
+  helpful?: boolean | 0 | 1 | null;
+  acceptedAt?: string;
+  queryStatus?: AiChatResponse['queryStatus'];
+}
+export interface AiQuestion { questionId: string; question: string; versions: AiVersion[] }
+
+export interface AiSessionSummary { parentSessionId?: string; parentTraceId?: string; sessionId: string; title: string; messageCount: number; lastStatus: string; updatedAt: string }
 export interface AiHistoryMessage { id: number; traceId: string; role: 'user' | 'assistant'; content: string; status: 'completed' | 'cancelled' | 'failed'; queryStatus?: string; retrievalMode?: string; createdAt: string; data?: Omit<AiChatResponse, 'answer'> | null }
 
 export interface AiFeedbackRequest {
   traceId: string;
-  question: string;
-  answerDigest: string;
+  sessionId: string;
+  question?: string;
+  answerDigest?: string;
   helpful: boolean;
   reason?: string;
 }

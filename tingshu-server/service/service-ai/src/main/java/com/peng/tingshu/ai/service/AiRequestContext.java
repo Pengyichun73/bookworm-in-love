@@ -59,7 +59,8 @@ public record AiRequestContext(
     static String normalizeQuestion(String value) {
         if (value == null) return "";
         return Normalizer.normalize(value, Normalizer.Form.NFKC)
-                .replace('\u00a0', ' ').replaceAll("\\s+", " ").trim();
+                .replace('\u00a0', ' ').replace("\r\n", "\n").replace('\r', '\n')
+                .replaceAll("\\h+", " ").trim();
     }
 
     private static String detectLanguage(String value) {

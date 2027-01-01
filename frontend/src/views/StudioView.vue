@@ -14,7 +14,8 @@ import { readLocal, saveLocal } from '../utils/storage';
 import PaginationControls from '../components/PaginationControls.vue';
 import AppIcon from '../components/AppIcon.vue';
 import AccessBadge from '../components/AccessBadge.vue';
-import { useTrackUploadQueue, validateAudioFile } from '../composables/useTrackUploadQueue';
+import { onReconnect } from '../composables/useConnectivity';
+import { useTrackUploadQueue, validateAudioFile, type UploadResult } from '../composables/useTrackUploadQueue';
 import TrackUploadTasks from '../components/TrackUploadTasks.vue';
 import CanvasMediaEditor from '../components/CanvasMediaEditor.vue';
 import { inspectTrackUpload } from '../utils/trackUploadInspection';
@@ -116,8 +117,14 @@ const uploadQueue = useTrackUploadQueue({
   inspect: (task, signal) => inspectTrackUpload(task, Number(auth.profile?.id), {
     signal, session: { token: auth.token, refreshToken: localStorage.getItem('refreshToken') || undefined },
   }),
-  upload: async (file, signal) => {
-    const response = await uploadService.upload<UploadedAudio>('/api/album/trackInfo/uploadTrack', file, {}, { signal });
+  lookup: async (task, signal) => {
+    const response = await uploadService.get<UploadResult>({
+      url: '/api/album/trackInfo/uploadResult', data: { requestId: task.requestId, mediaFileId: task.mediaFileId }, signal,
+    });
+    return response.data;
+  },
+  upload: async (file, signal, requestId) => {
+    const response = await uploadService.upload<UploadedAudio>('/api/album/trackInfo/uploadTrack', file, { requestId }, { signal });
     return { mediaFileId: response.data.mediaFileId, mediaUrl: response.data.mediaUrl };
   },
   save: async (task, signal) => {
@@ -143,6 +150,14 @@ const uploadQueue = useTrackUploadQueue({
     }, 350);
   },
 });
+onReconnect(async () => {
+  const generation = context;
+  for (const task of uploadQueue.tasks.value) {
+    if (!current(generation) || !canWrite.value || busy.value || uploadQueue.checkingId.value || uploadQueue.activeCount.value) return;
+    if (task.status === 'review' && (task.requestId || task.mediaFileId)) await uploadQueue.inspect(task.id);
+  }
+});
+
 const { tasks: queuedUploads, activeCount: uploadActiveCount, queuedCount: uploadQueuedCount, savedCount: uploadSavedCount, checkingId: uploadCheckingId } = uploadQueue;
 
 function clearCoverPreview() {
@@ -356,7 +371,7 @@ function beforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = '';
 }
 
-onBeforeRouteLeave(() => !hasPendingWork.value || window.confirm('离开后将取消本页请求并丢失待选文件和任务记录，已上传的云端媒资不会删除；保存中或待核对的结果需要另行确认。仍要离开吗？'));
+onBeforeRouteLeave(() => !hasPendingWork.value || window.confirm('离开将取消本页请求，文件需要重新选择。同一标签页保留可恢复的任务信息，已上传媒资不会删除。仍要离开吗？'));
 
 async function refreshRecords() {
   const generation = context;
@@ -434,7 +449,7 @@ onBeforeUnmount(() => {
                 <label class="studio-field"><span>本批声音简介</span><textarea v-model="trackIntro" class="studio-input" rows="2" maxlength="2000" placeholder="应用于本次加入队列的所有声音" /></label>
                 <label class="studio-switch-row"><span><strong>公开声音</strong><small>仍受所属专辑公开状态与收费规则约束。</small></span><span class="studio-switch"><input v-model="publicTrack" type="checkbox" aria-label="公开声音" /><span aria-hidden="true"></span></span></label>
                 <p class="studio-hint">价格和 VIP 免费规则继承所属专辑；按集购买仅解锁所购声音，整专辑购买解锁该专辑。暂不支持同一专辑内各曲独立定价。</p>
-                <p class="studio-hint">加入队列会固定本批的所属专辑、封面、标题和公开状态。任务只保留在当前页面，离开或刷新会丢失；取消请求不会删除云端媒资。</p>
+                <p class="studio-hint">加入队列会固定本批的所属专辑、封面、标题和公开状态。刷新后本标签页可恢复任务信息，文件需重选。取消不会删除云端媒资。</p>
                 <div class="studio-actions"><button class="primary-button" type="submit" :disabled="!selectedAlbumId || !pendingAudio.length || Boolean(unconfirmed)"><AppIcon name="Plus" :size="16" />加入上传队列</button></div>
               </fieldset>
             </form>
@@ -453,7 +468,7 @@ onBeforeUnmount(() => {
       <aside class="studio-library" :aria-busy="albumsLoading"><header class="studio-card-heading"><div><span class="studio-kicker">YOUR OWN LIBRARY</span><h2>我的专辑</h2></div><span class="quiet-tag">{{ ownAlbums.length }}</span></header><div v-if="albumsLoading" class="studio-skeleton-list" role="status" aria-label="正在加载专辑"><span v-for="index in 4" :key="index" class="studio-skeleton"></span></div><div v-else-if="ownAlbums.length" class="studio-library-scroll"><button v-for="album in ownAlbums" :key="album.id" type="button" class="studio-library-item" :class="{ 'is-selected': selectedAlbumId === album.id }" :aria-pressed="selectedAlbumId === album.id" :disabled="Boolean(busy)" @click="selectAlbum(album.id)"><span class="studio-library-cover"><img v-if="album.cover" :src="resolveMediaUrl(album.cover)" alt="" loading="lazy" /><AppIcon v-else name="AudioLines" :size="20" /></span><span class="studio-library-copy"><strong>{{ album.title }}</strong><small>{{ album.count }} 个声音 · {{ selectedAlbumId === album.id ? '当前选中' : '选择上传' }}</small><AccessBadge v-if="album.payType" :pay-type="album.payType" :price-type="album.priceType" /></span></button></div><p v-else class="studio-empty">{{ canWrite ? '还没有专辑，从新建专辑开始。' : '登录后读取本人真实专辑。' }}</p><footer><button class="text-link" type="button" :disabled="!canWrite || albumsLoading || Boolean(busy)" @click="refreshRecords">刷新专辑列表<AppIcon name="RotateCw" :size="14" /></button><p>普通用户管理自己的作品；管理员权限由服务端校验。不展示虚构收益或审核状态。</p></footer></aside>
     </div>
     <p v-if="uploadQueue.journalError.value" role="alert">{{ uploadQueue.journalError.value }}</p>
-    <TrackUploadTasks v-if="queuedUploads.length" :tasks="queuedUploads" :active-count="uploadActiveCount" :queued-count="uploadQueuedCount" :saved-count="uploadSavedCount" :checking-id="uploadCheckingId" :disabled="!canWrite || Boolean(busy)" @attach="uploadQueue.attachFile" @start="startUploads" @retry="retryUpload" @cancel="uploadQueue.cancel" @cancel-all="uploadQueue.cancelAll" @remove="uploadQueue.remove" @rename="uploadQueue.renameQueued" @clear="uploadQueue.clearFinished" @inspect="inspectUploadAlbum" @check="inspectUpload" @cancel-check="uploadQueue.cancelInspection" />
+    <TrackUploadTasks v-if="queuedUploads.length" :tasks="queuedUploads" :active-count="uploadActiveCount" :queued-count="uploadQueuedCount" :saved-count="uploadSavedCount" :checking-id="uploadCheckingId" :disabled="!canWrite || Boolean(busy)" @attach="uploadQueue.attachFile" @start="startUploads" @retry="retryUpload" @cancel="uploadQueue.cancel" @cancel-all="uploadQueue.cancelAll" @remove="uploadQueue.remove" @rename="uploadQueue.renameQueued" @clear="uploadQueue.clearFinished" @inspect="inspectUploadAlbum" @check="inspectUpload" @choose="uploadQueue.chooseTrack" @cancel-check="uploadQueue.cancelInspection" />
   </div>
 </template>
 

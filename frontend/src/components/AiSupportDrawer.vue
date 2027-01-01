@@ -2,11 +2,11 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { aiService } from '../api';
-import type { AiChatRequest, AiChatResponse, AiSessionSummary, MediaCard } from '../api/ai/interfaces';
+import type { AiChatRequest, AiChatResponse, AiSessionSummary, AiQuestion } from '../api/ai/interfaces';
 import { patchCards, readCards } from '../api/ai/mediaCards';
-import { AiStreamCancelled } from '../api/ai/ai';
+import { AiStreamError } from '../api/ai/ai';
 import { useAiPanelResize } from '../composables/useAiPanelResize';
-import { assistantOpen as open, assistantOwnsSidebar, hasTranscriptSidebar } from '../composables/useTranscriptSidebar';
+import { assistantOpen as open } from '../composables/useTranscriptSidebar';
 import { readLocal, saveLocal } from '../utils/storage';
 import { isDemoMode } from '../config';
 import { useContentStore } from '../stores/content';
@@ -24,45 +24,38 @@ import AiQueryDetails from './ai/AiQueryDetails.vue';
 import AiAnswerActions from './ai/AiAnswerActions.vue';
 import { explainTopic, pageHelp, supportPage } from '../composables/usePageSupport';
 
-interface Message {
-  key: number;
-  role: 'user' | 'assistant';
-  content: string;
-  data?: AiChatResponse;
-  pendingCards?: MediaCard[];
-  request?: AiChatRequest;
-  failed?: boolean;
-  feedback?: boolean;
-  feedbackPending?: boolean;
-  notice?: string;
-  pending?: boolean;
-  stage?: string;
-  cancelled?: boolean;
-  traceId?: string;
-  turnId?: number;
-  question?: string;
-}
+import { adopt, applyVersion, chatJournal, completed, guestTurns, historyMessages, sanitize, type Message, type PendingChat } from '../api/ai/conversation';
+import { onReconnect } from '../composables/useConnectivity';
+import { RequestError } from '../utils/errors';
 
 const route = useRoute();
 const player = usePlayerStore();
 const auth = useAuthStore();
 const content = useContentStore();
-const sharedWidth = matchMedia('(max-width: 1280px)');
-function syncSidebar() {
-  assistantOwnsSidebar.value = open.value && sharedWidth.matches;
-  if (assistantOwnsSidebar.value) player.queueOpen = false;
-  document.documentElement.classList.toggle('transcript-sidebar-open', hasTranscriptSidebar() && !assistantOwnsSidebar.value);
-}
-watch(open, visible => {
-  if (visible) syncSidebar();
-  else { pageHelp.value = null; void nextTick(syncSidebar); }
-}, { flush: 'sync' });
-sharedWidth.addEventListener('change', syncSidebar);
-onBeforeUnmount(() => { sharedWidth.removeEventListener('change', syncSidebar); open.value = false; });
-watch(() => player.queueOpen, visible => { if (visible && assistantOwnsSidebar.value) togglePanel(false); }, { flush: 'sync' });
+watch(open, visible => { if (!visible) pageHelp.value = null; }, { flush: 'sync' });
+onBeforeUnmount(() => { open.value = false; });
 const input = ref('');
 const sending = ref(false);
+const switching = ref(false);
+const guestConsent = ref(false);
+const pendingDrafts = new Map<string, string>();
+const checking = new Set<AbortController>();
 const messages = ref<Message[]>([]);
+const versions = computed(() => {
+  const groups = new Map<number, Message[]>();
+  for (const item of messages.value) if (item.turnId) {
+    const list = groups.get(item.turnId) || [];
+    list.push(item);
+    groups.set(item.turnId, list);
+  }
+  return groups;
+});
+const visibleMessages = computed(() => messages.value.filter(item => !item.turnId || item.selected || versions.value.get(item.turnId)?.length === 1));
+const waiting = computed(() => messages.value.find(item => item.waiting));
+const blocked = computed(() => sending.value || switching.value || historyLoading.value || !!waiting.value || scope.value === 'restoring');
+function browse(item: Message) {
+  for (const other of versions.value.get(item.turnId!) || []) other.selected = other.key === item.key;
+}
 const listEl = ref<HTMLElement>();
 const inputEl = ref<HTMLTextAreaElement>();
 const launchEl = ref<HTMLButtonElement>();
@@ -83,13 +76,14 @@ const scope = computed(() => auth.token ? auth.profile?.id ? `user:${auth.profil
 const guestKey = 'bookworm.ai-conversations.v1:guest';
 let archiveTimer: ReturnType<typeof setTimeout> | undefined;
 let historyVersion = 0;
+let listSequence = 0;
 let historyController: AbortController | undefined;
 let activeCredentials: ReturnType<typeof requestSession> | undefined;
 let activeTrace = '';
 let outputFrame = 0;
 const sessionItems = computed(() => {
   const items = new Map(remoteSessions.value.map(item => [item.sessionId, item]));
-  for (const [id, draft] of drafts) if (draft.messages.length) items.set(id, { sessionId: id, title: draft.messages.find(item => item.role === 'user')?.content.slice(0, 36) || '新对话', messageCount: draft.messages.length, lastStatus: 'completed', updatedAt: draft.updatedAt });
+  for (const [id, draft] of drafts) if (draft.messages.length) items.set(id, { ...items.get(id), sessionId: id, title: draft.messages.find(item => item.role === 'user')?.content.slice(0, 36) || '新对话', messageCount: draft.messages.length, lastStatus: 'completed', updatedAt: draft.updatedAt });
   return [...items.values()].sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
 });
 const currentSending = computed(() => sending.value && activeRequestSession.value === sessionId.value);
@@ -159,26 +153,79 @@ watch(pageHelp, entry => {
 });
 watch([scope, () => auth.sessionRevision, () => route.fullPath], () => { pageHelp.value = null; }, { flush: 'sync' });
 
-function cancelPending() {
+function cancelPending(recover = true) {
   requestVersion++;
   requestController?.abort();
-  if (activeTrace && activeCredentials) void aiService.cancel(activeTrace, activeRequestSession.value, activeCredentials).catch(() => {});
+  const id = activeRequestSession.value;
+  const target = drafts.get(id)?.messages.find(item => item.pending);
+  const cancel = activeTrace && activeCredentials
+    ? aiService.cancel(activeTrace, id, activeCredentials).catch(() => undefined) : Promise.resolve();
   requestController = undefined;
   sending.value = false;
-  const pending = drafts.get(activeRequestSession.value)?.messages || messages.value;
-  for (const message of pending) {
-    if (!message.pending) continue;
-    message.pending = false;
-    message.cancelled = true;
-    message.pendingCards = readCards(message.pendingCards);
-    message.notice = '已停止本地输出；服务端停止与留存结果以历史记录为准，已发生的模型调用仍可能计费。';
+  activeTrace = ''; activeCredentials = undefined;
+  if (!target) return;
+  target.pending = false;
+  target.waiting = 'unknown';
+  target.pendingCards = readCards(target.pendingCards);
+  target.notice = '已停止本地输出，服务端结果待核对。';
+  if (recover) {
+    const version = conversationVersion;
+    persistGuest(true);
+    void cancel.then(() => { if (version === conversationVersion) void reconcile(id, target); });
   }
-  activeTrace = ''; activeCredentials = undefined; persistGuest();
 }
+
+async function reconcile(id: string, item: Message) {
+  const requestId = item.requestId;
+  if (!requestId || item.checking || item.pending || !item.waiting || !navigator.onLine || scope.value === 'restoring') return;
+  const version = conversationVersion;
+  const controller = new AbortController();
+  checking.add(controller);
+  item.checking = true;
+  try {
+    const { data } = await aiService.result(id, requestId, { session: requestSession(), signal: controller.signal });
+    if (controller.signal.aborted || version !== conversationVersion || !item.waiting) return;
+    if (data.status === 'unknown') {
+      item.waiting = 'unknown';
+      item.notice = '尚未确认原请求结果，请稍后再核对。';
+      return;
+    }
+    if (data.localOnly !== true && (scope.value === 'guest' || data.requestId !== requestId || !data.traceId
+      || (item.traceId && data.traceId !== item.traceId) || (item.questionId && data.questionId !== item.questionId))) throw new Error();
+    if (data.localOnly && scope.value !== 'guest') throw new Error();
+    if (data.status === 'generating') { item.waiting = 'generating'; item.notice = undefined; return; }
+    if (!['cancelled', 'failed', 'completed'].includes(data.status)) throw new Error();
+    if (data.localOnly) {
+      item.waiting = undefined;
+      item.cancelled = data.status === 'cancelled';
+      item.failed = !item.cancelled;
+      item.notice = data.status === 'completed' ? '服务端已完成，游客记录无法补取完整回答。仅保留本机片段。' : '仅保留本机已收到的内容。';
+    } else {
+      applyVersion(item, data, id);
+      const items = drafts.get(id)?.messages;
+      if (items && item.adopted) adopt(items, item);
+    }
+    chatJournal(scope.value).remove(id, requestId);
+    persistGuest(true);
+  } catch {
+    if (!controller.signal.aborted && version === conversationVersion) item.notice = '暂时无法读取结果，请稍后再核对。没有重新发送问题。';
+  } finally { checking.delete(controller); item.checking = false; }
+}
+
+function recoverRequests() {
+  if (!open.value || document.hidden || isDemoMode) return;
+  for (const [id, draft] of drafts) for (const item of draft.messages) if (item.waiting) void reconcile(id, item);
+}
+onReconnect(() => { recoverRequests(); if (open.value) void loadSessions(); });
+watch(open, visible => { if (visible) recoverRequests(); });
 
 function clearConversation() {
   conversationVersion++;
-  cancelPending();
+  cancelPending(false);
+  for (const controller of checking) controller.abort();
+  checking.clear();
+  switching.value = guestConsent.value = false;
+  pendingDrafts.clear();
   feedbackControllers.forEach(controller => controller.abort());
   feedbackControllers.clear();
   messages.value = [];
@@ -203,12 +250,13 @@ function persistGuest(immediate = false) {
   clearTimeout(archiveTimer);
   const write = () => {
     if (scope.value !== 'guest') return;
-    const sanitize = (text: string) => text.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[已隐藏凭据]').replace(/((?:密码|验证码|密钥|token|api[_ -]?key)(?:是|为|[：:=]|\s)+)[^\s，,；;。]+/gi, '$1[已隐藏凭据]');
     const entries = [...drafts].sort((a, b) => Date.parse(b[1].updatedAt) - Date.parse(a[1].updatedAt)).slice(0, 20).map(([id, draft]) => ({ id, updatedAt: draft.updatedAt, messages: draft.messages.slice(-60).map(item => ({
       key: item.key, role: item.role, content: sanitize(item.content.slice(0, 20000)),
-      data: item.data && { ...item.data, mediaCards: item.data.mediaCards?.map(card => ({ ...card, coverUrl: null, coverStatus: 'fallback' })) },
+      data: item.data && { ...item.data, answer: sanitize(item.content), mediaCards: item.data.mediaCards?.map(card => ({ ...card, coverUrl: null, coverStatus: 'fallback' })) },
       request: item.request ? { ...item.request, question: sanitize(item.request.question) } : undefined,
-      failed: item.failed, cancelled: item.cancelled || item.pending, turnId: item.turnId, traceId: item.traceId,
+      failed: item.failed, cancelled: item.cancelled, turnId: item.turnId, traceId: item.traceId,
+      questionId: item.questionId, requestId: item.requestId, waiting: item.pending ? 'unknown' : item.waiting,
+      adopted: item.adopted, selected: item.selected, feedback: item.feedback, legacy: item.legacy,
     })) }));
     if (!saveLocal(guestKey, entries)) historyError.value = '当前对话仅留在内存，浏览器未能保存游客历史。';
   };
@@ -217,44 +265,57 @@ function persistGuest(immediate = false) {
 async function loadSessions() {
   if (!auth.isAuthenticated || isDemoMode || scope.value === 'restoring') return;
   const version = conversationVersion;
-  try { const response = await aiService.sessions({ session: requestSession() }); if (version === conversationVersion) { remoteSessions.value = response.data; historyError.value = ''; } }
-  catch { if (version === conversationVersion) historyError.value = '会话列表暂时无法读取，当前对话仍保留在面板中。'; }
+  const sequence = ++listSequence;
+  try { const response = await aiService.sessions({ session: requestSession() }); if (version === conversationVersion && sequence === listSequence) { remoteSessions.value = response.data; historyError.value = ''; } }
+  catch { if (version === conversationVersion && sequence === listSequence) historyError.value = '会话列表暂时无法读取，当前对话仍保留在面板中。'; }
 }
 async function selectSession(id: string) {
   rememberCurrent(); deleting.value = ''; historyError.value = ''; historyController?.abort();
   const generation = ++historyVersion; const version = conversationVersion;
-  sessionId.value = id; input.value = '';
+  sessionId.value = id; input.value = pendingDrafts.get(id) || '';
   const local = drafts.get(id);
   const inFlight = sending.value && activeRequestSession.value === id;
-  if (local && (!auth.isAuthenticated || inFlight || !local.messages.some(item => item.data) && !remoteSessions.value.some(item => item.sessionId === id))) { messages.value = local.messages; historyLoading.value = false; }
+  if (local && (!auth.isAuthenticated || inFlight || local.messages.some(item => item.waiting) || !local.messages.some(item => item.data) && !remoteSessions.value.some(item => item.sessionId === id))) { messages.value = local.messages; historyLoading.value = false; }
   else {
     messages.value = []; historyLoading.value = true;
     const controller = new AbortController(); historyController = controller;
     try {
-      const response = await aiService.messages(id, { signal: controller.signal, session: requestSession() });
+      const options = { signal: controller.signal, session: requestSession() };
+      let groups: AiQuestion[];
+      let legacy = false;
+      try {
+        groups = (await aiService.questions(id, options)).data;
+      } catch (failure) {
+        if (!(failure instanceof RequestError) || ![404, 405].includes(failure.code || 0)) throw failure;
+        legacy = true;
+        const { data } = await aiService.messages(id, options);
+        const questions = new Map(data.filter(item => item.role === 'user').map(item => [item.traceId, item.content]));
+        groups = data.filter(item => item.role === 'assistant').map(item => ({
+          questionId: item.traceId, question: questions.get(item.traceId) || '',
+          versions: [{ traceId: item.traceId, status: item.status, content: item.content, data: item.data }],
+        }));
+      }
       if (version !== conversationVersion || generation !== historyVersion || controller.signal.aborted) return;
-      const turns = new Map<string, { key: number; question: string }>();
-      messages.value = response.data.map(item => {
-        if (item.data) item.data.mediaCards = readCards(item.data.mediaCards);
-        const key = ++sequence; if (item.role === 'user') turns.set(item.traceId, { key, question: item.content });
-        return { key, role: item.role, content: item.content, traceId: item.traceId, turnId: turns.get(item.traceId)?.key, question: turns.get(item.traceId)?.question, cancelled: item.status === 'cancelled', failed: item.status === 'failed', notice: item.role === 'assistant' && item.status === 'failed' ? '这轮回答未完成，保留现有记录；你可以补充问题后重新提问。' : undefined, data: item.data && item.status === 'completed' ? { ...item.data, answer: item.content } as AiChatResponse : undefined };
-      });
-      drafts.set(id, { messages: messages.value, updatedAt: remoteSessions.value.find(item => item.sessionId === id)?.updatedAt || response.data.at(-1)?.createdAt || new Date().toISOString() });
+      messages.value = historyMessages(groups, id, () => ++sequence);
+      if (legacy) for (const message of messages.value) message.legacy = true;
+      drafts.set(id, { messages: messages.value, updatedAt: remoteSessions.value.find(item => item.sessionId === id)?.updatedAt || new Date().toISOString() });
     } catch { if (version === conversationVersion && generation === historyVersion && !controller.signal.aborted) historyError.value = '此会话暂时无法读取，未使用其他账号的记录替代。'; }
     finally { if (version === conversationVersion && generation === historyVersion) historyLoading.value = false; }
   }
+  if (sessionId.value === id && waiting.value) void reconcile(id, waiting.value);
   if (panelSize.width.value < 660) historyOpen.value = false;
   anchorTurn(messages.value.find(item => item.role === 'user')?.key);
 }
 async function removeSession(id: string) {
-  if (sending.value && activeRequestSession.value === id) { historyError.value = '请先停止这段会话的生成，再删除。'; return; }
+  if (drafts.get(id)?.messages.some(item => item.waiting === 'generating' || item.checking) || (sending.value && activeRequestSession.value === id)) { historyError.value = '请先停止这段会话的生成，再删除。'; return; }
   const version = conversationVersion;
   try {
     if (auth.isAuthenticated && !isDemoMode) await aiService.removeSession(id, { session: requestSession() });
     if (version !== conversationVersion) return;
-    drafts.delete(id); remoteSessions.value = remoteSessions.value.filter(item => item.sessionId !== id); deleting.value = '';
-    if (sessionId.value === id) { historyVersion++; historyController?.abort(); historyLoading.value = false; sessionId.value = newSession(); messages.value = []; }
-    persistGuest();
+    chatJournal(scope.value).remove(id); pendingDrafts.delete(id);
+    listSequence++; drafts.delete(id); remoteSessions.value = remoteSessions.value.filter(item => item.sessionId !== id); deleting.value = '';
+    if (sessionId.value === id) { historyVersion++; historyController?.abort(); historyLoading.value = false; sessionId.value = newSession(); messages.value = []; input.value = ''; }
+    persistGuest(true);
   } catch { if (version === conversationVersion) historyError.value = '删除结果未能确认，请重新读取记录后核对，不连续重复删除。'; }
 }
 function changeAccount() {
@@ -267,23 +328,43 @@ function changeAccount() {
       for (const item of restored) {
         sequence = Math.max(sequence, Number(item.key) || 0);
         item.pendingCards = undefined;
-        if (item.data) item.data.mediaCards = readCards(item.data.mediaCards);
+        if (item.role === 'assistant' && !item.questionId && !item.waiting) item.legacy = true;
+        if (item.data) {
+          item.data.mediaCards = readCards(item.data.mediaCards);
+          item.traceId ||= item.data.traceId;
+        }
       }
       drafts.set(entry.id, { messages: restored, updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date().toISOString() });
     }
   }
-  if (open.value) void loadSessions();
+  if (scope.value !== 'restoring') {
+    for (const entry of chatJournal(scope.value).list()) {
+      const draft = drafts.get(entry.sessionId) || { updatedAt: entry.updatedAt, messages: [] as Message[] };
+      if (!draft.messages.some(item => item.requestId === entry.requestId)) {
+        const turnId = ++sequence;
+        draft.messages.push({ key: turnId, role: 'user', content: entry.question },
+          { key: ++sequence, role: 'assistant', turnId, content: '', question: entry.question, traceId: entry.traceId,
+            requestId: entry.requestId, questionId: entry.questionId, waiting: 'unknown' });
+      }
+      drafts.set(entry.sessionId, draft);
+      pendingDrafts.set(entry.sessionId, entry.draft);
+      if (!messages.value.length) {
+        sessionId.value = entry.sessionId; messages.value = drafts.get(entry.sessionId)!.messages; input.value = entry.draft;
+      }
+    }
+  }
+  if (open.value) { void loadSessions(); recoverRequests(); }
 }
 watch([scope, () => auth.sessionRevision], changeAccount, { flush: 'sync', immediate: true });
-onBeforeUnmount(() => { clearConversation(); persistGuest(true); historyController?.abort(); cancelAnimationFrame(outputFrame); });
+onBeforeUnmount(() => { persistGuest(true); clearConversation(); historyController?.abort(); cancelAnimationFrame(outputFrame); });
 watch(analysisTrack, () => { contentRange.value = 'heard'; manualBoundary.value = ''; analysisNotice.value = ''; });
 
 function requestSession() { return { token: auth.token, refreshToken: localStorage.getItem('refreshToken') || undefined }; }
 
 function resolveSubject(question: string): { target: typeof subject.value; error?: string } {
-  const text = question.normalize('NFKC').replace(/[《“「"][^》”」"]*[》”」"]/gu, '');
-  const playing = /(?:当前|现在)(?:(?:正在|在)?播放(?!列表)|(?:正在|在)?听|聆听)|正在播放(?!列表)|正在听|播放器[中里]|今聴いている|現在再生中/u.test(text);
-  const page = /当前页面|本页/u.test(text);
+  const text = question.normalize('NFKC').replace(/《[^》]*》|“[^”]*”|‘[^’]*’|「[^」]*」|"[^"]*"/gu, '');
+  const playing = /(?:当前|现在)(?:(?:正在|在)?播放(?!列表)|(?:正在|在)?听|聆听)|正在播放(?!列表)|正在听|播放器[中里]?|今聴いている|現在再生中|\b(?:currently|now)\s+playing\b/iu.test(text);
+  const page = /当前页面|本页|\bon\s+this\s+page\b/iu.test(text);
   if (playing && page) return { target: 'none', error: '问题同时指向播放器和当前页面，请分开提问或写明作品名。' };
   if (playing && !playingId.value) return { target: 'none', error: '播放器中没有可查询的声音，请先选择声音或写明曲名。' };
   if (page && !pageKind.value) return { target: 'none', error: '当前页面没有可查询的作品，请打开详情页或写明作品名。' };
@@ -317,7 +398,7 @@ function contextRequest(question: string, target: typeof subject.value): AiChatR
 }
 
 async function submitContent(mode: 'overview' | 'highlights' | 'question') {
-  if (sending.value || !analysisTrack.value) return;
+  if (blocked.value || !analysisTrack.value) return;
   if (mode !== 'overview' && inputSubject.value.target !== subject.value) return;
   analysisNotice.value = '';
   let question = mode === 'overview' ? '字幕概览' : mode === 'highlights' ? `精彩片段：${input.value.trim()}` : `原文问答：${input.value.trim()}`;
@@ -333,22 +414,35 @@ async function submitContent(mode: 'overview' | 'highlights' | 'question') {
   const request: AiChatRequest = { sessionId: sessionId.value, question, trackId: analysisTrack.value,
     analysisMode: mode === 'overview' ? 'summary' : mode === 'highlights' ? 'highlights' : 'question' };
   if (contentRange.value === 'heard') request.spoilerUntilMs = Math.floor(Number(manualBoundary.value.trim() || analysisPosition.value) * 1000);
-  await submit(question, undefined, request);
+  await submit(question, undefined, request, mode !== 'overview');
 }
 
-async function submit(question = input.value.trim(), previous?: Message, explicitRequest?: AiChatRequest) {
-  if (!question || sending.value || historyLoading.value || scope.value === 'restoring') return;
+async function submit(question = input.value.trim(), previous?: Message, explicitRequest?: AiChatRequest,
+  useDraft = !previous && question === input.value.trim(), confirmedRevisionId?: number) {
+  if (!question || blocked.value) return;
   if (isDemoMode) {
     const turn = ++sequence;
     messages.value.push({ key: turn, role: 'user', content: question }, { key: ++sequence, role: 'assistant', content: '当前为离线体验，公开资料助手尚未连接。', turnId: turn });
     rememberCurrent();
     return;
   }
+  if (!navigator.onLine) { analysisNotice.value = '已离线，请在联网后主动发送。'; return; }
+  const id = sessionId.value, identity = scope.value, epoch = conversationVersion;
+  const typed = input.value;
   const saved = previous?.request || explicitRequest;
   const resolved = resolveSubject(question);
   if (!saved && resolved.error) return;
-  const request = { ...(saved || contextRequest(question, resolved.target)), sessionId: sessionId.value };
-  if (!previous?.request) {
+  const request: AiChatRequest = { ...(saved || contextRequest(question, resolved.target)), sessionId: id, requestId: newSession() };
+  // 每次只按当前授权生成上下文，丢弃旧快照可能附带的历史。
+  delete request.guestTurns;
+  delete request.guestContextConsent;
+  if (previous) {
+    if (!previous.traceId || !previous.request) return;
+    request.retryTraceId = previous.traceId;
+    request.confirmedRevisionId = confirmedRevisionId;
+    const revision = previous.data?.currentRevisionId;
+    if (identity === 'guest' && revision) request.sourceVersion = String(revision);
+  } else {
     if (pageKind.value) {
       request.pagePath = route.path;
       request.pageTitle = pageLabel.value;
@@ -357,31 +451,65 @@ async function submit(question = input.value.trim(), previous?: Message, explici
       request.playbackPositionMs = Math.floor(player.position * 1000);
     }
   }
-  const turn = ++sequence;
-  messages.value.push({ key: turn, role: 'user', content: question }); input.value = '';
-  const reply: Message = { key: ++sequence, role: 'assistant', content: '', request, turnId: turn };
-  messages.value.push(reply);
-  const target = messages.value.find(item => item.key === reply.key)!;
-  target.content = '';
-  target.failed = false;
-  target.data = undefined;
-  target.notice = undefined;
-  target.feedback = undefined;
-  target.cancelled = false;
-  target.pending = true;
-  target.stage = 'retrieving';
+  analysisNotice.value = '';
+  const run = async () => {
+    if (epoch !== conversationVersion || sessionId.value !== id || blocked.value || (useDraft && typed !== input.value)) return;
+    if ((localStorage.getItem('token') || '') !== auth.token) { analysisNotice.value = '账号已变化，请重新确认身份。'; return; }
+    await generate(request, previous, useDraft ? typed : '');
+  };
+  if (!navigator.locks) { analysisNotice.value = '浏览器无法协调多个标签页，请使用支持 Web Locks 的安全连接。'; return; }
+  await navigator.locks.request('bookworm.ai:' + identity + ':' + id, { ifAvailable: true }, async lock => {
+    if (!lock) { analysisNotice.value = '另一个标签页正在生成此会话的回答，请稍后查看。'; return; }
+    await run();
+  });
+}
+
+async function generate(request: AiChatRequest, previous: Message | undefined, typed: string) {
+  const { sessionId: requestedSession, question } = request;
+  const requestId = request.requestId!;
+  const journal = chatJournal(scope.value);
+  const entry: PendingChat = { sessionId: requestedSession, requestId, question: sanitize(question),
+    draft: sanitize(typed), updatedAt: new Date().toISOString() };
+  if (!journal.save(entry)) { analysisNotice.value = '本机无法记录请求编号，尚未发送。'; return; }
+  pendingDrafts.set(requestedSession, typed);
+  const items = messages.value;
+  const history = scope.value === 'guest' && guestConsent.value ? guestTurns(items, previous?.turnId) : [];
+  const payload = history.length ? { ...request, guestTurns: history, guestContextConsent: true } : request;
+  const turn = previous?.turnId || ++sequence;
+  if (!previous) items.push({ key: turn, role: 'user', content: question });
+  else previous.revision = undefined;
+  const target = reactive<Message>({ key: ++sequence, role: 'assistant', content: '', question, request, requestId,
+    turnId: turn, pending: true, stage: 'retrieving', selected: true });
+  const next = items.findIndex(item => item.role === 'user' && item.key > turn);
+  items.splice(next < 0 ? items.length : next, 0, target);
+  browse(target);
+  function releaseDraft() {
+    if (typed && sessionId.value === requestedSession && input.value === typed) input.value = '';
+    pendingDrafts.delete(requestedSession);
+    entry.draft = '';
+  }
   const version = ++requestVersion;
   const controller = new AbortController();
   requestController = controller;
   activeCredentials = requestSession(); activeTrace = ''; activeRequestSession.value = sessionId.value;
-  const requestedSession = sessionId.value;
   rememberCurrent();
   followAnswers.value = true;
   sending.value = true;
   anchorTurn(turn);
   try {
-    const response = await aiService.stream(request, {
-      meta: (traceId) => { if (version === requestVersion) { activeTrace = traceId; target.traceId = traceId; } },
+    const response = await aiService.stream(payload, {
+      meta: traceId => {
+        if (version !== requestVersion) return;
+        activeTrace = target.traceId = entry.traceId = traceId;
+        journal.save(entry);
+      },
+      accepted: questionId => {
+        if (version !== requestVersion) return;
+        target.questionId = entry.questionId = questionId;
+        releaseDraft();
+        journal.save(entry);
+        persistGuest(true);
+      },
       cards: items => {
         if (version === requestVersion && !controller.signal.aborted && target.pending) target.pendingCards = items;
       },
@@ -394,13 +522,31 @@ async function submit(question = input.value.trim(), previous?: Message, explici
       status: stage => { if (version === requestVersion) target.stage = stage; },
     }, { signal: controller.signal, session: activeCredentials });
     if (version !== requestVersion || controller.signal.aborted) return;
+    if (!entry.questionId) { target.legacy = true; releaseDraft(); }
     target.data = response.data;
     target.data.mediaCards = readCards(response.data.mediaCards ?? target.pendingCards);
     target.content = response.data.answer;
+    target.failed = ['generation_failed', 'unavailable'].includes(response.data.queryStatus || '');
+    if (!target.failed && !items.some(item => item.role === 'user' && item.key > turn)) adopt(items, target);
+    journal.remove(requestedSession, requestId);
   } catch (failure) {
     if (version !== requestVersion || controller.signal.aborted) return;
-    if (failure instanceof AiStreamCancelled) target.cancelled = true;
-    else { target.failed = true; target.notice = failure instanceof Error ? failure.message : '暂时无法取得回复，请稍后重试。'; }
+    if (!entry.questionId && failure instanceof AiStreamError && ['AI_RATE_LIMIT', 'AI_CAPACITY', 'AI_INVALID_QUESTION',
+      'AI_REQUEST_REJECTED', 'AI_REVISION_CHANGED'].includes(failure.code)) {
+      journal.remove(requestedSession, requestId);
+      target.failed = true;
+      target.notice = failure.message;
+      target.request = undefined;
+      if (previous) {
+        items.splice(items.indexOf(target), 1);
+        previous.notice = failure.message;
+        if (failure.code === 'AI_REVISION_CHANGED') previous.revision = failure.revision;
+        for (const item of items) if (item.turnId === turn) item.selected = item.key === previous.key;
+      }
+    } else {
+      target.waiting = 'unknown';
+      target.notice = '输出中断，正在核对原请求。';
+    }
   } finally {
     if (version === requestVersion) {
       target.pending = false;
@@ -408,8 +554,10 @@ async function submit(question = input.value.trim(), previous?: Message, explici
       requestController = undefined;
       sending.value = false;
       activeTrace = ''; activeCredentials = undefined;
-      const draft = drafts.get(requestedSession); if (draft) draft.updatedAt = new Date().toISOString();
-      persistGuest(); void loadSessions();
+      const draft = drafts.get(requestedSession);
+      if (draft) draft.updatedAt = new Date().toISOString();
+      persistGuest(true); void loadSessions();
+      if (target.waiting) void reconcile(requestedSession, target);
       if (!open.value || sessionId.value !== requestedSession) unread.value = true;
       if (sessionId.value === requestedSession) anchorTurn(turn);
       if (open.value && sessionId.value === requestedSession) void nextTick(() => { if (overlay.top.value && version === requestVersion) inputEl.value?.focus({ preventScroll: true }); });
@@ -429,19 +577,68 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
-async function rate(message: Message, helpful: boolean, reason?: string) {
-  if (!message.data?.traceId || message.feedback !== undefined || message.feedbackPending) return;
+function editQuestion(item: Message) {
+  input.value = item.question || item.request?.question || messages.value.find(m => m.key === item.turnId)?.content || '';
+  contentToolsOpen.value = false;
+  inputEl.value?.focus();
+}
+
+async function continueFrom(item: Message) {
+  if (blocked.value || !completed(item) || !item.traceId) return;
+  const id = sessionId.value, version = conversationVersion;
+  switching.value = true;
+  try {
+    let destination = id;
+    if (scope.value === 'guest') {
+      const later = messages.value.some(other => other.role === 'user' && other.key > item.turnId!);
+      if (later) {
+        destination = newSession();
+        const branch = messages.value.filter(other => other.role === 'user'
+          ? other.key <= item.turnId! : other.key === item.key || (other.turnId! < item.turnId! && other.adopted && completed(other)));
+        const copy: Message[] = JSON.parse(JSON.stringify(branch));
+        for (const entry of copy) if (entry.role === 'assistant') {
+          entry.selected = entry.adopted = true;
+          if (entry.request) entry.request.sessionId = destination;
+        }
+        const kept = new Set(copy.filter(entry => entry.role === 'assistant').map(entry => entry.turnId));
+        drafts.set(destination, { messages: copy.filter(entry => entry.role !== 'user' || kept.has(entry.key)), updatedAt: new Date().toISOString() });
+      } else adopt(messages.value, item);
+      persistGuest(true);
+    } else {
+      const { data } = await aiService.continueFrom(id, item.traceId, { session: requestSession() });
+      if (version !== conversationVersion || sessionId.value !== id) return;
+      destination = data.sessionId;
+      if (destination === id) adopt(messages.value, item);
+      void loadSessions();
+    }
+    if (destination !== id) await selectSession(destination);
+    else item.notice = '后续提问将使用这一版回答。';
+  } catch { if (version === conversationVersion) item.notice = '未能确认采用结果，请重新读取会话。'; }
+  finally { if (version === conversationVersion) switching.value = false; }
+}
+
+async function rate(message: Message, helpful?: boolean, reason?: string) {
+  if (!message.traceId || !completed(message) || message.feedbackPending) return;
   const version = conversationVersion;
   const controller = new AbortController();
   feedbackControllers.add(controller);
   message.feedbackPending = true;
   message.notice = undefined;
   try {
-    await aiService.feedback({ traceId: message.data.traceId, question: message.question || message.request?.question || '', answerDigest: message.content.slice(0, 200), helpful, reason }, { signal: controller.signal, session: requestSession() });
+    if (auth.isAuthenticated) {
+      const options = { signal: controller.signal, session: requestSession() };
+      const id = sessionId.value;
+      if (helpful === undefined) await aiService.withdraw(id, message.traceId, options);
+      else await aiService.feedback({ traceId: message.traceId, sessionId: id, helpful, reason,
+        ...(message.legacy ? { question: message.question || '', answerDigest: message.content.slice(0, 200) } : {}) }, options);
+    }
     if (version !== conversationVersion || controller.signal.aborted) return;
-    message.feedback = helpful;
-    message.notice = '反馈已提交';
-  } catch { if (version === conversationVersion && !controller.signal.aborted) message.notice = '未能确认反馈是否提交，请稍后核对，避免立即重复提交。'; }
+    for (const draft of drafts.values()) for (const item of draft.messages) {
+      if (item.traceId === message.traceId) item.feedback = helpful;
+    }
+    message.notice = helpful === undefined ? '已撤销评价' : auth.isAuthenticated ? '反馈已提交' : '评价仅保存在本机';
+    persistGuest(true);
+  } catch { if (version === conversationVersion && !controller.signal.aborted) message.notice = '未能确认反馈结果，请重新读取会话核对。'; }
   finally { feedbackControllers.delete(controller); if (version === conversationVersion) message.feedbackPending = false; }
 }
 
@@ -468,16 +665,20 @@ async function copyAnswer(message: Message) {
       <output v-if="panelSize.dragging.value" class="ai-size-hud" aria-live="off">{{ Math.round(panelSize.width.value) }} × {{ Math.round(panelSize.height.value) }}</output>
       <section v-if="help" class="ai-page-help"><h2>{{ help.title }}</h2><p role="status">{{ help.answer }}</p><nav aria-label="后续操作"><RouterLink v-for="action in help.actions" :key="action.to" class="text-link" :to="action.to" @click="togglePanel(false)">{{ action.label }}</RouterLink><button v-if="pageHelp?.inspect.value" class="text-link" @click="pageHelp.inspect.value(); togglePanel(false)">核对本人保存记录</button></nav><button ref="helpBack" class="secondary-button" @click="togglePanel(false)">返回当前页面</button></section>
       <div v-else class="ai-workspace">
-      <aside v-if="historyOpen" id="ai-session-history" class="ai-session-history" aria-label="历史会话" @keydown.esc.stop="historyOpen = false"><header><strong>你的会话</strong><button class="icon-button" aria-label="收起会话列表" @click="historyOpen = false"><AppIcon name="PanelLeftClose" :size="16" /></button></header><p>{{ auth.isAuthenticated && !isDemoMode ? '当前账号 · 服务端保留30天' : '游客 · 仅此浏览器保留最近20段' }}</p><p v-if="historyError" role="status">{{ historyError }} <button @click="loadSessions">重新读取</button></p><div class="ai-session-list"><article v-for="item in sessionItems" :key="item.sessionId" :class="{ selected: sessionId === item.sessionId }"><button class="ai-session-select" :aria-current="sessionId === item.sessionId ? 'true' : undefined" @click="selectSession(item.sessionId)"><strong>{{ item.title }}</strong><small>{{ item.messageCount }} 条消息<template v-if="sending && activeRequestSession === item.sessionId"> · 生成中</template></small></button><button class="icon-button" :aria-label="`删除会话：${item.title}`" @click="deleting = deleting === item.sessionId ? '' : item.sessionId"><AppIcon name="X" :size="14" /></button><div v-if="deleting === item.sessionId" class="ai-delete-confirm"><p>删除此会话？不能撤销。</p><button @click="deleting = ''">取消</button><button @click="removeSession(item.sessionId)">确认删除</button></div></article><p v-if="!sessionItems.length">还没有已保存的会话。</p></div><button class="secondary-button" @click="reset(); historyOpen = false"><AppIcon name="Plus" :size="14" />新对话</button></aside>
+      <aside v-if="historyOpen" id="ai-session-history" class="ai-session-history" aria-label="历史会话" @keydown.esc.stop="historyOpen = false"><header><strong>你的会话</strong><button class="icon-button" aria-label="收起会话列表" @click="historyOpen = false"><AppIcon name="PanelLeftClose" :size="16" /></button></header><p>{{ auth.isAuthenticated && !isDemoMode ? '当前账号 · 服务端保留30天' : '游客 · 仅此浏览器保留最近20段' }}</p><p v-if="historyError" role="status">{{ historyError }} <button @click="loadSessions">重新读取</button></p><div class="ai-session-list"><article v-for="item in sessionItems" :key="item.sessionId" :class="{ selected: sessionId === item.sessionId }"><button class="ai-session-select" :aria-current="sessionId === item.sessionId ? 'true' : undefined" @click="selectSession(item.sessionId)"><strong>{{ item.title }}</strong><small>{{ item.parentSessionId ? '分支 · ' : '' }}{{ item.messageCount }} 条消息<template v-if="sending && activeRequestSession === item.sessionId"> · 生成中</template></small></button><button class="icon-button" :aria-label="`删除会话：${item.title}`" @click="deleting = deleting === item.sessionId ? '' : item.sessionId"><AppIcon name="X" :size="14" /></button><div v-if="deleting === item.sessionId" class="ai-delete-confirm"><p>删除此会话？不能撤销。</p><button @click="deleting = ''">取消</button><button @click="removeSession(item.sessionId)">确认删除</button></div></article><p v-if="!sessionItems.length">还没有已保存的会话。</p></div><button class="secondary-button" @click="reset(); historyOpen = false"><AppIcon name="Plus" :size="14" />新对话</button></aside>
       <div class="ai-conversation">
       <div ref="listEl" class="ai-messages" role="log" aria-label="对话记录" aria-live="polite" :aria-busy="sending" @scroll="onScroll">
         <ContentSkeleton v-if="historyLoading" variant="message" label="正在读取历史会话" />
         <div v-else-if="!messages.length" class="ai-welcome">
           <span class="eyebrow">从一个问题开始</span><h2>下一段好声音，<br />一起找找看。</h2><p>榜单会先查询实时接口；内容回答参考公开资料与已审核的知识。</p>
-          <div class="ai-prompts"><button v-for="prompt in prompts" :key="prompt" :disabled="sending" @click="submit(prompt)">{{ prompt }}<AppIcon name="ArrowUpRight" :size="14" /></button></div>
+          <div class="ai-prompts"><button v-for="prompt in prompts" :key="prompt" :disabled="blocked" @click="submit(prompt, undefined, undefined, false)">{{ prompt }}<AppIcon name="ArrowUpRight" :size="14" /></button></div>
         </div>
-        <article v-for="message in messages" :key="message.key" class="ai-message" :class="message.role" :data-turn-id="message.role === 'user' ? message.key : undefined" :data-reply-to="message.turnId">
+        <article v-for="message in visibleMessages" :key="message.key" class="ai-message" :class="message.role" :data-turn-id="message.role === 'user' ? message.key : undefined" :data-reply-to="message.turnId">
           <span class="ai-role">{{ message.role === 'user' ? '你' : '公开资料助手' }}</span>
+          <nav v-if="message.turnId && (versions.get(message.turnId)?.length || 0) > 1" class="ai-versions" aria-label="浏览回答版本">
+            <button v-for="(version, index) in versions.get(message.turnId)" :key="version.key" type="button"
+              :aria-pressed="version.key === message.key" @click="browse(version)">版本 {{ index + 1 }}{{ version.adopted ? ' · 已采用' : '' }}</button>
+          </nav>
           <AiAnswerText v-if="message.content" :content="message.content" :format-steps="message.role === 'assistant'" />
           <span v-if="message.pending && message.content" class="ai-breathing-caret" aria-label="正在生成"></span>
           <ContentSkeleton v-else-if="message.pending" variant="message" :label="message.stage === 'answering' ? '正在依据来源生成回答' : '正在查询公开资料'" />
@@ -490,18 +691,38 @@ async function copyAnswer(message: Message) {
             :clarification="message.data?.queryStatus === 'clarification'" />
           <AiCitationList v-if="message.data?.citations?.length" :citations="message.data.citations" />
           <AiQueryDetails v-if="message.data" :response="message.data" />
-          <AiAnswerActions v-if="message.role === 'assistant' && message.content && !message.cancelled && !message.pending" :trace-id="message.data?.traceId" :feedback="message.feedback" :pending="message.feedbackPending" :retryable="Boolean(message.request) && (message.failed || message.data?.queryStatus === 'unavailable' || message.data?.queryStatus === 'generation_failed')" :busy="sending" @copy="copyAnswer(message)" @feedback="(helpful, reason) => rate(message, helpful, reason)" @retry="submit(message.request?.question, message)" />
-          <div v-if="message.cancelled" class="ai-stopped"><span>已停止生成</span><button v-if="message.content" @click="copyAnswer(message)">复制片段</button><button v-if="message.request" :disabled="sending" @click="submit(message.request.question, message)">重新生成</button></div>
+          <AiAnswerActions v-if="message.role === 'assistant' && message.content && !message.pending"
+            :trace-id="completed(message) ? message.traceId : undefined" :feedback="message.feedback" :pending="message.feedbackPending"
+            :legacy="message.legacy" @copy="copyAnswer(message)" @feedback="(helpful, reason) => rate(message, helpful, reason)" @withdraw="rate(message)" />
+          <div v-if="message.role === 'assistant' && !message.pending && !message.waiting && !isDemoMode" class="ai-stopped">
+            <span v-if="message.cancelled">已停止生成</span>
+            <button v-if="message.request && message.traceId && !message.legacy" :disabled="blocked"
+              @click="submit(message.request.question, message, undefined, false, message.revision)">
+              {{ message.revision ? '确认使用字幕版本 ' + message.revision + ' 重新生成' : '重新生成' }}
+            </button>
+            <button v-else :disabled="blocked" @click="editQuestion(message)">编辑后新问</button>
+            <button v-if="completed(message) && !message.legacy && (!message.adopted || message.turnId !== messages.filter(item => item.role === 'user').at(-1)?.key)"
+              :disabled="blocked" @click="continueFrom(message)">从此版本继续</button>
+          </div>
           <p v-if="message.notice" class="ai-notice" role="status">{{ message.notice }}</p>
         </article>
       </div>
       <button v-if="currentSending && !followAnswers" type="button" class="ai-latest" @click="scrollToBottom">正在生成 · 查看最新<AppIcon name="ArrowRight" :size="14" /></button>
       <form class="ai-composer" @submit.prevent="sendInput()">
+        <div v-if="waiting" class="ai-stopped" role="status">
+          <span>{{ waiting.waiting === 'generating' ? '服务端仍在生成' : '回答结果待核对' }}</span>
+          <button type="button" :disabled="waiting.checking" @click="reconcile(sessionId, waiting)">{{ waiting.checking ? '正在核对…' : '核对原请求' }}</button>
+          <button type="button" @click="reset">另开对话</button>
+        </div>
+        <label v-if="scope === 'guest' && !isDemoMode" class="ai-consent">
+          <input v-model="guestConsent" type="checkbox" />允许追问时附带本对话最近 6 轮已采用的完整问答
+        </label>
         <label class="ai-subject">本次提问对象<select v-model="subject" @change="subjectTouched = true"><option v-if="pageKind" value="page">当前页面 · {{ pageLabel }}</option><option v-if="playingId" value="playing">播放器 · {{ player.chapter?.title }}</option><option value="none">通用问题</option></select></label>
-        <details v-if="analysisTrack" :open="contentToolsOpen" class="ai-content-tools" @toggle="contentToolsOpen = ($event.target as HTMLDetailsElement).open"><summary>当前声音内容助手</summary><p>仅使用公开免费、已审核且音频版本匹配的字幕。语义摘要与亮点依据实际原文生成并附时间引用；模型不可用时明确降级，不伪造分析。展开时发送也使用下方范围，收起后恢复普通问答。</p><label>字幕范围<select v-model="contentRange" :disabled="sending"><option value="heard">限定结束时间，避免后续正文</option><option value="all">允许使用全部有效字幕</option></select></label><label v-if="contentRange === 'heard'">结束时间上限（秒）<input v-model="manualBoundary" :disabled="sending" type="text" inputmode="decimal" :placeholder="analysisPosition === null ? '请手动填写；不会自动扩大范围' : `留空使用当前进度 ${analysisPosition} 秒`" /></label><small v-if="contentRange === 'heard'">只使用在上限前完整结束的句子，跨越边界的句子会排除。手填时间是本次范围，不代表已验证收听进度。概览和亮点会按需调用模型，缓存与预算由后端控制。</small><div><button type="button" :disabled="sending" @click="submitContent('overview')">章节摘要</button><button type="button" :disabled="sending" @click="submitContent('highlights')">主题亮点</button><button type="button" :disabled="sending || !input.trim()" @click="submitContent('question')">问当前声音</button></div><p v-if="analysisNotice" role="status">{{ analysisNotice }}</p></details>
-        <p v-if="subjectHint" class="ai-context" role="status">{{ subjectHint }}</p>
+        <details v-if="analysisTrack" :open="contentToolsOpen" class="ai-content-tools" @toggle="contentToolsOpen = ($event.target as HTMLDetailsElement).open"><summary>当前声音内容助手</summary><p>仅使用公开免费、已审核且音频版本匹配的字幕。语义摘要与亮点依据实际原文生成并附时间引用；模型不可用时明确降级，不伪造分析。展开时发送也使用下方范围，收起后恢复普通问答。</p><label>字幕范围<select v-model="contentRange" :disabled="sending"><option value="heard">限定结束时间，避免后续正文</option><option value="all">允许使用全部有效字幕</option></select></label><label v-if="contentRange === 'heard'">结束时间上限（秒）<input v-model="manualBoundary" :disabled="sending" type="text" inputmode="decimal" :placeholder="analysisPosition === null ? '请手动填写；不会自动扩大范围' : `留空使用当前进度 ${analysisPosition} 秒`" /></label><small v-if="contentRange === 'heard'">只使用在上限前完整结束的句子，跨越边界的句子会排除。手填时间是本次范围，不代表已验证收听进度。概览和亮点会按需调用模型，缓存与预算由后端控制。</small><div><button type="button" :disabled="blocked" @click="submitContent('overview')">章节摘要</button><button type="button" :disabled="blocked" @click="submitContent('highlights')">主题亮点</button><button type="button" :disabled="blocked || !input.trim()" @click="submitContent('question')">问当前声音</button></div><p v-if="analysisNotice" role="status">{{ analysisNotice }}</p></details>
+        <p v-if="analysisNotice && (!analysisTrack || !contentToolsOpen)" class="ai-context" role="status">{{ analysisNotice }}</p>
+        <p v-if="subjectHint"  class="ai-context" role="status">{{ subjectHint }}</p>
         <p v-if="sending && !currentSending" class="ai-context">另一个会话正在生成，你可以继续查看历史。</p>
-        <div class="ai-input"><textarea ref="inputEl" v-model="input" rows="2" maxlength="500" placeholder="问问榜首是谁，或了解一张专辑…" aria-label="输入客服问题" :disabled="sending || scope === 'restoring'" @keydown="onKeydown" /><button v-if="sending" class="ai-stop" type="button" aria-label="停止生成" title="停止生成，保留已输出内容" @click="cancelPending"><span aria-hidden="true"></span></button><button v-else class="ai-send" type="submit" :disabled="!input.trim() || historyLoading || scope === 'restoring'" aria-label="发送问题"><AppIcon name="ArrowUpRight" :size="18" /></button></div>
+        <div class="ai-input"><textarea ref="inputEl" v-model="input" rows="2" maxlength="500" placeholder="问问榜首是谁，或了解一张专辑…" aria-label="输入客服问题" :disabled="sending || scope === 'restoring'" @keydown="onKeydown" /><button v-if="sending" class="ai-stop" type="button" aria-label="停止生成" title="停止生成，保留已输出内容" @click="cancelPending()"><span aria-hidden="true"></span></button><button v-else class="ai-send" type="submit" :disabled="!input.trim() || blocked" aria-label="发送问题"><AppIcon name="ArrowUpRight" :size="18" /></button></div>
         <div class="ai-input-meta"><span>Enter 发送 · Shift + Enter 换行</span><span>{{ input.length }}/500</span></div>
       </form>
       </div></div>
@@ -511,6 +732,12 @@ async function copyAnswer(message: Message) {
 </template>
 
 <style scoped>
+.ai-consent{display:flex;gap:6px;align-items:center;font-size:12px;line-height:1.6;color:var(--muted);margin-bottom:8px}
+.ai-versions{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
+.ai-versions button{font-size:12px;border-radius:10px;padding:5px 9px;background:var(--surface-hover);color:var(--muted)}
+.ai-versions button[aria-pressed=true]{color:var(--primary);background:var(--accent-soft)}
+.ai-composer .ai-stopped{margin:0 0 10px}
+
 .ai-page-help{padding:20px;display:grid;align-content:start;gap:16px;overflow:auto;overflow-wrap:anywhere}.ai-page-help p{line-height:var(--body-leading,1.6)}.ai-page-help nav{display:flex;flex-wrap:wrap;gap:12px}.ai-page-help button{justify-self:start}.ai-subject{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)}.ai-subject select{min-width:0;max-width:70%;background:var(--surface-elevated);color:var(--text);border-radius:6px;padding:4px 8px}
 .ai-fab{position:fixed;right:26px;bottom:calc(var(--player) + 26px);width:52px;height:52px;border-radius:50%;background:var(--surface-elevated);color:var(--text);display:grid;place-items:center;border:1px solid var(--line);box-shadow:var(--shadow-card);z-index:130;transition:transform var(--dur-fast) var(--ease-spotify),background-color var(--dur-fast) var(--ease-spotify)}
 .ai-fab:hover{transform:scale(1.04);background:var(--surface-hover)}

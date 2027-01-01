@@ -119,7 +119,7 @@ export const useBookmarksStore = defineStore('bookmarks', () => {
   function formatMarkdown(lookup: BookmarkTitleLookup = {}, subset?: readonly ListeningBookmark[]) {
     if (owner.value === null || error.value) return '';
     const source = subset ?? read(prefix + owner.value);
-    return buildBookmarksMarkdown(source, lookup);
+    return source.length ? buildBookmarksMarkdown(source, lookup) : '';
   }
 
   function exportMarkdown(lookup: BookmarkTitleLookup = {}, subset?: readonly ListeningBookmark[]) {

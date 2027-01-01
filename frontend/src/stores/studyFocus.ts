@@ -6,7 +6,7 @@ import { useAppearanceStore } from './appearance';
 import { AmbientAudioEngine, ambientScenePresets, isAmbientSceneId, type AmbientSceneId } from '../utils/ambientAudio';
 import { formatTime, readLocal, saveLocal } from '../utils/storage';
 
-export type StudyFocusTab = 'ab' | 'ambient' | 'notes';
+export type StudyFocusTab = 'ab' | 'ambient' | 'notes' | 'study';
 export type AbLoopLimit = 0 | 3 | 5;
 export type AbGapSeconds = 0 | 1 | 2;
 export type PomodoroPhase = 'idle' | 'focus' | 'break';
@@ -232,31 +232,37 @@ export const useStudyFocusStore = defineStore('studyFocus', () => {
   }
 
   function triggerAbLoop() {
-    if (pointA.value === null || pointB.value === null) return;
+    if (!abActive.value || abWaitingGap.value || pointA.value === null || pointB.value === null
+        || player.readPosition() < pointB.value - 0.08) return false;
     const nextCount = abLoopCount.value + 1;
     if (abLoopLimit.value > 0 && nextCount >= abLoopLimit.value) {
       abLoopCount.value = nextCount;
       abSuspended.value = true;
       clearGapTimer();
       library.notify(`已完成 ${abLoopLimit.value} 次 AB 复读，继续正常播放`);
-      return;
+      return false;
     }
     abLoopCount.value = nextCount;
     if (abGapSeconds.value > 0) {
       abWaitingGap.value = true;
-      if (player.playing) void player.toggle();
+      const canResume = player.pauseForRepeat();
       const startPos = pointA.value;
       abGapTimer = setTimeout(() => {
         abGapTimer = undefined;
         if (!abWaitingGap.value || !abActive.value || pointA.value !== startPos) return;
         abWaitingGap.value = false;
+        if (!canResume() || player.loading || player.playing) return;
         seekInternal(startPos);
         if (!player.playing && !player.loading) void player.toggle();
       }, abGapSeconds.value * 1000);
     } else {
       seekInternal(pointA.value);
+      if (!player.playing && !player.loading) void player.toggle();
     }
+    return true;
   }
+
+  player.setRepeatBoundary(triggerAbLoop);
 
   function pollAb() {
     abPollFrame = 0;
@@ -272,6 +278,7 @@ export const useStudyFocusStore = defineStore('studyFocus', () => {
     }
     if (nowPos >= pointB.value - 0.08) {
       triggerAbLoop();
+      syncAbLoop();
       return;
     }
     abPollFrame = requestAnimationFrame(pollAb);
@@ -289,7 +296,8 @@ export const useStudyFocusStore = defineStore('studyFocus', () => {
 
   // Detect manual seek while paused or playing
   watch(() => player.position, (pos) => {
-    if (!abActive.value || abWaitingGap.value || pointA.value === null || pointB.value === null) return;
+    if (!abActive.value || pointA.value === null || pointB.value === null) return;
+    if (abWaitingGap.value && Math.abs(pos - pointB.value) > 0.2) clearGapTimer();
     if (Date.now() <= internalSeekUntil) return;
     if (pos < pointA.value - 0.6 || pos > pointB.value + 1.2) {
       abSuspended.value = true;
@@ -311,7 +319,9 @@ export const useStudyFocusStore = defineStore('studyFocus', () => {
   });
 
   // --- Ambient Soundscape Mixer ---
+  let ambientRevision = 0;
   async function syncAmbientAudio(fadeMs = 300) {
+    const revision = ++ambientRevision;
     if (!ambientEnabled.value || !ambientSupported) {
       engine.pause(fadeMs);
       ambientPlaying.value = false;
@@ -323,6 +333,7 @@ export const useStudyFocusStore = defineStore('studyFocus', () => {
       return;
     }
     const ok = await engine.start(ambientScene.value, ambientVolume.value, fadeMs);
+    if (revision !== ambientRevision) return;
     ambientPlaying.value = ok;
     if (!ok) {
       ambientEnabled.value = false;
@@ -338,6 +349,7 @@ export const useStudyFocusStore = defineStore('studyFocus', () => {
     const next = typeof force === 'boolean' ? force : !ambientEnabled.value;
     ambientEnabled.value = next;
     await syncAmbientAudio(300);
+    if (next !== ambientEnabled.value) return ambientEnabled.value;
     if (next) {
       const preset = ambientScenePresets.find(item => item.id === ambientScene.value);
       if (followMainAudio.value && !player.playing) {
@@ -365,7 +377,7 @@ export const useStudyFocusStore = defineStore('studyFocus', () => {
   function setAmbientVolume(value: number) {
     if (!Number.isFinite(value)) return;
     ambientVolume.value = Math.max(0.05, Math.min(1, value));
-    if (ambientPlaying.value) engine.setVolume(ambientVolume.value, 100);
+    if (ambientEnabled.value) engine.setVolume(ambientVolume.value, 100);
   }
 
   function setFollowMainAudio(enabled: boolean) {
@@ -405,8 +417,9 @@ export const useStudyFocusStore = defineStore('studyFocus', () => {
       void engine.playChime(Math.min(0.24, Math.max(0.08, player.volume * 0.3)));
     }
     if (finished === 'focus') {
-      if (pauseAudioOnFocusEnd.value && player.playing) {
-        void player.toggle();
+      if (pauseAudioOnFocusEnd.value) {
+        clearGapTimer();
+        if (player.playing) void player.toggle();
       }
       pomodoroPrompt.value = `已完成 ${focusMinutes.value} 分钟专注，可开始 ${breakMinutes.value} 分钟休息或继续收听。`;
       library.notify(pomodoroPrompt.value);
@@ -465,6 +478,8 @@ export const useStudyFocusStore = defineStore('studyFocus', () => {
   document.addEventListener('visibilitychange', handleVisibility);
 
   onScopeDispose(() => {
+    player.setRepeatBoundary();
+    ambientRevision++;
     cancelAnimationFrame(abPollFrame);
     clearGapTimer();
     clearPomodoroTimer();

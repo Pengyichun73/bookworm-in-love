@@ -19,6 +19,10 @@ http.createServer((request, response) => {
     headers.delete('token');
     headers.delete('refreshtoken');
   }
+  // Node 默认不为 DELETE 自动分块，精听移除与清除需要把确认正文转交网关。
+  if (request.method === 'DELETE' && route.originPath.startsWith('/api/user/study/')) {
+    headers.set('transfer-encoding', 'chunked');
+  }
   let received = 0;
   const upstream = http.request({
     hostname: '127.0.0.1',

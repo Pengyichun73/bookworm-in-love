@@ -13,6 +13,7 @@ import java.util.Map;
 @Slf4j
 @Service
 public class AiKnowledgeMetrics {
+    private static final com.fasterxml.jackson.databind.ObjectMapper AUDIT_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private final JdbcTemplate jdbc;
     private final KnowledgeSyncProperties prices;
     @org.springframework.beans.factory.annotation.Autowired
@@ -132,17 +133,28 @@ public class AiKnowledgeMetrics {
         int citations = response == null || response.getCitations() == null ? 0 : response.getCitations().size();
         String traceId = com.peng.tingshu.common.trace.TraceContext.currentId();
         String mode = "cancelled".equals(terminalStatus) ? "cancelled" : response == null ? "error" : response.getRetrievalMode();
-        String routeCode = routeCode(response);
-        String outcomeCode = "cancelled".equals(terminalStatus) ? "cancelled" : response == null ? "generation_failed" : response.getQueryStatus();
-        String stageJson = stageJson(response);
+        AiExecution execution = AiExecution.current();
+        var routes = execution == null ? java.util.List.<String>of() : execution.routes();
+        String routeCode = routes.size() > 1 ? "multi" : routes.isEmpty() ? routeCode(response) : routes.getFirst();
+        String outcomeCode = "cancelled".equals(terminalStatus) ? "cancelled" : response == null ? "error" : response.getQueryStatus();
+        Map<String, Object> stages = new LinkedHashMap<>();
+        stages.put("routes", routes);
+        stages.put("retrievals", execution == null ? java.util.List.of() : execution.retrievals());
+        stages.put("retrievalMode", mode);
+        stages.put("hydeUsed", response != null && response.isHydeUsed());
+        stages.put("toolsUsed", response == null ? java.util.List.of() : response.getToolsUsed());
+        stages.put("citationCount", citations);
         String evidenceVersion = evidenceVersion(response);
         if ("cancelled".equals(terminalStatus)) add("chat.cancelled", 1);
         persist(() -> {
             try {
                 jdbc.update("INSERT INTO ai_kb_request_metric(trace_id,duration_ms,retrieval_mode,citation_count,provider_calls,reported_tokens,usage_complete,estimated_cost,route_code,outcome_code,stage_json,evidence_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                         traceId, elapsedMs, mode, citations, usage.get("providerCalls"), usage.get("reportedTokens"), usage.get("usageComplete"), usage.get("estimatedCost"),
-                        routeCode, outcomeCode, stageJson, evidenceVersion);
-            } catch (org.springframework.dao.DataAccessException migrationNotApplied) {
+                        routeCode, outcomeCode, AUDIT_JSON.writeValueAsString(stages), evidenceVersion);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException failure) {
+                throw new IllegalStateException("Unable to serialize retrieval audit", failure);
+            } catch (org.springframework.jdbc.BadSqlGrammarException migrationNotApplied) {
+                if (migrationNotApplied.getSQLException().getErrorCode() != 1054) throw migrationNotApplied;
                 jdbc.update("INSERT INTO ai_kb_request_metric(trace_id,duration_ms,retrieval_mode,citation_count,provider_calls,reported_tokens,usage_complete,estimated_cost) VALUES (?,?,?,?,?,?,?,?)",
                         traceId, elapsedMs, mode, citations, usage.get("providerCalls"), usage.get("reportedTokens"), usage.get("usageComplete"), usage.get("estimatedCost"));
                 log.info("AI审计字段尚未迁移，已使用兼容指标写入 traceId={}", traceId);
@@ -156,26 +168,19 @@ public class AiKnowledgeMetrics {
         return response.getAnswerMode() == null ? "unclassified" : response.getAnswerMode();
     }
 
-    private String stageJson(com.peng.tingshu.ai.vo.ChatResponse response) {
-        if (response == null) return "{}";
-        String tools = response.getToolsUsed() == null ? "" : response.getToolsUsed().stream()
-                .filter(java.util.Objects::nonNull).map(this::jsonString).collect(java.util.stream.Collectors.joining(","));
-        return "{\"retrievalMode\":" + jsonString(response.getRetrievalMode())
-                + ",\"hydeUsed\":" + response.isHydeUsed()
-                + ",\"toolsUsed\":[" + tools + "]"
-                + ",\"citationCount\":" + (response.getCitations() == null ? 0 : response.getCitations().size()) + "}";
-    }
-
     private String evidenceVersion(com.peng.tingshu.ai.vo.ChatResponse response) {
         if (response == null || response.getCitations() == null) return "";
-        return response.getCitations().stream().filter(java.util.Objects::nonNull)
-                .map(item -> String.valueOf(item.getSourceKind()) + ":" + String.valueOf(item.getSourceId()) + ":" + String.valueOf(item.getRevisionId()))
-                .distinct().limit(50).collect(java.util.stream.Collectors.joining(","));
-    }
-
-    private String jsonString(String value) {
-        if (value == null) return "null";
-        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+        var versions = new java.util.LinkedHashSet<String>();
+        int length = 0;
+        for (var item : response.getCitations()) {
+            if (item == null || item.getRevisionId() == null || item.getSourceKind() == null || item.getSourceId() == null) continue;
+            String version = item.getSourceKind() + ":" + item.getSourceId() + ":" + item.getRevisionId();
+            if (versions.contains(version)) continue;
+            if (length + version.length() > 2048) break;
+            versions.add(version);
+            length += version.length() + 1;
+        }
+        return String.join(",", versions);
     }
 
     private void persist(Runnable operation) {

@@ -13,6 +13,7 @@ export interface RequestResponse<T = unknown> {
 export interface RequestSession { token: string; refreshToken?: string }
 
 interface RequestOptions {
+  includeErrorDetail?: boolean;
   headers?: Record<string, string>;
   url?: string;
   method?: string;
@@ -67,9 +68,10 @@ export default class Service {
         return typeof value === 'string' && !multipart && !['heroBgUrl', 'canvasUrl', 'canvasPosterUrl'].includes(key) ? resolveMediaUrl(value) : value;
       }) as RequestResponse<T>).catch(() => null);
       const traceId = pickTraceId(response.headers.get('X-Trace-Id'), result?.traceId);
-      if (!response.ok) throw new RequestError(withTrace(`请求未完成（HTTP ${response.status}），请稍后重试。`, traceId), traceId);
+      const detail = options.includeErrorDetail ? result?.data : undefined;
+      if (!response.ok) throw new RequestError(withTrace(`请求未完成（HTTP ${response.status}），请稍后重试。`, traceId), traceId, response.status, detail);
       if (!result) throw new RequestError(withTrace('服务返回格式异常，请稍后重试。', traceId), traceId);
-      if (result.code !== 200) throw new RequestError(withTrace(result.message || '请求未完成，请稍后重试。', traceId), traceId);
+      if (result.code !== 200) throw new RequestError(withTrace(result.message || '请求未完成，请稍后重试。', traceId), traceId, result.code, detail);
       return result;
     } finally {
       clearTimeout(timeout);

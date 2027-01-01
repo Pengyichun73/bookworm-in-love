@@ -42,18 +42,14 @@ const activeCueText = computed(() => {
   const list = transcript.value?.trackId === subtitleTrackId.value && transcript.value.available !== false ? transcript.value.cues || [] : [];
   if (!list.length) return '';
   const targetMs = Math.round(capturedPosition.value * 1000);
-  let matched = list[0];
-  for (const cue of list) {
-    if (cue.startMs <= targetMs) matched = cue;
-    else break;
-  }
-  return matched?.text?.trim() || '';
+  return list.find(cue => cue.startMs <= targetMs && targetMs < cue.endMs)?.text.trim() || '';
 });
 
 function quoteCurrentCue() {
   if (!activeCueText.value) return;
   const prefix = `> ${activeCueText.value}\n`;
-  note.value = (note.value.trim() ? `${prefix}${note.value}` : prefix).slice(0, bookmarkNoteLimit);
+  if (prefix.length + note.value.length > bookmarkNoteLimit) { message.value = '引用后超出书签字数上限，请先精简内容。'; return; }
+  note.value = prefix + note.value;
   void nextTick(() => input.value?.focus({ preventScroll: true }));
 }
 

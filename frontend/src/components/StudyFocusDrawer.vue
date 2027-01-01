@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import AppIcon from './AppIcon.vue';
 import OverlayBackdrop from './OverlayBackdrop.vue';
 import PlayerSlider from './PlayerSlider.vue';
+import StudyLesson from './StudyLesson.vue';
+import { studyEnabled } from '../config';
+import { useStudySync } from '../stores/studySync';
 import { useStudyFocusStore, type AbGapSeconds, type AbLoopLimit, type StudyFocusTab } from '../stores/studyFocus';
 import { usePlayerStore } from '../stores/player';
 import { useBookmarksStore, bookmarkNoteLimit, type ListeningBookmark } from '../stores/bookmarks';
@@ -17,12 +20,18 @@ import { formatTime } from '../utils/storage';
 import type { BookmarkTitleLookup } from '../utils/bookmarkExport';
 
 const focus = useStudyFocusStore();
+// 登录后即可核对本机队列，无需重新打开练习抽屉。
+if (studyEnabled) useStudySync();
 const player = usePlayerStore();
 const bookmarks = useBookmarksStore();
 const library = useLibraryStore();
 const auth = useAuthStore();
 const router = useRouter();
 
+const fullscreen = ref(document.fullscreenElement);
+function updateFullscreen() { fullscreen.value = document.fullscreenElement; }
+document.addEventListener('fullscreenchange', updateFullscreen);
+onBeforeUnmount(() => document.removeEventListener('fullscreenchange', updateFullscreen));
 const panel = ref<HTMLElement>();
 const bodyEl = ref<HTMLElement>();
 const closeBtn = ref<HTMLButtonElement>();
@@ -38,7 +47,7 @@ const overlay = useOverlay({
 });
 
 const swipe = useSwipeDismiss({
-  enabled: () => focus.panelOpen,
+  enabled: () => focus.panelOpen && overlay.top.value,
   onDismiss: focus.closePanel,
   scrollEl: () => bodyEl.value,
   handleSelector: '.focus-drag-handle, .focus-header',
@@ -49,6 +58,7 @@ const tabs: { id: StudyFocusTab; label: string; icon: string }[] = [
   { id: 'ambient', label: '声景专注', icon: 'Waves' },
   { id: 'notes', label: '快速笔记', icon: 'FileText' },
 ];
+if (studyEnabled) tabs.unshift({ id: 'study', label: '逐句练习', icon: 'BookOpen' });
 
 // --- AB helpers ---
 const hasPlayableTrack = computed(() => Boolean(player.chapter && player.duration > 0 && !player.loading));
@@ -118,12 +128,7 @@ const cues = computed(() => transcript.value?.trackId === activeTrackId.value &&
 const activeCueText = computed(() => {
   if (!cues.value.length) return '';
   const targetMs = Math.round((capturedTime.value ?? player.readPosition()) * 1000);
-  let matched = cues.value[0];
-  for (const cue of cues.value) {
-    if (cue.startMs <= targetMs) matched = cue;
-    else break;
-  }
-  return matched?.text?.trim() || '';
+  return cues.value.find(cue => cue.startMs <= targetMs && targetMs < cue.endMs)?.text.trim() || '';
 });
 
 function captureNow(shouldFocus = true) {
@@ -134,7 +139,8 @@ function captureNow(shouldFocus = true) {
     return;
   }
   const pos = player.captureBookmarkPosition(player.album.id, player.chapter.id);
-  capturedTime.value = pos ?? player.readPosition();
+  capturedTime.value = pos;
+  if (pos === null) { noteStatus.value = '请等待当前声音加载完成后再捕获时间。'; return; }
   noteRevision.value = bookmarks.revision;
   if (shouldFocus) {
     void nextTick(() => noteInput.value?.focus({ preventScroll: true }));
@@ -154,6 +160,12 @@ watch(() => `${player.album?.id ?? ''}:${player.chapter?.id ?? ''}`, () => {
   noteStatus.value = '';
 });
 
+watch([() => bookmarks.owner, () => auth.sessionRevision], () => {
+  noteText.value = '';
+  capturedTime.value = null;
+  noteStatus.value = '';
+}, { flush: 'sync' });
+
 function insertCueQuote() {
   const quote = activeCueText.value;
   if (!quote) {
@@ -162,7 +174,8 @@ function insertCueQuote() {
   }
   const prefix = `> ${quote}\n`;
   const next = noteText.value.trim() ? `${prefix}${noteText.value}` : prefix;
-  noteText.value = next.slice(0, bookmarkNoteLimit);
+  if (next.length > bookmarkNoteLimit) { noteStatus.value = '引用后超出笔记字数上限，请先精简内容。'; return; }
+  noteText.value = next;
   noteStatus.value = '已引用当前字幕句。';
   void nextTick(() => noteInput.value?.focus({ preventScroll: true }));
 }
@@ -176,14 +189,16 @@ function saveQuickNote() {
     noteStatus.value = '当前身份未就绪或本地存储不可用。';
     return;
   }
-  const pos = capturedTime.value ?? player.captureBookmarkPosition(player.album.id, player.chapter.id) ?? player.readPosition();
-  const saved = bookmarks.add(player.album.id, player.chapter.id, pos, noteText.value, bookmarks.revision);
+  if (capturedTime.value === null) captureNow(false);
+  const pos = capturedTime.value;
+  if (pos === null) return;
+  const saved = bookmarks.add(player.album.id, player.chapter.id, pos, noteText.value, noteRevision.value);
   if (saved) {
     noteText.value = '';
     capturedTime.value = null;
     noteStatus.value = `已保存 ${formatTime(pos)} 的笔记。`;
   } else {
-    noteStatus.value = '保存未完成，请重试。';
+    noteStatus.value = '保存未完成，请刷新时间后重试。';
   }
 }
 
@@ -240,7 +255,7 @@ async function jumpToNote(item: ListeningBookmark) {
 }
 
 async function copyMarkdown() {
-  const subset = displayedNotes.value.length ? displayedNotes.value : undefined;
+  const subset = displayedNotes.value;
   const md = bookmarks.formatMarkdown(buildLookup(), subset);
   if (!md) { library.notify('暂无可复制的笔记'); return; }
   try {
@@ -252,7 +267,7 @@ async function copyMarkdown() {
 }
 
 function exportMarkdown() {
-  const subset = displayedNotes.value.length ? displayedNotes.value : undefined;
+  const subset = displayedNotes.value;
   if (!bookmarks.exportMarkdown(buildLookup(), subset)) {
     library.notify('Markdown 导出失败，请检查浏览器下载权限', { kind: 'error' });
   } else {
@@ -262,7 +277,7 @@ function exportMarkdown() {
 </script>
 
 <template>
-  <Teleport to="body">
+  <Teleport :to="fullscreen?.matches('.imm-overlay') ? fullscreen : 'body'">
     <OverlayBackdrop :visible="focus.panelOpen && overlay.modal.value && overlay.blocking.value" :layer="overlay.layer.value" />
     <Transition name="focus-drawer">
       <div v-if="focus.panelOpen" class="focus-stage" :style="overlay.style.value">
@@ -288,7 +303,7 @@ function exportMarkdown() {
             </button>
           </header>
 
-          <nav class="focus-tabs" role="tablist" aria-label="精听工具分区">
+          <nav class="focus-tabs" :class="{ 'with-study': studyEnabled }" role="tablist" aria-label="精听工具分区">
             <button
               v-for="tab in tabs"
               :key="tab.id"
@@ -306,7 +321,8 @@ function exportMarkdown() {
 
           <div ref="bodyEl" class="focus-body">
             <!-- TAB 1: AB Repeat -->
-            <section v-if="focus.activeTab === 'ab'" class="focus-section" aria-label="AB 区间复读">
+            <StudyLesson v-if="studyEnabled && focus.activeTab === 'study'" />
+            <section v-else-if="focus.activeTab === 'ab'" class="focus-section" aria-label="AB 区间复读">
               <div class="ab-readout">
                 <div class="ab-point" :class="{ 'is-set': focus.pointA !== null }">
                   <span>A 点</span>
@@ -493,8 +509,8 @@ function exportMarkdown() {
                   <button type="button" class="chip-btn" :aria-pressed="noteScope === 'album'" @click="noteScope = 'album'">本专辑 ({{ albumNotes.length }})</button>
                 </div>
                 <div class="notes-export">
-                  <button type="button" class="icon-button" title="复制 Markdown 笔记" aria-label="复制 Markdown 笔记" :disabled="!bookmarks.records.length" @click="copyMarkdown"><AppIcon name="Copy" :size="15" /></button>
-                  <button type="button" class="icon-button" title="导出 Markdown 文件" aria-label="导出 Markdown 文件" :disabled="!bookmarks.records.length" @click="exportMarkdown"><AppIcon name="Download" :size="15" /></button>
+                  <button type="button" class="icon-button" title="复制 Markdown 笔记" aria-label="复制 Markdown 笔记" :disabled="!displayedNotes.length" @click="copyMarkdown"><AppIcon name="Copy" :size="15" /></button>
+                  <button type="button" class="icon-button" title="导出 Markdown 文件" aria-label="导出 Markdown 文件" :disabled="!displayedNotes.length" @click="exportMarkdown"><AppIcon name="Download" :size="15" /></button>
                 </div>
               </div>
 
@@ -527,6 +543,8 @@ function exportMarkdown() {
 .focus-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px 10px}
 .focus-header h2{font-size:18px;font-weight:750;margin-top:2px}
 .focus-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:0 16px 12px;border-bottom:1px solid var(--line)}
+.focus-tabs.with-study{grid-template-columns:repeat(2,minmax(0,1fr))}
+.focus-tabs.with-study button{min-height:42px}
 .focus-tabs button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:6px 8px;border-radius:var(--radius-pill);background:var(--surface-elevated);color:var(--muted);font-size:12px;font-weight:600;transition:background-color var(--dur-fast),color var(--dur-fast)}
 .focus-tabs button.active{background:var(--selected-bg);color:var(--selected-text)}
 .tab-dot{position:absolute;top:6px;right:8px;width:6px;height:6px;border-radius:50%;background:var(--primary)}

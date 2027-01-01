@@ -8,7 +8,7 @@ import java.util.Map;
 
 public interface VodService {
 
-    Map<String, Object> uploadTrack(MultipartFile file);
+    Map<String, Object> uploadTrack(MultipartFile file, String requestId);
 
     TrackMediaInfoVo getMediaInfo(@NotEmpty(message = "媒体文件Id不能为空") String mediaFileId);
 

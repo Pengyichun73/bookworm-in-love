@@ -15,7 +15,7 @@ import java.util.Map;
 
 public interface TrackInfoService extends IService<TrackInfo> {
 
-    Map<String, Object> uploadTrack(MultipartFile file);
+    Map<String, Object> uploadTrack(MultipartFile file, String requestId);
 
     Long saveTrackInfo(TrackInfoVo trackInfoVo);
 

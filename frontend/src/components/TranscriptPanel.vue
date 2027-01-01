@@ -8,7 +8,8 @@ import { useRouter } from 'vue-router';
 import { albumsService } from '../api';
 import type { TrackDetailInterface } from '../api/albums/interfaces';
 import { transcriptsService, type TranscriptCue, type TranscriptRevision } from '../api/transcripts';
-import { assistantOpen, assistantOwnsSidebar, hasTranscriptSidebar, notifyTranscriptPublished, useTranscriptSidebar, transcriptSidebarTab } from '../composables/useTranscriptSidebar';
+import { useStudyFocusStore } from '../stores/studyFocus';
+import { assistantOpen, detailsSuspended, hasTranscriptSidebar, notifyTranscriptPublished, useTranscriptSidebar, transcriptSidebarTab } from '../composables/useTranscriptSidebar';
 import { formatTime } from '../utils/storage';
 import SyncedLyrics from './SyncedLyrics.vue';
 import AppIcon from './AppIcon.vue';
@@ -44,6 +45,8 @@ function enterImmersive() {
 const props = withDefaults(defineProps<{ trackId?: number; trackTitle?: string; triggerLabel?: string; followPlayback?: boolean }>(), { triggerLabel: '词', followPlayback: false });
 const emit = defineEmits<{ published: [] }>();
 const { id: panelId, open } = useTranscriptSidebar();
+const focus = useStudyFocusStore();
+const visiblePanel = computed(() => open.value && !detailsSuspended.value);
 const automaticOpen = ref(false);
 const manuallyDismissed = ref(false);
 const panelSize = useNowPlayingResize();
@@ -84,7 +87,7 @@ const previewing = ref(false);
 const coverFailed = ref(false);
 const triggerEl = ref<HTMLButtonElement>();
 const panelEl = ref<HTMLElement>();
-const overlay = useOverlay({ open: () => open.value && !assistantOwnsSidebar.value, close, panel: () => panelEl.value, trigger: () => triggerEl.value, initialFocus: () => panelEl.value, modal: 'mobile', dismissOutside: false, autoFocus: () => !automaticOpen.value });
+const overlay = useOverlay({ open: () => visiblePanel.value, close, panel: () => panelEl.value, trigger: () => triggerEl.value, initialFocus: () => panelEl.value, modal: 'mobile', dismissOutside: false, autoFocus: () => !automaticOpen.value });
 const fileEl = ref<HTMLInputElement>();
 const trackId = computed(() => props.trackId ?? (player.album?.demo ? 0 : Number(player.chapter?.id || 0)));
 const appearance = useAppearanceStore();
@@ -119,7 +122,9 @@ async function share() {
   catch { library.notify('链接暂时无法复制，可以打开声音页后复制地址。'); }
 }
 function togglePanel() {
-  if (assistantOwnsSidebar.value) {
+  if (detailsSuspended.value) {
+    player.queueOpen = false;
+    focus.closePanel();
     assistantOpen.value = false;
     manuallyDismissed.value = false;
     automaticOpen.value = false;
@@ -204,7 +209,7 @@ watch(open, visible => {
 });
 watch([() => player.restorationRevision, () => player.playStartRevision], ([restored, started]) => {
   if (!props.followPlayback || !trackId.value || !(restored || started) || !matchMedia('(min-width:1200px)').matches || hasModalOverlay()) return;
-  if (assistantOwnsSidebar.value || player.queueOpen || manuallyDismissed.value || (!open.value && hasTranscriptSidebar()) || open.value && tab.value === 'manage') return;
+  if (detailsSuspended.value || manuallyDismissed.value || (!open.value && hasTranscriptSidebar()) || open.value && tab.value === 'manage') return;
   automaticOpen.value = true;
   open.value = true;
 }, { immediate: true, flush: 'post' });
@@ -312,12 +317,12 @@ async function review(id: number, decision: string) {
 </script>
 
 <template>
-  <OverlayBackdrop :visible="open && overlay.modal.value && overlay.blocking.value" :layer="overlay.layer.value" />
-  <button ref="triggerEl" class="transcript-toggle" :class="{ active: open }" :aria-expanded="open" :aria-controls="panelId" :aria-label="open ? '收起声音详情与字幕侧栏' : '展开声音详情与字幕侧栏'" @click="togglePanel"><AppIcon :name="followPlayback ? open ? 'PanelRightClose' : 'PanelRightOpen' : 'Mic'" :size="15" /><span>{{ triggerLabel }}</span></button>
-  <Teleport to="body"><Transition name="sidebar-edge"><button v-if="followPlayback && trackId && !hasTranscriptSidebar() && !player.queueOpen && !hasModalOverlay()" type="button" class="sidebar-edge-open" :aria-controls="panelId" :aria-expanded="false" aria-label="展开声音详情侧栏" title="展开声音详情" @click="togglePanel"><AppIcon name="ChevronLeft" :size="18" /></button></Transition></Teleport>
+  <OverlayBackdrop :visible="visiblePanel && overlay.modal.value && overlay.blocking.value" :layer="overlay.layer.value" />
+  <button ref="triggerEl" class="transcript-toggle" :class="{ active: visiblePanel }" :aria-expanded="visiblePanel" :aria-controls="panelId" :aria-label="visiblePanel ? '收起声音详情与字幕侧栏' : '展开声音详情与字幕侧栏'" @click="togglePanel"><AppIcon :name="followPlayback ? visiblePanel ? 'PanelRightClose' : 'PanelRightOpen' : 'Mic'" :size="15" /><span>{{ triggerLabel }}</span></button>
+  <Teleport to="body"><Transition name="sidebar-edge"><button v-if="followPlayback && trackId && !hasTranscriptSidebar() && !detailsSuspended && !hasModalOverlay()" type="button" class="sidebar-edge-open" :aria-controls="panelId" :aria-expanded="false" aria-label="展开声音详情侧栏" title="展开声音详情" @click="togglePanel"><AppIcon name="ChevronLeft" :size="18" /></button></Transition></Teleport>
   <Teleport to="body">
     <Transition name="transcript-slide">
-      <aside v-if="open" v-show="!assistantOwnsSidebar" :id="panelId" ref="panelEl" class="transcript-panel" :inert="player.queueOpen || assistantOwnsSidebar" :style="{ ...overlay.style.value, ...panelSize.style.value }" role="dialog" :aria-modal="overlay.modal.value || undefined" :aria-labelledby="`${panelId}-heading`" tabindex="-1">
+      <aside v-if="open" v-show="visiblePanel" :id="panelId" ref="panelEl" class="transcript-panel" :inert="!visiblePanel" :style="{ ...overlay.style.value, ...panelSize.style.value }" role="dialog" :aria-modal="overlay.modal.value || undefined" :aria-labelledby="`${panelId}-heading`" tabindex="-1">
         <div class="now-playing-resizer" role="separator" tabindex="0" aria-label="调整声音详情宽度，左右键调整，Home 恢复" aria-orientation="vertical" :aria-controls="panelId" :aria-valuenow="panelSize.width.value" :aria-valuemin="290" :aria-valuemax="440" @pointerdown="panelSize.resize" @keydown="panelSize.keyboard" @dblclick="panelSize.reset"></div>
         <header class="transcript-header"><div><span class="sidebar-eyebrow">{{ connected && player.restoredPending ? 'READY TO RESUME' : connected && player.playing ? 'NOW PLAYING' : 'YOUR LISTENING SPACE' }}</span><strong :id="`${panelId}-heading`">{{ tab === 'manage' ? '字幕管理' : '声音详情' }}</strong></div><ContextMenu :items="actions"><template #trigger="{ open: openMenu, expanded }"><button type="button" class="sidebar-icon" aria-label="更多声音操作" aria-haspopup="menu" :aria-expanded="expanded" title="声音操作" @click="openMenu"><AppIcon name="MoreHorizontal" :size="18" /></button></template></ContextMenu><RouterLink v-if="trackId" class="sidebar-icon" :to="`/track/${trackId}`" aria-label="打开完整声音页" title="打开声音详情" @click="close"><AppIcon name="ArrowUpRight" :size="18" /></RouterLink><button type="button" class="sidebar-icon" :disabled="!connected" title="展开“当前播放”视图" aria-label="展开当前播放全屏视图" @click="enterImmersive"><AppIcon name="Maximize2" :size="16" /></button><button class="sidebar-icon" aria-label="关闭声音详情侧栏" title="收起声音详情" @click="close"><AppIcon name="PanelRightClose" :size="18" /></button></header>
         <div class="transcript-tabs" role="group" aria-label="字幕面板内容"><button :aria-pressed="tab === 'listening'" @click="tab = 'listening'">正在聆听</button><button :aria-pressed="tab === 'manage'" :disabled="!trackId" @click="manage">字幕管理<span v-if="pending" class="transcript-count">{{ pending }}</span></button></div>
@@ -328,7 +333,7 @@ async function review(id: number, decision: string) {
               <div class="sidebar-cover" :class="{ 'has-canvas': hasCanvas }">
                 <img v-if="cover && !coverFailed" :src="cover" :alt="title" decoding="async" width="420" height="420" @error="coverFailed = true" />
                 <div v-else class="sidebar-cover-empty"><AppIcon name="AudioLines" :size="60" /><span>把声音留在这里</span></div>
-                <MediaHeroBackdrop class="sidebar-canvas" :class="{ 'canvas-empty': !metadataLoading && !hasCanvas }" :url="hasCanvas ? canvasVisual?.canvasUrl : null" :type="canvasVisual?.canvasType" :poster="canvasVisual?.canvasPosterUrl" :loop-mode="canvasVisual?.canvasLoopMode" :pending="metadataLoading" :identity="trackId" :album-id="albumId" :cover="cover" :theme-color="canvasVisual?.themeColor" :sticky-color="canvasVisual?.stickyColor" :active="open && !assistantOwnsSidebar && !player.queueOpen && connected && player.playing && !player.loading && tab === 'listening'" />
+                <MediaHeroBackdrop class="sidebar-canvas" :class="{ 'canvas-empty': !metadataLoading && !hasCanvas }" :url="hasCanvas ? canvasVisual?.canvasUrl : null" :type="canvasVisual?.canvasType" :poster="canvasVisual?.canvasPosterUrl" :loop-mode="canvasVisual?.canvasLoopMode" :pending="metadataLoading" :identity="trackId" :album-id="albumId" :cover="cover" :theme-color="canvasVisual?.themeColor" :sticky-color="canvasVisual?.stickyColor" :active="visiblePanel && connected && player.playing && !player.loading && tab === 'listening'" />
                 <span v-if="connected && (player.playing || player.restoredPending)" class="sidebar-playing"><AppIcon :name="player.restoredPending ? 'History' : 'AudioLines'" :size="13" />{{ player.restoredPending ? '接着上次的位置' : '正在播放' }}</span>
               </div>
               <div class="sidebar-track-heading"><div><RouterLink v-if="trackId" :to="`/track/${trackId}`" @click="close"><h2>{{ title }}</h2></RouterLink><h2 v-else>{{ title }}</h2><p>{{ creator || albumTitle || '选一段喜欢的声音，慢慢听。' }}</p></div><button v-if="connected" class="sidebar-round-play" :disabled="player.loading" :aria-label="player.playing ? '暂停当前声音' : '继续播放当前声音'" @click="player.toggle"><AppIcon :name="player.loading ? 'LoaderCircle' : player.playing ? 'Pause' : 'Play'" :size="18" :class="{ spin: player.loading }" /></button></div>

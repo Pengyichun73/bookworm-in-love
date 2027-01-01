@@ -20,7 +20,9 @@ public class SongQuestionService {
     private static final Pattern TITLE_EXISTENCE = Pattern.compile("^(.{2,180}?)\\s*(?:有收录吗|收录了吗|曲库里有吗|平台有吗|有没有收录)$");
     private static final Pattern QUOTED_LYRIC_SOURCE = Pattern.compile("^[‘“「\\\"](.{2,180}?)[’”」\\\"](?:是)?(?:哪(?:个|一)?(?:声音|曲目)(?:里|中)?|哪(?:一)?首歌(?:里|中的)?|什么歌(?:曲)?(?:里|中的)?)(?:的(?:歌词)?)?$");
     private static final Pattern ENGLISH_TITLE_PERFORMER = Pattern.compile("(?i)^(?:who\\s+(?:performs|sings)|who\\s+is\\s+the\\s+(?:singer|performer)\\s+of)\\s+(.{1,180})$");
-    private static final Pattern ENGLISH_CONTEXT_PERFORMER = Pattern.compile("(?i)^(?:who\\s+(?:sings|performs)\\s+(?:this\\s+song|it)|who\\s+is\\s+the\\s+singer)$");
+    private static final Pattern ENGLISH_CONTEXT_PERFORMER = Pattern.compile(
+            "(?i)^who\\s+(?:(?:sings|performs)\\s+|is\\s+the\\s+(?:singer|performer)(?:\\s+of\\s+|$))"
+            + "(?:it|this\\s+(?:song|track)|the\\s+(?:song|track)\\s+(?:(?:currently|now)\\s+playing|on\\s+this\\s+page)|$)$");
     private static final Pattern JAPANESE_CONTEXT_PERFORMER = Pattern.compile("^(?:(?:この|今聴いている)?曲(?:の)?|現在再生中の曲の?)(?:歌手|歌い手|ボーカル)は誰(?:ですか)?$");
     private static final Pattern TITLE_PERFORMER = Pattern.compile("^(?:《([^》]{1,80})》里的)?[《“「\"]([^》”」\"]{1,180})[》”」\"]"
             + "(?:这首(?:公开)?曲目|这首歌(?:曲)?)?(?:的)?(?:(?:歌手|演唱者|原唱|平台署名|演唱署名|署名)(?:是谁|是哪位|是什么)|是?谁(?:演)?唱的)"

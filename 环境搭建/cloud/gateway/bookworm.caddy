@@ -44,10 +44,51 @@ listen-api.takagihub.online {
             reverse_proxy 127.0.0.1:18581
         }
 
+        @studyRead {
+            method GET
+            path_regexp studyRead ^/api/(user/study/(progress/[0-9]+|attempts|requests/[a-zA-Z0-9_-]+|reviews|statistics|overview)|user/listening/statistics|album/(trackInfo/(detail|play)|transcripts/tracks)/[0-9]+)$
+        }
+        handle @studyRead {
+            header Cache-Control "private, no-store"
+            reverse_proxy 127.0.0.1:18500
+        }
+        @studyPut {
+            method PUT
+            path_regexp studyPut ^/api/user/study/(progress/[0-9]+|reviews)$
+        }
+        handle @studyPut {
+            header Cache-Control "private, no-store"
+            reverse_proxy 127.0.0.1:18500
+        }
+        @studyPost {
+            method POST
+            path /api/user/study/attempts /api/user/study/sync /api/user/listening/events
+        }
+        handle @studyPost {
+            header Cache-Control "private, no-store"
+            reverse_proxy 127.0.0.1:18500
+        }
+        @studyDelete {
+            method DELETE
+            path_regexp studyDelete ^/api/user/study/(reviews/[a-fA-F0-9]{24}|records)$
+        }
+        handle @studyDelete {
+            header Cache-Control "private, no-store"
+            reverse_proxy 127.0.0.1:18500
+        }
+
         @upload path /api/album/trackInfo/uploadTrack
         handle @upload {
             header Cache-Control no-store
             reverse_proxy 127.0.0.1:18500
+        }
+
+        @recovery path_regexp recovery ^/api/(album/trackInfo/uploadResult|order/orderInfo/balanceResult/[a-zA-Z0-9_-]{1,64}|ai/(chat/(stream|cancel|result)|feedback/[a-fA-F0-9]{32}|sessions(/[a-zA-Z0-9_-]{1,100}(/(messages|questions|answers/[a-fA-F0-9]{32}/continue))?)?))$
+        handle @recovery {
+            header Cache-Control no-store
+            reverse_proxy 127.0.0.1:18500 {
+                flush_interval -1
+            }
         }
 
         @api path /api/album/category/* /api/album/fileUpload /api/album/albumInfo/saveAlbumInfo /api/album/albumInfo/updateAlbumInfo/* /api/album/albumInfo/getAlbumInfo/* /api/album/albumInfo/removeAlbumInfo/* /api/album/albumInfo/findUserAlbumPage/* /api/album/albumInfo/findUserAllAlbumList /api/album/trackInfo/getTrackInfo/* /api/album/trackInfo/removeTrackInfo/* /api/album/trackInfo/saveTrackInfo /api/album/trackInfo/updateTrackInfo/* /api/album/trackInfo/findUserTrackPage/* /api/album/trackInfo/findAlbumTrackPage/* /api/album/trackInfo/getTrackStatVo/* /api/album/trackInfo/findUserTrackPaidList/* /api/user/auth/* /api/user/vipServiceConfig/findAll /api/user/userInfo/findUserSubscribePage/* /api/user/userInfo/findUserCollectPage/* /api/user/userInfo/subscribe/* /api/user/userInfo/isSubscribe/* /api/user/userInfo/collect/* /api/user/userInfo/isCollect/* /api/user/userListenProcess/findUserPage/* /api/user/userListenProcess/delete/* /api/user/userListenProcess/getLatelyTrack /api/user/userListenProcess/updateListenProcess /api/user/userListenProcess/getTrackBreakSecond/* /api/order/orderInfo/trade /api/order/orderInfo/submitOrder /api/order/orderInfo/findUserPage/* /api/order/orderInfo/getOrderInfo/* /api/account/userAccount/getAvailableAmount /api/account/userAccount/findUserConsumePage/* /api/account/userAccount/findUserRechargePage/* /api/live/liveRoom/* /api/live/liveTag/findAllLiveTag /api/live/follow/* /api/live/mic/* /api/ai/chat /api/ai/feedback /oauth/* /api/user/mcp/oauth/* /api/user/mcp/confirm/*
