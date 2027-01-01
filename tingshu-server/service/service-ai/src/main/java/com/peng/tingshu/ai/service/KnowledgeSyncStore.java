@@ -45,23 +45,26 @@ public class KnowledgeSyncStore {
         if (!List.of("faq", "album", "track", "transcript").contains(kind) || source.id() == null || source.title() == null || source.title().length() > 200) {
             throw new IllegalArgumentException("Invalid knowledge source");
         }
-        String body = source.content() == null ? "" : source.content();
-        String hash = KnowledgeText.fingerprint(source.title(), body, source.eligible());
+        var indexed = KnowledgeText.indexedContent(kind, source);
+        String body = indexed.body();
+        String hash = indexed.hash();
         String embeddingKey = embeddingKey();
         boolean oversized = source.eligible() && source.title().length() + body.length() > ("transcript".equals(kind) ? 1_000_000 : 100_000);
         var previous = jdbc.queryForList("SELECT s.content_hash,r.embedding_key FROM ai_kb_source_state s"
                 + " JOIN ai_kb_revision r ON r.id=s.desired_revision WHERE s.source_kind=? AND s.source_id=?", kind, source.id());
-        boolean unchanged = previous.size() == 1 && hash.equals(previous.get(0).get("content_hash"))
+        boolean unchanged = previous.size() == 1 && indexed.matches(previous.getFirst().get("content_hash"))
                 && embeddingKey.equals(previous.get(0).get("embedding_key"));
         List<String> prepared = source.eligible() && !oversized && !unchanged ? chunker.split(kind, source.title(), body) : List.of();
         return transactions.execute(status -> {
             jdbc.update("INSERT IGNORE INTO ai_kb_source_state(source_kind,source_id,source_time) VALUES (?,?,?)", kind, source.id(), source.updatedAt());
             Map<String, Object> current = jdbc.queryForMap("SELECT *,DATE_FORMAT(source_time,'%Y-%m-%d %H:%i:%s.%f') AS time_text FROM ai_kb_source_state WHERE source_kind=? AND source_id=? FOR UPDATE", kind, source.id());
             if (source.updatedAt().compareTo((String) current.get("time_text")) < 0) return "obsolete_source";
-            if (hash.equals(current.get("content_hash"))) {
+            if (indexed.matches(current.get("content_hash"))) {
                 List<String> keys = jdbc.queryForList("SELECT embedding_key FROM ai_kb_revision WHERE id=?", String.class, current.get("desired_revision"));
                 if (!keys.isEmpty() && embeddingKey.equals(keys.get(0))) {
-                    jdbc.update("UPDATE ai_kb_source_state SET source_time=? WHERE source_kind=? AND source_id=?", source.updatedAt(), kind, source.id());
+                    if (!source.updatedAt().equals(current.get("time_text"))) {
+                        jdbc.update("UPDATE ai_kb_source_state SET source_time=? WHERE source_kind=? AND source_id=?", source.updatedAt(), kind, source.id());
+                    }
                     return "hash_skipped";
                 }
             }
@@ -114,7 +117,11 @@ public class KnowledgeSyncStore {
                 var jobs = claimFair(1, allowEmbedding, kind, sourceId);
                 return jobs.isEmpty() ? null : jobs.get(0);
             }
-            List<Map<String, Object>> rows = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? OR r.withdrawn=1) AND (? IS NULL OR r.source_kind=?) AND (? IS NULL OR r.source_id=?) ORDER BY CASE WHEN r.source_kind='faq' THEN 0 ELSE 1 END, r.id DESC LIMIT 1 FOR UPDATE SKIP LOCKED", config.getMaxAttempts(), allowEmbedding, kind, kind, sourceId, sourceId);
+            List<Map<String, Object>> rows = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id"
+                    + " WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? OR r.withdrawn=1)"
+                    + " AND (? IS NULL OR r.source_kind=?) AND (? IS NULL OR r.source_id=?)"
+                    + " ORDER BY r.withdrawn DESC,CASE WHEN r.source_kind='faq' THEN 0 ELSE 1 END,r.id LIMIT 1 FOR UPDATE SKIP LOCKED",
+                    config.getMaxAttempts(), allowEmbedding, kind, kind, sourceId, sourceId);
             if (rows.isEmpty()) return null;
             Map<String, Object> row = rows.get(0);
             String token = UUID.randomUUID().toString();
@@ -144,7 +151,10 @@ public class KnowledgeSyncStore {
             if (config.isFairSchedulingEnabled()) {
                 return claimFair(Math.min(16, Math.max(1, limit)), true, kind, null);
             }
-            var jobs = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? IS NULL OR r.source_kind=?) ORDER BY r.withdrawn,CASE WHEN r.source_kind='faq' THEN 0 ELSE 1 END,r.id DESC LIMIT ? FOR UPDATE SKIP LOCKED", config.getMaxAttempts(), kind, kind, Math.min(16, Math.max(1, limit)));
+            var jobs = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id"
+                    + " WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? IS NULL OR r.source_kind=?)"
+                    + " ORDER BY r.withdrawn DESC,CASE WHEN r.source_kind='faq' THEN 0 ELSE 1 END,r.id LIMIT ? FOR UPDATE SKIP LOCKED",
+                    config.getMaxAttempts(), kind, kind, Math.min(16, Math.max(1, limit)));
             if (jobs.isEmpty()) return jobs;
             String token = UUID.randomUUID().toString();
             var arguments = new java.util.ArrayList<Object>();
@@ -172,7 +182,7 @@ public class KnowledgeSyncStore {
                 String candidate = kind == null ? SOURCE_KINDS.get(position) : kind;
                 var rows = jdbc.queryForList("SELECT r.* FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id"
                                 + " WHERE r.state='pending' AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? AND (? OR r.withdrawn=1)"
-                                + " AND r.source_kind=? AND (? IS NULL OR r.source_id=?) ORDER BY r.create_time,r.id LIMIT 1 FOR UPDATE SKIP LOCKED",
+                                + " AND r.source_kind=? AND (? IS NULL OR r.source_id=?) ORDER BY r.withdrawn DESC,r.create_time,r.id LIMIT 1 FOR UPDATE SKIP LOCKED",
                         config.getMaxAttempts(), allowEmbedding, candidate, sourceId, sourceId);
                 if (rows.isEmpty()) continue;
                 var row = rows.get(0);

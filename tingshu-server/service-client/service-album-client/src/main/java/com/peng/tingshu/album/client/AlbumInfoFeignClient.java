@@ -32,6 +32,12 @@ public interface AlbumInfoFeignClient {
             @org.springframework.web.bind.annotation.RequestParam("mode") String mode,
             @org.springframework.web.bind.annotation.RequestParam("term") String term,
             @org.springframework.web.bind.annotation.RequestParam("trackId") long trackId);
+    @GetMapping("/songs")
+    Result<List<com.peng.tingshu.vo.album.PublicSongMatch>> songsInAlbum(
+            @org.springframework.web.bind.annotation.RequestParam("mode") String mode,
+            @org.springframework.web.bind.annotation.RequestParam("term") String term,
+            @org.springframework.web.bind.annotation.RequestParam("trackId") long trackId,
+            @org.springframework.web.bind.annotation.RequestParam("albumTitle") String albumTitle);
     default Result<BatchCoverResult> batchCovers(BatchCoverQuery query) {
         return batchCovers(query, new feign.Request.Options(300, java.util.concurrent.TimeUnit.MILLISECONDS,
                 1500, java.util.concurrent.TimeUnit.MILLISECONDS, false));

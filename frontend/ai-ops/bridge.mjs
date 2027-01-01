@@ -4,7 +4,7 @@ const writes = [
   ['POST', /^\/api\/ai\/kb\/documents$/],
   ['PUT', /^\/api\/ai\/kb\/documents\/[1-9]\d*$/],
   ['POST', /^\/api\/ai\/kb\/revisions\/[1-9]\d*\/retry$/],
-  ['POST', /^\/api\/ai\/kb\/sources\/(faq|album|transcript)\/[1-9]\d*\/refresh$/],
+  ['POST', /^\/api\/ai\/kb\/sources\/(faq|album|track|transcript)\/[1-9]\d*\/refresh$/],
   ['PUT', /^\/api\/ai\/kb\/feedback\/[1-9]\d*\/resolution$/],
   ['POST', /^\/api\/ai\/eval\/run$/],
   ['POST', /^\/api\/ai\/eval\/[1-9]\d*\/review$/],
@@ -50,7 +50,12 @@ export function opsBridge(execFile) {
         const method = request.method || 'GET';
         const parsed = new URL(request.url, origin);
         const path = parsed.pathname;
-        if ([...parsed.searchParams].some(([name, value]) => !['page', 'size', 'kind'].includes(name) || !/^(?:[0-9]{1,6}|faq|album|transcript)$/.test(value))) { fail(400, '分页参数无效'); return; }
+        if ([...parsed.searchParams].some(([name, value]) => {
+          if (name === 'kind') return !/^(?:faq|album|track|transcript)$/.test(value);
+          if (name === 'sourceId') return method !== 'GET' || path !== '/api/ai/kb/sources'
+            || !parsed.searchParams.has('kind') || !/^[1-9]\d{0,15}$/.test(value) || !Number.isSafeInteger(Number(value));
+          return !['page', 'size'].includes(name) || !/^[0-9]{1,6}$/.test(value);
+        })) { fail(400, '分页或来源参数无效'); return; }
         const readable = method === 'GET' && (reads.test(path) || /^\/api\/ai\/eval\/[1-9]\d*\/report$/.test(path));
         const writable = writes.some(([verb, pattern]) => verb === method && pattern.test(path));
         if (!readable && !writable) { fail(404, '管理路径未开放'); return; }

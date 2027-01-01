@@ -6,23 +6,23 @@ import com.peng.tingshu.vo.album.KnowledgeSourcePage;
 import com.peng.tingshu.vo.album.KnowledgeSourceSnapshot;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 @Service
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class TrackKnowledgeSourceService {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS");
     private static final int MAX_IDS = 100;
     private static final String VISIBLE = "t.is_deleted=0 AND a.is_deleted=0 AND t.is_open='1' AND a.is_open='1' AND t.status='0501' AND a.status='0301'";
-    private static final String CREDIT = "CASE WHEN LOCATE(' — ',t.track_title)>0 THEN TRIM(SUBSTRING_INDEX(t.track_title,' — ',-1)) END";
 
     private final JdbcTemplate jdbc;
     private final CatalogAssistantRepository catalog;
@@ -37,11 +37,12 @@ public class TrackKnowledgeSourceService {
         String upper = upperTime == null || upperTime.isBlank() ? clock() : upperTime;
         validateTime(upper);
         if (afterId < 0 || limit < 1 || limit > MAX_IDS) throw new GuiguException(400, "声音知识扫描范围无效");
-        List<Long> ids = jdbc.queryForList("SELECT t.id FROM track_info t JOIN album_info a ON a.id=t.album_id"
-                + " WHERE (t.update_time>? OR (t.update_time=? AND t.id>?)) AND t.update_time<=? ORDER BY t.update_time,t.id LIMIT ?",
-                Long.class, afterTime, afterTime, afterId, upper, limit);
-        if (ids.isEmpty()) return new KnowledgeSourcePage(upper, List.of());
-        return new KnowledgeSourcePage(upper, snapshots(ids));
+        // 从同一条查询取得游标时间和正文，避免并发编辑把页尾游标推到扫描上界之后。
+        var rows = jdbc.queryForList(trackQuery("(t.update_time>? OR (t.update_time=? AND t.id>?)) AND t.update_time<=?"
+                + " ORDER BY t.update_time,t.id LIMIT ?"), afterTime, afterTime, afterId, upper, limit);
+        Map<Long, List<String>> categories = new HashMap<>();
+        Map<Long, List<String>> tags = new HashMap<>();
+        return new KnowledgeSourcePage(upper, rows.stream().map(row -> snapshot(row, categories, tags)).toList());
     }
 
     public List<KnowledgeSourceSnapshot> snapshots(List<Long> ids) {
@@ -49,14 +50,11 @@ public class TrackKnowledgeSourceService {
             throw new GuiguException(400, "声音知识来源编号无效");
         }
         List<Long> distinct = ids.stream().distinct().toList();
-        List<Object> args = new ArrayList<>(distinct);
         List<Map<String, Object>> rows = jdbc.queryForList(trackQuery("t.id IN ("
-                + String.join(",", Collections.nCopies(distinct.size(), "?")) + ")"), args.toArray());
-        Map<Long, Map<String, Object>> rowsById = new java.util.HashMap<>();
+                + String.join(",", Collections.nCopies(distinct.size(), "?")) + ")"), distinct.toArray());
+        Map<Long, Map<String, Object>> rowsById = new HashMap<>();
         for (var row : rows) rowsById.put(((Number) row.get("id")).longValue(), row);
-        Set<Long> missing = new HashSet<>(distinct);
-        missing.removeAll(rowsById.keySet());
-        String now = clock();
+        String now = rowsById.size() < distinct.size() ? clock() : null;
         List<KnowledgeSourceSnapshot> result = new ArrayList<>(ids.size());
         Map<Long, List<String>> categoriesById = new HashMap<>();
         Map<Long, List<String>> tagsByAlbum = new HashMap<>();
@@ -64,16 +62,12 @@ public class TrackKnowledgeSourceService {
             if (rowsById.containsKey(id)) result.add(snapshot(rowsById.get(id), categoriesById, tagsByAlbum));
             else result.add(new KnowledgeSourceSnapshot(id, "已移除声音", "", now, false));
         }
-        if (!missing.isEmpty()) {
-            jdbc.update("UPDATE track_info SET update_time=COALESCE(update_time,CURRENT_TIMESTAMP(6)) WHERE id IN ("
-                    + String.join(",", Collections.nCopies(missing.size(), "?")) + ")", missing.toArray());
-        }
         return result;
     }
 
     private String trackQuery(String condition) {
-        return "SELECT t.id,t.track_title,t.update_time,DATE_FORMAT(t.update_time,'%Y-%m-%d %H:%i:%s.%f') AS changed,a.id AS album_id,"
-                + "a.album_title,a.category3_id," + CREDIT + " AS performer,(t.is_deleted=0 AND a.is_deleted=0 AND t.is_open='1' AND a.is_open='1' AND t.status='0501' AND a.status='0301') AS eligible"
+        return "SELECT t.id,t.track_title,DATE_FORMAT(t.update_time,'%Y-%m-%d %H:%i:%s.%f') AS changed,a.id AS album_id,"
+                + "a.category3_id," + PublicSongLookup.CREDIT + " AS performer,(" + VISIBLE + ") AS eligible"
                 + " FROM track_info t JOIN album_info a ON a.id=t.album_id WHERE " + condition;
     }
 
@@ -89,8 +83,10 @@ public class TrackKnowledgeSourceService {
         StringBuilder content = new StringBuilder("声音ID=").append(id)
                 .append("；专辑ID=").append(((Number) row.get("album_id")).longValue())
                 .append("；演唱=").append(row.get("performer") == null ? "未知" : row.get("performer")).append('\n');
-        List<String> categories = categoriesById.computeIfAbsent(((Number) row.get("category3_id")).longValue(), catalog::category);
-        if (!categories.isEmpty()) content.append("分类=").append(categories.get(0)).append('\n');
+        if (row.get("category3_id") instanceof Number category) {
+            List<String> categories = categoriesById.computeIfAbsent(category.longValue(), catalog::category);
+            if (!categories.isEmpty()) content.append("分类=").append(categories.get(0)).append('\n');
+        }
         for (String tag : tagsByAlbum.computeIfAbsent(((Number) row.get("album_id")).longValue(), catalog::tags)) content.append("标签=").append(tag).append('\n');
         content.append("更新时间=").append(row.get("changed"));
         return new KnowledgeSourceSnapshot(id, title, content.toString(), String.valueOf(row.get("changed")), true);

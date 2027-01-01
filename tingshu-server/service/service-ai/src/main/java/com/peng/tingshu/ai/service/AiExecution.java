@@ -22,6 +22,7 @@ public final class AiExecution {
     private Consumer<List<MediaCardVo>> cardsListener = items -> {};
     private Consumer<List<MediaPatchVo>> patchListener = patches -> {};
     private Consumer<com.peng.tingshu.ai.vo.ChatResponse> mediaEvidence;
+    private AiRequestContext requestContext;
     void onMediaEvidence(Consumer<com.peng.tingshu.ai.vo.ChatResponse> listener) { mediaEvidence = listener; }
     void mediaEvidence(com.peng.tingshu.ai.vo.ChatResponse response) {
         check();
@@ -60,6 +61,8 @@ public final class AiExecution {
     public boolean isCancelled() { return cancelled.get(); }
     public boolean isUserCancelled() { return userCancelled.get(); }
     public boolean isTimedOut() { return timedOut.get(); }
+    public synchronized void setRequestContext(AiRequestContext context) { requestContext = context; }
+    public synchronized AiRequestContext requestContext() { return requestContext; }
     public void expire() { timedOut.set(true); cancel(); }
     public synchronized boolean isCompleted() { return completed; }
     public synchronized void acceptQuestion() { check(); questionAccepted = true; }

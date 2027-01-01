@@ -4,6 +4,9 @@ import type { ListeningAlbum, ListeningChapter } from '../data/catalog';
 import { bookmarkNoteLimit, useBookmarksStore, type ListeningBookmark } from '../stores/bookmarks';
 import { usePlayerStore } from '../stores/player';
 import { useLibraryStore } from '../stores/library';
+import { useAuthStore } from '../stores/auth';
+import { usePublishedTranscript } from '../composables/usePublishedTranscript';
+import type { BookmarkTitleLookup } from '../utils/bookmarkExport';
 import { formatTime } from '../utils/storage';
 import AppIcon from './AppIcon.vue';
 
@@ -11,6 +14,7 @@ const props = defineProps<{ album: ListeningAlbum; chapter: ListeningChapter }>(
 const bookmarks = useBookmarksStore();
 const player = usePlayerStore();
 const library = useLibraryStore();
+const auth = useAuthStore();
 const headingId = useId();
 const inputId = useId();
 const input = ref<HTMLTextAreaElement>();
@@ -28,6 +32,57 @@ const canCapture = computed(() => bookmarks.writable && current.value && !player
 const items = computed(() => bookmarks.records.filter(item => String(item.albumId) === String(props.album.id) && String(item.trackId) === String(props.chapter.id))
   .sort((left, right) => left.positionSeconds - right.positionSeconds || left.createdAt - right.createdAt));
 const scopeLabel = computed(() => bookmarks.owner === null ? '正在确认身份' : bookmarks.owner === 'guest' ? '本浏览器 · 游客书签' : '本浏览器 · 当前账号书签');
+const subtitleTrackId = computed(() => {
+  if (!form.value || props.album.demo) return 0;
+  const id = Number(props.chapter.id);
+  return Number.isSafeInteger(id) && id > 0 ? id : 0;
+});
+const { transcript } = usePublishedTranscript(subtitleTrackId, () => auth.token);
+const activeCueText = computed(() => {
+  const list = transcript.value?.trackId === subtitleTrackId.value && transcript.value.available !== false ? transcript.value.cues || [] : [];
+  if (!list.length) return '';
+  const targetMs = Math.round(capturedPosition.value * 1000);
+  let matched = list[0];
+  for (const cue of list) {
+    if (cue.startMs <= targetMs) matched = cue;
+    else break;
+  }
+  return matched?.text?.trim() || '';
+});
+
+function quoteCurrentCue() {
+  if (!activeCueText.value) return;
+  const prefix = `> ${activeCueText.value}\n`;
+  note.value = (note.value.trim() ? `${prefix}${note.value}` : prefix).slice(0, bookmarkNoteLimit);
+  void nextTick(() => input.value?.focus({ preventScroll: true }));
+}
+
+function buildTitleLookup(): BookmarkTitleLookup {
+  const albumTitles: Record<string, string> = { [String(props.album.id)]: props.album.title };
+  const trackTitles: Record<string, string> = { [String(props.chapter.id)]: props.chapter.title };
+  for (const item of library.saved) albumTitles[String(item.id)] = item.title;
+  for (const item of library.history) {
+    albumTitles[String(item.album.id)] = item.album.title;
+    trackTitles[String(item.chapter.id)] = item.chapter.title;
+  }
+  return { albumTitles, trackTitles };
+}
+
+async function copyMarkdownNotes() {
+  const md = bookmarks.formatMarkdown(buildTitleLookup());
+  if (!md) { library.notify('暂无可复制的书签笔记。'); return; }
+  try {
+    await navigator.clipboard.writeText(md);
+    library.notify('已复制全部 Markdown 书签笔记');
+  } catch {
+    library.notify('复制失败，可改为导出 Markdown 文件。', { kind: 'error' });
+  }
+}
+
+function exportMarkdownNotes() {
+  if (!bookmarks.exportMarkdown(buildTitleLookup())) library.notify('Markdown 导出未完成，请检查浏览器下载权限。', { kind: 'error' });
+  else library.notify('已导出 Markdown 书签笔记');
+}
 
 function reset() { form.value = null; editingId.value = ''; note.value = ''; deletingId.value = ''; message.value = ''; }
 watch([() => props.album.id, () => props.chapter.id, () => bookmarks.revision], reset, { flush: 'sync' });
@@ -100,7 +155,7 @@ function exportBookmarks() {
     <form v-if="form" class="bookmark-form" @submit.prevent="save">
       <label :for="inputId">{{ form === 'edit' ? '编辑笔记' : '添加笔记' }} · {{ formatTime(capturedPosition) }}</label>
       <textarea :id="inputId" ref="input" v-model="note" rows="3" :maxlength="bookmarkNoteLimit" placeholder="记下此刻想法（可留空）" />
-      <div><small>{{ note.length }} / {{ bookmarkNoteLimit }}</small><button type="button" @click="closeForm">取消</button><button type="submit" :disabled="!bookmarks.writable">保存书签</button></div>
+      <div><button v-if="activeCueText" type="button" class="bookmark-quote-btn" @click="quoteCurrentCue"><AppIcon name="Quote" :size="13" />引用当前字幕句</button><small>{{ note.length }} / {{ bookmarkNoteLimit }}</small><button type="button" @click="closeForm">取消</button><button type="submit" :disabled="!bookmarks.writable">保存书签</button></div>
     </form>
     <p class="bookmark-status" role="status">{{ message }}</p>
     <ul v-if="items.length" class="bookmark-list">
@@ -111,7 +166,7 @@ function exportBookmarks() {
       </li>
     </ul>
     <p v-else-if="bookmarks.owner !== null && !bookmarks.error" class="bookmark-hint">这段声音还没有本地书签。</p>
-    <footer><span>仅保存时间与笔记；清除浏览器数据会丢失。</span><button type="button" :disabled="!bookmarks.writable || !bookmarks.records.length" @click="exportBookmarks">导出{{ bookmarks.owner === 'guest' ? '游客' : '本账号' }}全部书签 JSON</button></footer>
+    <footer><span>仅保存时间与笔记；清除浏览器数据会丢失。</span><div class="bookmark-export-actions"><button type="button" :disabled="!bookmarks.writable || !bookmarks.records.length" @click="copyMarkdownNotes">复制 Markdown</button><button type="button" :disabled="!bookmarks.writable || !bookmarks.records.length" @click="exportMarkdownNotes">导出 Markdown</button><button type="button" :disabled="!bookmarks.writable || !bookmarks.records.length" @click="exportBookmarks">导出 JSON</button></div></footer>
   </section>
 </template>
 
@@ -122,5 +177,7 @@ function exportBookmarks() {
 .listening-bookmarks header p,.bookmark-hint,.listening-bookmarks footer{color:var(--muted);font-size:12px;line-height:1.6}.listening-bookmarks header p{margin:6px 0}.listening-bookmarks button{color:var(--text);border:1px solid var(--line);border-radius:999px;min-height:36px;padding:6px 12px;font-size:12px;background:transparent}.listening-bookmarks button:hover:not(:disabled){background:var(--surface-overlay)}.listening-bookmarks button:disabled{opacity:.45;cursor:not-allowed}
 .listening-bookmarks :is(button,textarea):focus-visible{outline:2px solid #fff;outline-offset:3px}.bookmark-form{display:grid;gap:10px;margin-top:12px}.bookmark-form label{font-size:13px;font-variant-numeric:tabular-nums}.bookmark-form textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:80px;background:var(--surface-overlay);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}.bookmark-form small{color:var(--muted);margin-right:auto}.bookmark-error{color:var(--text);line-height:1.6}.bookmark-status{font-size:12px;color:var(--muted);margin:8px 0}.bookmark-status:empty{display:none}
 .bookmark-list{list-style:none;padding:0;margin:12px 0}.bookmark-list>li{padding:12px 0;border-top:1px solid var(--line)}.bookmark-entry{align-items:flex-start;flex-wrap:nowrap}.bookmark-entry p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;line-height:1.6;font-size:13px}.bookmark-position{flex-shrink:0;display:flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums}.bookmark-actions{justify-content:flex-end;margin-top:8px}.bookmark-confirm{margin-top:12px;font-size:12px}.listening-bookmarks footer{border-top:1px solid var(--line);padding-top:12px;justify-content:space-between}.listening-bookmarks footer button{text-align:left}
+.bookmark-quote-btn{display:inline-flex;align-items:center;gap:5px;border-color:var(--accent-line)!important;color:var(--primary)!important}
+.bookmark-export-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @media(max-width:720px){.listening-bookmarks{padding:14px}.bookmark-entry{flex-wrap:wrap}.bookmark-entry p{flex-basis:100%}}
 </style>

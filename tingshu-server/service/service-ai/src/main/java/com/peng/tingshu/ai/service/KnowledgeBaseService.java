@@ -103,7 +103,8 @@ public class KnowledgeBaseService {
 
     public KnowledgeSourceSnapshot album(long id) {
         var result = albums.knowledgeSnapshot(id);
-        if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null) throw new IllegalStateException("Album knowledge source unavailable");
+        if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null
+                || !Objects.equals(result.getData().id(), id)) throw new IllegalStateException("Album knowledge source unavailable");
         return result.getData();
     }
 
@@ -127,14 +128,16 @@ public class KnowledgeBaseService {
     public void stageTranscript(long trackId) {
         var response = assistant.snapshots(List.of(trackId));
         if (response == null || !Integer.valueOf(200).equals(response.getCode()) || response.getData() == null
-                || response.getData().size() != 1) throw new IllegalStateException("Transcript source unavailable");
+                || response.getData().size() != 1 || response.getData().getFirst() == null
+                || !Objects.equals(response.getData().getFirst().id(), trackId)) throw new IllegalStateException("Transcript source unavailable");
         stageTranscriptSnapshot(response.getData().get(0));
     }
 
     public void stageTrack(long trackId) {
         var response = assistant.trackSnapshots(List.of(trackId));
         if (response == null || !Integer.valueOf(200).equals(response.getCode()) || response.getData() == null
-                || response.getData().size() != 1) throw new IllegalStateException("Track source unavailable");
+                || response.getData().size() != 1 || response.getData().getFirst() == null
+                || !Objects.equals(response.getData().getFirst().id(), trackId)) throw new IllegalStateException("Track source unavailable");
         stageTrackSnapshot(response.getData().get(0));
     }
 
@@ -353,6 +356,7 @@ public class KnowledgeBaseService {
 
     private List<ChunkCandidate> currentCandidates(List<Map<String, Object>> rows, Map<Long, QdrantClient.Hit> hits, Map<Long, String> groups) {
         Map<String, KnowledgeSourceSnapshot> sources = new HashMap<>();
+        Map<String, KnowledgeText.IndexedContent> indexedSources = new HashMap<>();
         Map<String, String> sourceGroups = new HashMap<>();
         Set<String> failed = new HashSet<>();
         List<Long> linkedTracks = rows.stream().filter(row -> row.get("source_track_id") != null)
@@ -431,7 +435,9 @@ public class KnowledgeBaseService {
                     sources.put(key, faqSnapshot(sourceId));
                 }
                 KnowledgeSourceSnapshot source = sources.get(key);
-                if (source == null || !source.eligible() || !KnowledgeText.fingerprint(source.title(), source.content(), true).equals(row.get("document_hash"))) {
+                var indexed = source == null || !source.eligible() ? null
+                        : indexedSources.computeIfAbsent(key, ignored -> KnowledgeText.indexedContent(kind, source));
+                if (indexed == null || !indexed.matches(row.get("document_hash"))) {
                     metrics.add("retrieval.stale_rejected", 1);
                     continue;
                 }
@@ -441,7 +447,7 @@ public class KnowledgeBaseService {
                 candidate.setSourceId(sourceId);
                 result.add(candidate);
                 if (groups != null) groups.put(id, kind + ":" + sourceGroups.computeIfAbsent(key,
-                                ignored -> KnowledgeText.contentGroupKey(source.title(), source.content()))
+                                ignored -> KnowledgeText.contentGroupKey(source.title(), indexed.body()))
                         + ":" + KnowledgeText.contentGroupKey(source.title(), candidate.getContent()));
             } catch (RuntimeException failure) {
                 QueryOutcome.checkCancellation();

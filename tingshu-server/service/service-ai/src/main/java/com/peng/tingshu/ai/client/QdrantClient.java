@@ -147,6 +147,11 @@ public class QdrantClient {
     public void upsertBatch(List<Map<String, Object>> points) {
         if (points.isEmpty()) return;
         if (points.size() > 32) throw new IllegalArgumentException("Vector batch too large");
+        for (var point : points) {
+            if (!(point.get("vector") instanceof float[] vector) || vector.length != properties.getQdrant().getVectorSize()) {
+                throw new IllegalArgumentException("Embedding dimensions mismatch");
+            }
+        }
         ensureCollection();
         requireCompleted(checked(send("PUT", "/points?wait=true", JSON.toJSONString(Map.of("points", points)))));
         var ids = points.stream().map(point -> point.get("id")).toList();

@@ -2,6 +2,8 @@ package com.peng.tingshu.ai.service;
 
 import java.util.function.Consumer;
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Pattern;
 
 public final class AnswerSegments implements Consumer<String> {
@@ -12,6 +14,7 @@ public final class AnswerSegments implements Consumer<String> {
     private final Map<String, String> references;
     private final StringBuilder pending = new StringBuilder();
     private final StringBuilder answer = new StringBuilder();
+    private final List<String> validatedSegments = new ArrayList<>();
     private boolean supportedStatement;
 
     public AnswerSegments(String evidence, Consumer<String> output, Runnable validateSource) {
@@ -63,13 +66,15 @@ public final class AnswerSegments implements Consumer<String> {
         requireNumbers(segment.replaceAll("【[KB][0-9]+】", ""), supported);
         validateSource.run();
         if (!references.isEmpty() && supported.isEmpty()) segment = "这次的资料还不足以确认这个问题。可以补充具体作品名、一个关键词或想核对的片段，我再帮你缩小范围。\n";
-        output.accept(segment);
+        validatedSegments.add(segment);
         answer.append(segment);
     }
 
     public String finish() {
         if (!pending.isEmpty()) { send(pending.toString()); pending.setLength(0); }
         validateSource.run();
+        for (String segment : validatedSegments) output.accept(segment);
+        validatedSegments.clear();
         return answer.toString();
     }
 

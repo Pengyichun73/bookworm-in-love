@@ -1,7 +1,6 @@
 package com.peng.tingshu.ai.service;
 
 import com.alibaba.fastjson.JSON;
-import com.alibaba.fastjson.JSONObject;
 import com.peng.tingshu.ai.client.QdrantClient;
 import com.peng.tingshu.ai.client.SiliconFlowClient;
 import com.peng.tingshu.ai.client.LocalEmbeddingClient;
@@ -54,7 +53,7 @@ public class KnowledgeIndexWorker {
             throw new IllegalStateException("Local-only embedding must be configured");
         }
         var eligible = config.isFairSchedulingEnabled() ? List.<Map<String, Object>>of()
-                : jdbc.queryForList("SELECT r.source_kind,r.source_id FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.withdrawn=0 AND s.withdrawn=0 AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? ORDER BY r.id DESC LIMIT 1", config.getMaxAttempts());
+                : jdbc.queryForList("SELECT r.source_kind,r.source_id FROM ai_kb_revision r JOIN ai_kb_source_state s ON s.desired_revision=r.id WHERE r.state='pending' AND r.withdrawn=0 AND s.withdrawn=0 AND r.retry_at<=CURRENT_TIMESTAMP(6) AND r.attempts<? ORDER BY r.id LIMIT 1", config.getMaxAttempts());
         Map<String, Object> job = eligible.isEmpty() ? store.claim(true)
                 : store.claim(true, (String) eligible.get(0).get("source_kind"), ((Number) eligible.get(0).get("source_id")).longValue());
         if (job == null) return Map.of();
@@ -96,7 +95,9 @@ public class KnowledgeIndexWorker {
             var chunks = jdbc.queryForList("SELECT * FROM ai_kb_revision_chunk WHERE revision_id IN (" + ids + ") ORDER BY revision_id,chunk_no", jobs.stream().map(job -> job.get("id")).toArray());
             Map<Object, Map<String, Object>> owners = new HashMap<>();
             for (var job : jobs) {
-                if (!store.embeddingKey().equals(job.get("embedding_key"))) throw new IllegalStateException("Embedding configuration changed; rescan required");
+                if (((Number) job.get("withdrawn")).intValue() == 0 && !store.embeddingKey().equals(job.get("embedding_key"))) {
+                    throw new IllegalStateException("Embedding configuration changed; rescan required");
+                }
                 owners.put(job.get("id"), job);
             }
             Map<Object, Long> counts = new HashMap<>();
@@ -108,9 +109,7 @@ public class KnowledgeIndexWorker {
                 Map<String, String> hashes = new LinkedHashMap<>();
                 for (var chunk : page) hashes.put((String) chunk.get("content_hash"), (String) chunk.get("content"));
                 var keys = hashes.keySet().stream().map(hash -> KnowledgeText.hash(space + hash)).toList();
-                var cached = jdbc.queryForList("SELECT cache_key,vector_json FROM ai_kb_vector_cache WHERE cache_key IN (" + String.join(",", Collections.nCopies(keys.size(), "?")) + ")", keys.toArray());
-                Map<String, float[]> byKey = new HashMap<>();
-                for (var row : cached) byKey.put((String) row.get("cache_key"), JSON.parseObject((String) row.get("vector_json"), float[].class));
+                var byKey = cachedVectors(keys);
                 var missing = hashes.keySet().stream().filter(hash -> !byKey.containsKey(KnowledgeText.hash(space + hash))).toList();
                 if (!missing.isEmpty()) {
                     var encoded = localEmbed.embedForIndexing(missing.stream().map(hashes::get).toList(), config.getRetry().isEnabled());
@@ -118,7 +117,7 @@ public class KnowledgeIndexWorker {
                     List<Object[]> writes = new ArrayList<>();
                     for (int index = 0; index < missing.size(); index++) {
                         float[] vector = encoded.get(index);
-                        validateLocalVector(vector);
+                        validateVector(vector);
                         String key = KnowledgeText.hash(space + missing.get(index));
                         byKey.put(key, vector);
                         writes.add(new Object[]{key, JSON.toJSONString(vector)});
@@ -133,11 +132,7 @@ public class KnowledgeIndexWorker {
                 for (var chunk : page) {
                     var job = owners.get(chunk.get("revision_id"));
                     float[] vector = byKey.get(KnowledgeText.hash(space + chunk.get("content_hash")));
-                    validateLocalVector(vector);
-                    var payload = Map.of("pipeline", QdrantClient.PIPELINE, "revisionId", job.get("id"),
-                            "chunkId", chunk.get("id"), "sourceKind", job.get("source_kind"),
-                            "sourceId", job.get("source_id"), "embeddingSpace", space);
-                    points.add(Map.of("id", chunk.get("point_id"), "vector", vector, "payload", payload));
+                    points.add(point(job, chunk, vector, space));
                 }
                 qdrant.local().upsertBatch(points);
                 metrics.add("embedding.local_chunks", page.size());
@@ -162,30 +157,46 @@ public class KnowledgeIndexWorker {
         return receipts;
     }
 
-    private void validateLocalVector(float[] vector) {
-        if (vector == null || vector.length != ai.getEmbedding().getDimensions()) throw new IllegalStateException("Invalid local vector");
-        for (float value : vector) if (!Float.isFinite(value)) throw new IllegalStateException("Non-finite local vector");
+    private static Map<String, Object> point(Map<String, Object> job, Map<String, Object> chunk, float[] vector, String space) {
+        var payload = Map.of("pipeline", QdrantClient.PIPELINE, "revisionId", job.get("id"),
+                "chunkId", chunk.get("id"), "sourceKind", job.get("source_kind"),
+                "sourceId", job.get("source_id"), "embeddingSpace", space);
+        return Map.of("id", chunk.get("point_id"), "vector", vector, "payload", payload);
+    }
+
+    private void validateVector(float[] vector) {
+        if (vector == null || vector.length != ai.getEmbedding().getDimensions()) throw new IllegalStateException("Invalid embedding vector");
+        for (float value : vector) if (!Float.isFinite(value)) throw new IllegalStateException("Non-finite embedding vector");
+    }
+
+    private Map<String, float[]> cachedVectors(Collection<String> keys) {
+        var entries = jdbc.queryForList("SELECT cache_key,vector_json FROM ai_kb_vector_cache WHERE cache_key IN ("
+                + String.join(",", Collections.nCopies(keys.size(), "?")) + ")", keys.toArray());
+        Map<String, float[]> cached = new HashMap<>();
+        for (var entry : entries) {
+            float[] vector = JSON.parseObject((String) entry.get("vector_json"), float[].class);
+            validateVector(vector);
+            cached.put((String) entry.get("cache_key"), vector);
+        }
+        return cached;
     }
 
     private void process(Map<String, Object> job) {
             try (var budget = KnowledgeAttemptBudget.open(config)) {
                 List<Map<String, Object>> chunks = store.chunks(job.get("id"));
-                boolean useLocal = shouldUseLocal();
+                boolean useLocal = !chunks.isEmpty() && shouldUseLocal();
                 int batch = Math.min(64, Math.max(1, ai.getEmbedding().getBatchSize()));
                 for (int from = 0; from < chunks.size(); from += batch) {
                     store.renew(job);
                     List<Map<String, Object>> page = chunks.subList(from, Math.min(chunks.size(), from + batch));
                     VectorBatch result = vectors(page, (String) job.get("embedding_key"), useLocal);
                     QdrantClient target = result.local() ? qdrant.local() : qdrant;
-                    for (var chunk : page) {
+                    String space = result.local() ? localEmbeddingKey() : (String) job.get("embedding_key");
+                    var points = page.stream().map(chunk -> point(job, chunk,
+                            result.vectors().get(chunk.get("content_hash")), space)).toList();
+                    for (int offset = 0; offset < points.size(); offset += 32) {
                         store.renew(job);
-                        JSONObject payload = new JSONObject();
-                        payload.put("revisionId", job.get("id"));
-                        payload.put("chunkId", chunk.get("id"));
-                        payload.put("sourceKind", job.get("source_kind"));
-                        payload.put("sourceId", job.get("source_id"));
-                        payload.put("embeddingSpace", result.local() ? localEmbeddingKey() : job.get("embedding_key"));
-                        target.upsert((String) chunk.get("point_id"), result.vectors().get(chunk.get("content_hash")), payload);
+                        target.upsertBatch(points.subList(offset, Math.min(offset + 32, points.size())));
                     }
                     metrics.add(result.local() ? "embedding.local_chunks" : "embedding.remote_chunks", page.size());
                 }
@@ -206,16 +217,23 @@ public class KnowledgeIndexWorker {
         if (!store.embeddingKey().equals(embeddingKey)) throw new IllegalStateException("Embedding configuration changed; rescan required");
         String cacheSpace = useLocal ? localEmbeddingKey() : embeddingKey;
         Map<String, float[]> vectors = new HashMap<>();
-        Map<String, Map<String, Object>> missing = new LinkedHashMap<>();
+        Map<String, String> cacheKeys = new LinkedHashMap<>();
         for (var chunk : chunks) {
             String hash = (String) chunk.get("content_hash");
-            String key = KnowledgeText.hash(cacheSpace + hash);
-            List<String> cached = jdbc.queryForList("SELECT vector_json FROM ai_kb_vector_cache WHERE cache_key=?", String.class, key);
-            if (!cached.isEmpty()) {
-                vectors.put(hash, JSON.parseObject(cached.get(0), float[].class));
-                metrics.add("embedding.cache_hits", 1);
+            cacheKeys.computeIfAbsent(hash, key -> KnowledgeText.hash(cacheSpace + key));
+        }
+        var cached = cachedVectors(cacheKeys.values());
+        Map<String, Map<String, Object>> missing = new LinkedHashMap<>();
+        int hits = 0;
+        for (var chunk : chunks) {
+            String hash = (String) chunk.get("content_hash");
+            float[] vector = cached.get(cacheKeys.get(hash));
+            if (vector != null) {
+                vectors.put(hash, vector);
+                hits++;
             } else missing.put(hash, chunk);
         }
+        if (hits > 0) metrics.add("embedding.cache_hits", hits);
         if (!missing.isEmpty()) {
             List<Map<String, Object>> rows = new ArrayList<>(missing.values());
             List<String> contents = rows.stream().map(c -> (String) c.get("content")).toList();
@@ -238,9 +256,9 @@ public class KnowledgeIndexWorker {
             if (embedded.size() != rows.size()) throw new IllegalStateException("Embedding batch incomplete");
             for (int index = 0; index < rows.size(); index++) {
                 float[] vector = embedded.get(index);
-                if (vector == null || vector.length != ai.getEmbedding().getDimensions()) throw new IllegalStateException("Invalid embedding vector");
+                validateVector(vector);
                 String hash = (String) rows.get(index).get("content_hash");
-                jdbc.update("INSERT IGNORE INTO ai_kb_vector_cache(cache_key,vector_json) VALUES (?,?)", KnowledgeText.hash(cacheSpace + hash), JSON.toJSONString(vector));
+                jdbc.update("INSERT IGNORE INTO ai_kb_vector_cache(cache_key,vector_json) VALUES (?,?)", cacheKeys.get(hash), JSON.toJSONString(vector));
                 vectors.put(hash, vector);
             }
         }

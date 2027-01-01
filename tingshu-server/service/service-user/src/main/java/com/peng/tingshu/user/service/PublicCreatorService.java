@@ -155,8 +155,12 @@ public class PublicCreatorService {
                 + " FROM " + catalog + "track_info t STRAIGHT_JOIN " + catalog + "album_info a ON a.id=t.album_id"
                 + " LEFT JOIN user_info u ON u.id=a.user_id AND " + ACTIVE
                 + " WHERE " + TRACK_VISIBLE + " AND " + VISIBLE + demoAlbumFilter() + " AND t.track_title LIKE ? ESCAPE '!'"
-                + " ORDER BY (t.track_title=?) DESC,(t.track_title LIKE ? ESCAPE '!') DESC,t.track_title,t.id LIMIT ? OFFSET ?",
-                List.of("%" + escaped + "%", title, escaped + "%", size + 1, (page - 1) * size), rs -> {
+                // 先按曲名相关性排完整结果，再分页。兼容旧标题里的“曲名 — 署名”。
+                + " ORDER BY (t.track_title=?) DESC,"
+                + " (COALESCE(t.track_name,'')=? OR TRIM(SUBSTRING_INDEX(t.track_title,' — ',1))=?) DESC,"
+                + " (LOCATE(?,SUBSTRING_INDEX(t.track_title,' — ',1))>0) DESC,"
+                + " LOCATE(?,t.track_title),CHAR_LENGTH(SUBSTRING_INDEX(t.track_title,' — ',1)),t.track_title,t.id LIMIT ? OFFSET ?",
+                List.of("%" + escaped + "%", title, title, title, title, title, size + 1, (page - 1) * size), rs -> {
                     List<Map<String, Object>> list = new ArrayList<>();
                     int index = 0;
                     while (rs.next()) list.add(mapper.mapRow(rs, index++));

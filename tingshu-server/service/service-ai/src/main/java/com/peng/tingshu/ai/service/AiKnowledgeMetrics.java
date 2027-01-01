@@ -132,9 +132,50 @@ public class AiKnowledgeMetrics {
         int citations = response == null || response.getCitations() == null ? 0 : response.getCitations().size();
         String traceId = com.peng.tingshu.common.trace.TraceContext.currentId();
         String mode = "cancelled".equals(terminalStatus) ? "cancelled" : response == null ? "error" : response.getRetrievalMode();
+        String routeCode = routeCode(response);
+        String outcomeCode = "cancelled".equals(terminalStatus) ? "cancelled" : response == null ? "generation_failed" : response.getQueryStatus();
+        String stageJson = stageJson(response);
+        String evidenceVersion = evidenceVersion(response);
         if ("cancelled".equals(terminalStatus)) add("chat.cancelled", 1);
-        persist(() -> jdbc.update("INSERT INTO ai_kb_request_metric(trace_id,duration_ms,retrieval_mode,citation_count,provider_calls,reported_tokens,usage_complete,estimated_cost) VALUES (?,?,?,?,?,?,?,?)",
-                traceId, elapsedMs, mode, citations, usage.get("providerCalls"), usage.get("reportedTokens"), usage.get("usageComplete"), usage.get("estimatedCost")));
+        persist(() -> {
+            try {
+                jdbc.update("INSERT INTO ai_kb_request_metric(trace_id,duration_ms,retrieval_mode,citation_count,provider_calls,reported_tokens,usage_complete,estimated_cost,route_code,outcome_code,stage_json,evidence_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        traceId, elapsedMs, mode, citations, usage.get("providerCalls"), usage.get("reportedTokens"), usage.get("usageComplete"), usage.get("estimatedCost"),
+                        routeCode, outcomeCode, stageJson, evidenceVersion);
+            } catch (org.springframework.dao.DataAccessException migrationNotApplied) {
+                jdbc.update("INSERT INTO ai_kb_request_metric(trace_id,duration_ms,retrieval_mode,citation_count,provider_calls,reported_tokens,usage_complete,estimated_cost) VALUES (?,?,?,?,?,?,?,?)",
+                        traceId, elapsedMs, mode, citations, usage.get("providerCalls"), usage.get("reportedTokens"), usage.get("usageComplete"), usage.get("estimatedCost"));
+                log.info("AI审计字段尚未迁移，已使用兼容指标写入 traceId={}", traceId);
+            }
+        });
+    }
+
+    private String routeCode(com.peng.tingshu.ai.vo.ChatResponse response) {
+        if (response == null) return "unknown";
+        if (response.getToolsUsed() != null && !response.getToolsUsed().isEmpty()) return response.getToolsUsed().getFirst();
+        return response.getAnswerMode() == null ? "unclassified" : response.getAnswerMode();
+    }
+
+    private String stageJson(com.peng.tingshu.ai.vo.ChatResponse response) {
+        if (response == null) return "{}";
+        String tools = response.getToolsUsed() == null ? "" : response.getToolsUsed().stream()
+                .filter(java.util.Objects::nonNull).map(this::jsonString).collect(java.util.stream.Collectors.joining(","));
+        return "{\"retrievalMode\":" + jsonString(response.getRetrievalMode())
+                + ",\"hydeUsed\":" + response.isHydeUsed()
+                + ",\"toolsUsed\":[" + tools + "]"
+                + ",\"citationCount\":" + (response.getCitations() == null ? 0 : response.getCitations().size()) + "}";
+    }
+
+    private String evidenceVersion(com.peng.tingshu.ai.vo.ChatResponse response) {
+        if (response == null || response.getCitations() == null) return "";
+        return response.getCitations().stream().filter(java.util.Objects::nonNull)
+                .map(item -> String.valueOf(item.getSourceKind()) + ":" + String.valueOf(item.getSourceId()) + ":" + String.valueOf(item.getRevisionId()))
+                .distinct().limit(50).collect(java.util.stream.Collectors.joining(","));
+    }
+
+    private String jsonString(String value) {
+        if (value == null) return "null";
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     private void persist(Runnable operation) {

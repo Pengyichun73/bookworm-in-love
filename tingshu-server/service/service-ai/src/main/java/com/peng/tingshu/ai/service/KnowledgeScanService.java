@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -53,6 +54,7 @@ public class KnowledgeScanService {
                 Map<String, Object> cursor = jdbc.queryForMap("SELECT DATE_FORMAT(cursor_time,'%Y-%m-%d %H:%i:%s.%f') AS after_time,cursor_id,DATE_FORMAT(upper_time,'%Y-%m-%d %H:%i:%s.%f') AS upper_time FROM ai_kb_scan_cursor WHERE source_kind=? AND lease_token=?", kind, token);
                 cursor.put("source_kind", kind);
                 KnowledgeSourcePage page = "faq".equals(kind) ? faqPage(cursor, limit) : albumPage(cursor, limit);
+                validatePage(page, cursor, limit);
                 for (KnowledgeSourceSnapshot source : page.records()) {
                     if (jdbc.update("UPDATE ai_kb_scan_cursor SET lease_until=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(6)) WHERE source_kind=? AND lease_token=? AND lease_until>CURRENT_TIMESTAMP(6)", config.getLeaseSeconds(), kind, token) != 1) throw new IllegalStateException("Knowledge scan lease lost");
                     if ("faq".equals(kind)) knowledge.stageFaq(source.id());
@@ -70,6 +72,30 @@ public class KnowledgeScanService {
             return true;
         } finally {
             jdbc.update("UPDATE ai_kb_scan_cursor SET lease_until=NULL WHERE source_kind=? AND lease_token=?", kind, token);
+        }
+    }
+
+    // 只有有序、完整且未越过固定上界的页才能推进检查点，异常时留给原游标重读。
+    private static void validatePage(KnowledgeSourcePage page, Map<String, Object> cursor, int limit) {
+        if (page == null || page.records() == null || page.records().size() > limit || page.upperTime() == null
+                || cursor.get("upper_time") != null && !page.upperTime().equals(cursor.get("upper_time"))) {
+            throw new IllegalStateException("Invalid knowledge scan page");
+        }
+        LocalDateTime upper = LocalDateTime.parse(page.upperTime(), TIME);
+        LocalDateTime previous = LocalDateTime.parse((String) cursor.get("after_time"), TIME);
+        long previousId = ((Number) cursor.get("cursor_id")).longValue();
+        if (upper.isBefore(previous)) throw new IllegalStateException("Knowledge scan clock moved backwards");
+        var seen = new HashSet<Long>();
+        for (var source : page.records()) {
+            if (source == null || source.id() == null || source.id() <= 0 || !seen.add(source.id()) || source.updatedAt() == null) {
+                throw new IllegalStateException("Invalid knowledge scan source");
+            }
+            LocalDateTime time = LocalDateTime.parse(source.updatedAt(), TIME);
+            if (time.isAfter(upper) || time.isBefore(previous) || time.equals(previous) && source.id() <= previousId) {
+                throw new IllegalStateException("Knowledge scan cursor out of order");
+            }
+            previous = time;
+            previousId = source.id();
         }
     }
 
@@ -98,6 +124,11 @@ public class KnowledgeScanService {
                 var result = "transcript".equals(kind) ? assistant.snapshots(ids)
                         : "track".equals(kind) ? assistant.trackSnapshots(ids) : albums.knowledgeSnapshots(ids);
                 if (result == null || !Integer.valueOf(200).equals(result.getCode()) || result.getData() == null) throw new IllegalStateException("Album reconciliation source unavailable");
+                var expected = new HashSet<>(ids);
+                if (result.getData().size() != ids.size() || result.getData().stream().anyMatch(source ->
+                        source == null || !expected.remove(source.id()))) {
+                    throw new IllegalStateException("Incomplete knowledge reconciliation batch");
+                }
                 for (var source : result.getData()) {
                     renewReconcileLease(cursorKind, token);
                     if ("transcript".equals(kind)) knowledge.stageTranscriptSnapshot(source);

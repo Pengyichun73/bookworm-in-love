@@ -15,12 +15,15 @@ public class KnowledgeOperations {
     private int limit(int size) { return Math.max(1, Math.min(100, size)); }
     private long offset(int page, int size) { if (page < 1 || page > 100000) throw new GuiguException(400, "分页参数无效"); return (long) (page - 1) * size; }
 
-    public List<Map<String, Object>> sources(String kind, int page, int size) {
+    public List<Map<String, Object>> sources(String kind, Long sourceId, int page, int size) {
         size = limit(size);
         if (kind != null && !List.of("faq", "album", "track", "transcript").contains(kind)) throw new GuiguException(400, "来源类型无效");
+        if (sourceId != null && (sourceId <= 0 || kind == null)) throw new GuiguException(400, "请同时指定来源类型和有效来源 ID");
         return jdbc.queryForList("SELECT s.source_kind,s.source_id,r.title,s.desired_revision,s.active_revision,s.withdrawn,s.source_time,s.synced_at,r.state,r.last_error "
                 + "FROM ai_kb_source_state s LEFT JOIN ai_kb_revision r ON r.id=s.desired_revision LEFT JOIN ai_kb_document d ON s.source_kind='faq' AND d.id=s.source_id "
-                + "WHERE (s.source_kind<>'faq' OR d.owner_user_id IS NULL AND d.id IS NOT NULL) AND (? IS NULL OR s.source_kind=?) ORDER BY s.source_time DESC,s.source_kind,s.source_id LIMIT ? OFFSET ?", kind, kind, size, offset(page, size));
+                + "WHERE (s.source_kind<>'faq' OR d.owner_user_id IS NULL AND d.id IS NOT NULL) AND (? IS NULL OR s.source_kind=?)"
+                + " AND (? IS NULL OR s.source_id=?) ORDER BY s.source_time DESC,s.source_kind,s.source_id LIMIT ? OFFSET ?",
+                kind, kind, sourceId, sourceId, size, offset(page, size));
     }
 
     public List<Map<String, Object>> revisions(int page, int size) {

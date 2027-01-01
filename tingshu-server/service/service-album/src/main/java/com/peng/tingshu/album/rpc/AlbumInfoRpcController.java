@@ -40,8 +40,9 @@ public class AlbumInfoRpcController {
 
     @GetMapping("/songs")
     public Result<List<com.peng.tingshu.vo.album.PublicSongMatch>> songs(
-            @RequestParam String mode, @RequestParam String term, @RequestParam long trackId) {
-        return Result.ok(songLookup.find(mode, term, trackId));
+            @RequestParam String mode, @RequestParam String term, @RequestParam long trackId,
+            @RequestParam(required = false) String albumTitle) {
+        return Result.ok(songLookup.find(mode, term, trackId, albumTitle));
     }
     @Autowired
     private com.peng.tingshu.album.service.PublicCoverService publicCovers;

@@ -13,6 +13,7 @@ import com.peng.tingshu.vo.album.KnowledgeSourcePage;
 import com.peng.tingshu.vo.album.KnowledgeSourceSnapshot;
 import com.peng.tingshu.vo.album.TranscriptCue;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -115,6 +116,10 @@ public class TranscriptService {
     }
 
     public KnowledgeSourceSnapshot knowledge(long trackId) {
+        return knowledge(trackId, repository.clock());
+    }
+
+    private KnowledgeSourceSnapshot knowledge(long trackId, String updatedAt) {
         TrackInfo track = tracks.selectById(trackId);
         var row = repository.published(trackId);
         var album = track == null ? null : albums.selectById(track.getAlbumId());
@@ -134,23 +139,24 @@ public class TranscriptService {
                 content.append('[').append(cue.startMs()).append("ms–").append(cue.endMs()).append("ms] ").append(cue.text()).append('\n');
             }
         }
-        return new KnowledgeSourceSnapshot(trackId, title, content.toString(), repository.clock(), eligible);
+        return new KnowledgeSourceSnapshot(trackId, title, content.toString(), updatedAt, eligible);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<KnowledgeSourceSnapshot> snapshots(List<Long> ids) {
         if (ids == null || ids.isEmpty() || ids.size() > 100 || ids.stream().anyMatch(id -> id == null || id <= 0)) throw new GuiguException(400, "字幕编号无效");
-        return ids.stream().map(this::knowledge).toList();
+        String observedAt = repository.clock();
+        return ids.stream().map(id -> knowledge(id, observedAt)).toList();
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public KnowledgeSourcePage changes(String afterTime, long afterId, String upperTime, int limit) {
         LocalDateTime.parse(afterTime, TIME);
         String upper = upperTime == null ? repository.clock() : upperTime;
         LocalDateTime.parse(upper, TIME);
         if (afterId < 0 || limit < 1 || limit > 100) throw new GuiguException(400, "字幕扫描范围无效");
-        return new KnowledgeSourcePage(upper, repository.changed(afterTime, afterId, upper, limit).stream().map(id -> {
-            var source = knowledge(id);
-            return new KnowledgeSourceSnapshot(id, source.title(), source.content(), repository.changedAt(id), source.eligible());
-        }).toList());
+        return new KnowledgeSourcePage(upper, repository.changed(afterTime, afterId, upper, limit).stream()
+                .map(change -> knowledge(change.trackId(), change.updatedAt())).toList());
     }
 
     private void requirePublishedTrack(TrackInfo track) {

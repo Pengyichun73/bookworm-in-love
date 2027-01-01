@@ -1,5 +1,6 @@
 package com.peng.tingshu.ai.service;
 
+import com.peng.tingshu.vo.album.KnowledgeSourceSnapshot;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -20,6 +21,26 @@ public final class KnowledgeText {
     public static String fingerprint(String title, String content, boolean eligible) {
         String body = content == null ? "" : content;
         return hash(title.length() + ":" + title + body.length() + ":" + body + ":" + eligible);
+    }
+
+    record IndexedContent(String body, String hash, String legacyHash) {
+        boolean matches(Object stored) {
+            return hash.equals(stored) || legacyHash != null && legacyHash.equals(stored);
+        }
+    }
+
+    static IndexedContent indexedContent(String kind, KnowledgeSourceSnapshot source) {
+        String body = source.content() == null ? "" : source.content();
+        String legacy = null;
+        // 仅移除声音服务追加且与元数据完全相符的末行。旧向量仍须逐字匹配当前快照。
+        if ("track".equals(kind) && source.eligible() && source.updatedAt() != null) {
+            String suffix = "\n更新时间=" + source.updatedAt();
+            if (body.endsWith(suffix)) {
+                legacy = fingerprint(source.title(), body, true);
+                body = body.substring(0, body.length() - suffix.length());
+            }
+        }
+        return new IndexedContent(body, fingerprint(source.title(), body, source.eligible()), legacy);
     }
 
     public static String contentGroupKey(String title, String content) {

@@ -77,9 +77,10 @@ public class AiChatService {
     private ChatResponse answer(ChatRequest request, Long userId, String ip, AnswerCoverLookup lookup) {
         long start = System.currentTimeMillis();
         ChatResponse response = new ChatResponse();
-        response.setTraceId(TraceContext.ensureId());
+        String traceId = TraceContext.ensureId();
+        response.setTraceId(traceId);
 
-        String question = request.getQuestion() == null ? "" : request.getQuestion().trim();
+        String question = AiRequestContext.normalizeQuestion(request == null ? null : request.getQuestion());
         if (question.isEmpty()) {
             response.setAnswer("请先告诉我你想咨询的问题。");
             return response;
@@ -99,6 +100,9 @@ public class AiChatService {
             return response;
         }
         request.setSessionId(chatSessionService.ensureSessionId(request.getSessionId()));
+        AiRequestContext context = AiRequestContext.from(request, userId, ip, traceId);
+        request.setQuestion(context.question());
+        AiExecution.current().setRequestContext(context);
         AiExecution.current().acceptQuestion();
         ChatSessionService.SessionState session = chatSessionService.load(userId, request.getSessionId());
         List<String> parts = QuestionScope.parts(question);
@@ -200,6 +204,7 @@ public class AiChatService {
             taste.setLatencyMs(System.currentTimeMillis() - start);
             return taste;
         }
+        // 拆分、追问和按曲名定位后，路由与执行必须使用同一个已解析对象。
         var decision = intentRouter.decide(request, !deterministicOnly);
         flow.select(decision);
         if (decision.clarification()) {
@@ -229,10 +234,11 @@ public class AiChatService {
         String wanted = requestedTrack == null || requestedTrack <= 0 ? null : "/track/" + requestedTrack;
         var matched = identified.getBusinessEvidence().stream()
                 .filter(item -> item != null && item.path() != null && item.path().matches("/track/[1-9][0-9]*"))
-                .filter(item -> sameSong(reference.title(), item.title()))
+                .filter(item -> SongQuestionService.sameTitle(reference.title(), item.title()))
                 .map(com.peng.tingshu.vo.album.CatalogEvidence::path).distinct().toList();
         String selected = wanted != null && matched.contains(wanted) ? wanted : null;
-        if (selected == null && sameRequestedSong(requestedTrack, reference.title())) selected = wanted;
+        if (selected == null && "clarification".equals(identified.getQueryStatus())
+                && sameRequestedSong(requestedTrack, reference.title())) selected = wanted;
         if (selected == null && matched.size() == 1 && "ok".equals(identified.getQueryStatus())) selected = matched.getFirst();
         if (selected == null) return "ok".equals(identified.getQueryStatus())
                 ? clarification("找到多个公开声音版本，请先选择一个版本，再讨论其内容。") : identified;
@@ -254,34 +260,12 @@ public class AiChatService {
     }
 
 
-    private static boolean sameSong(String requested, String actual) {
-        if (requested == null || actual == null) return false;
-        String requestedTitle = normalizeSongTitle(requested);
-        int creditSeparator = actual.indexOf(" — ");
-        if (creditSeparator < 0) creditSeparator = actual.indexOf(" – ");
-        if (creditSeparator < 0) creditSeparator = actual.indexOf('—');
-        String actualStem = creditSeparator > 0 ? actual.substring(0, creditSeparator).strip() : actual.strip();
-        String actualTitle = normalizeSongTitle(actualStem);
-        if (requestedTitle.equalsIgnoreCase(actualTitle)) return true;
-        return requestedTitle.equalsIgnoreCase(normalizeSongTitle(stripVersionSuffix(actualStem)));
-    }
-
-    private static String normalizeSongTitle(String value) {
-        return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC)
-                .replaceAll("\\s+", "").strip();
-    }
-
-    private static String stripVersionSuffix(String value) {
-        return value.replaceFirst("\\s*[（(](?:live|现场|试听|片段|版本|重制|remix|伴奏|instrumental)[^）)]*[）)]$", "")
-                .strip();
-    }
-
     private boolean sameRequestedSong(Long trackId, String title) {
         if (trackId == null || trackId <= 0 || songQuestions == null) return false;
         ChatResponse current = songQuestions.answer("当前声音的演唱者是谁", trackId);
         String path = "/track/" + trackId;
         return current != null && "ok".equals(current.getQueryStatus()) && current.getBusinessEvidence().stream()
-                .anyMatch(item -> item != null && path.equals(item.path()) && sameSong(title, item.title()));
+                .anyMatch(item -> item != null && path.equals(item.path()) && SongQuestionService.sameTitle(title, item.title()));
     }
 
     private ChatResponse executeDecision(ChatRequest original, ChatSessionService.SessionState session,
@@ -512,7 +496,7 @@ public class AiChatService {
                 log.warn("知识回答安全回退 failureType={} providerCallsRemaining={}", failure.getClass().getSimpleName(),
                         execution == null ? -1 : execution.remainingProviderCalls());
                 validate.run();
-                response.setQueryStatus("unavailable");
+                response.setQueryStatus("generation_failed");
                 answer = fallbackAnswer(knowledge.toString(), toolContext, true);
             }
         } else {
@@ -541,11 +525,12 @@ public class AiChatService {
 
     private ChatResponse songCandidates(String question, ChatResponse direct) {
         var query = SongQuestionService.parse(question);
-        if (query == null || !List.of("title", "titlePerformer").contains(query.mode()) || query.term().strip().length() < 2) return direct;
+        if (query == null || query.albumTitle() != null || !List.of("title", "titlePerformer").contains(query.mode())
+                || query.term().strip().length() < 2) return direct;
         direct.setToolsUsed(List.of("queryPublicSongs", "searchPublicSongCandidates"));
         RetrievalService.RetrievalResult retrieval;
         try {
-            retrieval = retrievalService.retrieve(query.term(), null, false);
+            retrieval = retrievalService.retrieveSongCandidates(query.term());
             retrievalService.requireCurrent(retrieval);
         } catch (RuntimeException failure) {
             QueryOutcome.checkCancellation();
@@ -554,10 +539,12 @@ public class AiChatService {
             return direct;
         }
         direct.setRetrievalMode(retrieval.getMode());
-        var candidates = retrieval.getChunks().stream().filter(chunk -> "track".equals(chunk.getCandidate().getSourceKind())
-                && chunk.getCandidate().getContent() != null
-                && SongCandidateEvidence.matches(query.term(), chunk.getCandidate().getTitle())
-                && chunk.getCandidate().getSourceId() != null && chunk.getCandidate().getSourceId() > 0).limit(4).toList();
+        if (retrieval.getOutcome().unavailable()) {
+            direct.setQueryStatus("unavailable");
+            direct.setAnswer("公开曲库没有精确命中，相关候选暂时无法核实。可以补充完整曲名或稍后重试。");
+            return direct;
+        }
+        var candidates = retrieval.getChunks().stream().limit(4).toList();
         if (candidates.isEmpty() || !retrieval.isGenerationAllowed()) return direct;
         direct.setQueryStatus("clarification");
         direct.setAnswer("字面查询没有找到完全对应的记录，以下是按公开曲目资料检索到的相关候选。请先确认具体作品与署名；相似度不能证明译名、歌词出处或曲目总数相同。");

@@ -46,13 +46,15 @@ public class TranscriptRepository {
         jdbc.update("UPDATE track_transcript_revision SET status=?,reviewer_id=?,review_reason=? WHERE id=?", decision, reviewer, reason, id);
     }
 
-    public List<Long> changed(String afterTime, long afterId, String upper, int limit) {
-        return jdbc.queryForList("SELECT track_id FROM track_transcript_publication WHERE (update_time>? OR (update_time=? AND track_id>?)) AND update_time<=? ORDER BY update_time,track_id LIMIT ?", Long.class, afterTime, afterTime, afterId, upper, limit);
+    public record Change(long trackId, String updatedAt) {}
+
+    public List<Change> changed(String afterTime, long afterId, String upper, int limit) {
+        return jdbc.query("SELECT track_id,DATE_FORMAT(update_time,'%Y-%m-%d %H:%i:%s.%f') AS changed"
+                        + " FROM track_transcript_publication WHERE (update_time>? OR (update_time=? AND track_id>?))"
+                        + " AND update_time<=? ORDER BY update_time,track_id LIMIT ?",
+                (row, index) -> new Change(row.getLong("track_id"), row.getString("changed")), afterTime, afterTime, afterId, upper, limit);
     }
 
     public String clock() { return jdbc.queryForObject("SELECT DATE_FORMAT(TIMESTAMPADD(SECOND,-5,CURRENT_TIMESTAMP(6)),'%Y-%m-%d %H:%i:%s.%f')", String.class); }
 
-    public String changedAt(long trackId) {
-        return jdbc.queryForObject("SELECT DATE_FORMAT(update_time,'%Y-%m-%d %H:%i:%s.%f') FROM track_transcript_publication WHERE track_id=?", String.class, trackId);
-    }
 }

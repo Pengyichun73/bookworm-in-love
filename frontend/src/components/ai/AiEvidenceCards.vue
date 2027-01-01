@@ -15,8 +15,11 @@ const cards = computed(() => {
     seen.add(destination);
     return true;
   });
-  const extra = (props.mediaCards || []).filter(card => safeContentPath(card.path) && !seen.has(card.path))
-    .map(card => ({ path: card.path, title: card.title, source: card.kind }));
+  const extra = (props.mediaCards || []).filter(card => {
+    if (!safeContentPath(card.path) || seen.has(card.path)) return false;
+    seen.add(card.path);
+    return true;
+  }).map(card => ({ path: card.path, title: card.title, source: card.kind, text: '' }));
   return [...entries, ...extra];
 });
 const sources: Record<string, string> = { catalog: '公开专辑资料', creator: '公开创作者资料', ranking: '排行榜接口', listening: '收听上下文', album: '专辑', track: '声音' };
@@ -24,15 +27,18 @@ const sources: Record<string, string> = { catalog: '公开专辑资料', creator
 
 <template>
   <section v-if="cards.length || evidence.length" class="evidence" :aria-label="clarification ? '待确认的公开资料候选' : '公开资料'">
-    <p v-if="clarification" class="clarification">请选择对应作品或创作者，进入页面后继续提问。打开页面不会自动播放或购买。</p>
+    <p v-if="clarification && cards.length" class="clarification">请核对候选的名称和来源，打开对应页面后继续提问。打开页面不会自动播放或购买。</p>
     <ul v-if="cards.length" class="evidence-cards">
-      <li v-for="item in cards" :key="item.path">
+      <li v-for="(item, index) in cards" :key="item.path">
         <RouterLink class="evidence-card" :to="item.path">
           <AiMediaArtwork v-if="artwork.has(item.path)" :card="artwork.get(item.path)!" />
           <span v-else class="evidence-icon"><AppIcon :name="item.path.startsWith('/creator/') ? 'User' : item.path.startsWith('/track/') ? 'AudioLines' : 'BookOpen'" :size="18" /></span>
-          <span class="ai-media-body"><strong :title="item.title">{{ item.title }}</strong>
+          <span class="ai-media-body">
+            <small v-if="clarification" class="candidate-index">候选 {{ index + 1 }}</small>
+            <strong :title="item.title">{{ item.title }}</strong>
+            <small v-if="item.path.startsWith('/track/') && item.source === 'catalog' && item.text" :title="item.text">{{ item.text }}</small>
             <small v-if="artwork.get(item.path)?.creator || artwork.get(item.path)?.meta">{{ [artwork.get(item.path)?.creator, artwork.get(item.path)?.meta].filter(Boolean).join(' · ') }}</small>
-            <small v-else>{{ sources[item.source] }}</small>
+            <small v-else>{{ item.source === 'catalog' && item.path.startsWith('/track/') ? '公开声音资料' : sources[item.source] }}</small>
           </span><AppIcon name="ArrowUpRight" :size="15" />
         </RouterLink>
       </li>
@@ -51,6 +57,7 @@ const sources: Record<string, string> = { catalog: '公开专辑资料', creator
 .ai-media-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
 .ai-media-body strong{font-size:13.5px;font-weight:600;color:#fff;line-height:1.5}
 .ai-media-body small{font-size:12px;color:#b3b3b3;font-variant-numeric:tabular-nums}
+.ai-media-body .candidate-index{color:var(--primary);font-size:11px;font-weight:650}
 .ai-media-body strong,.ai-media-body small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .evidence-card>svg{flex-shrink:0;color:var(--muted)}
 details{margin-top:9px;font-size:12px;color:var(--muted)}summary{cursor:pointer;overflow-wrap:anywhere}details p{line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0 0}

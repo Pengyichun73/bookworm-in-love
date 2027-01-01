@@ -72,6 +72,15 @@ public class RetrievalService {
 
     public RetrievalResult retrieve(String question, Long trackId, boolean allowHyde,
                                     Function<List<SiliconFlowClient.ScoredChunk>, String> promptRenderer) {
+        return retrieve(question, trackId, allowHyde, promptRenderer, false);
+    }
+
+    RetrievalResult retrieveSongCandidates(String term) {
+        return retrieve(term, null, false, RetrievalService::renderKnowledge, true);
+    }
+
+    private RetrievalResult retrieve(String question, Long trackId, boolean allowHyde,
+                                     Function<List<SiliconFlowClient.ScoredChunk>, String> promptRenderer, boolean songsOnly) {
         AiProperties.Retrieval config = properties.getRetrieval();
         int limit = Math.min(100, Math.max(1, config.getCandidateK()));
         Map<String, QueryOutcome> stages = new LinkedHashMap<>();
@@ -86,6 +95,12 @@ public class RetrievalService {
         List<SiliconFlowClient.ChunkCandidate> vectors = vectorResult.value();
         List<SiliconFlowClient.ChunkCandidate> bm25 = bm25Result.value();
         List<SiliconFlowClient.ChunkCandidate> keywords = keywordResult.value();
+        // 在融合截断和重排前收窄候选，避免 FAQ、专辑和字幕占用曲目名额。
+        if (songsOnly) {
+            vectors = SongCandidateEvidence.tracks(question, vectors);
+            bm25 = SongCandidateEvidence.tracks(question, bm25);
+            keywords = SongCandidateEvidence.tracks(question, keywords);
+        }
         int matchedBranches = (vectors.isEmpty() ? 0 : 1) + (bm25.isEmpty() ? 0 : 1) + (keywords.isEmpty() ? 0 : 1);
         String mode = matchedBranches > 1 ? "hybrid" : !vectors.isEmpty() ? "vector" : !bm25.isEmpty() ? "bm25" : "keyword";
         List<RankedBranch> branches = new ArrayList<>();
@@ -160,6 +175,10 @@ public class RetrievalService {
             log.warn("知识引用校验不可用，本次不返回知识片段");
             available = List.of();
         }
+        if (songsOnly) {
+            var seenTracks = new HashSet<Long>();
+            available = available.stream().filter(item -> seenTracks.add(item.getCandidate().getSourceId())).toList();
+        }
         List<SiliconFlowClient.ScoredChunk> top;
         if (ranking.reranked()) {
             available = available.stream().filter(item -> item.getScore() >= config.getMinScore()).toList();
@@ -176,7 +195,7 @@ public class RetrievalService {
         log.info("知识候选选择 fused={}, verified={}, selectionPool={}, selected={}, diversityEnabled={}",
                 fused.size(), available.size(), diversityPool.size(), top.size(), knowledgeConfig.getDiversity().isEnabled());
         var windowSettings = knowledgeConfig.getWindowExpansion();
-        if (windowSettings.isEnabled() && !top.isEmpty()) {
+        if (!songsOnly && windowSettings.isEnabled() && !top.isEmpty()) {
             if (!chunker.tokenizerAvailable()) {
                 stages.put("context-window", QueryOutcome.CONFIGURATION_MISSING);
             } else {
@@ -215,7 +234,7 @@ public class RetrievalService {
         }
         QueryOutcome outcome = outcome(top, ranking, stages);
         log.info("知识检索完成 outcome={}, stages={}", outcome, stages);
-        return new RetrievalResult(top, mode, hydeUsed, ranking.reranked() && !top.isEmpty(), outcome, stages);
+        return new RetrievalResult(top, mode, hydeUsed, ranking.reranked() && !top.isEmpty(), outcome, stages, traceCandidates(top, ranking.reranked(), contentGroups));
     }
 
     private QueryResult<List<SiliconFlowClient.ChunkCandidate>> vectorRecall(String question, int limit, Long trackId) {
@@ -537,6 +556,7 @@ public class RetrievalService {
     @Getter
     public static class RetrievalResult {
         private final List<SiliconFlowClient.ScoredChunk> chunks;
+        private final List<CandidateTrace> candidates;
         private final String mode;
         private final boolean hydeUsed;
         private final boolean generationAllowed;
@@ -545,13 +565,35 @@ public class RetrievalService {
 
         public RetrievalResult(List<SiliconFlowClient.ScoredChunk> chunks, String mode, boolean hydeUsed, boolean generationAllowed,
                                QueryOutcome outcome, Map<String, QueryOutcome> stages) {
+            this(chunks, mode, hydeUsed, generationAllowed, outcome, stages, List.of());
+        }
+
+        public RetrievalResult(List<SiliconFlowClient.ScoredChunk> chunks, String mode, boolean hydeUsed, boolean generationAllowed,
+                               QueryOutcome outcome, Map<String, QueryOutcome> stages, List<CandidateTrace> candidates) {
             this.chunks = chunks;
             this.mode = mode;
             this.hydeUsed = hydeUsed;
             this.generationAllowed = generationAllowed;
             this.outcome = outcome;
             this.stages = Map.copyOf(stages);
+            this.candidates = List.copyOf(candidates);
         }
+    }
+
+    public record CandidateTrace(Long candidateId, String sourceKind, Long sourceId, Long revisionId,
+                                 Integer rankByRerank, Double rrfScore, String qualification) { }
+
+    private List<CandidateTrace> traceCandidates(List<SiliconFlowClient.ScoredChunk> chunks, boolean reranked,
+                                                 Map<Long, String> contentGroups) {
+        List<CandidateTrace> traces = new ArrayList<>();
+        for (int index = 0; index < chunks.size(); index++) {
+            var scored = chunks.get(index);
+            var candidate = scored.getCandidate();
+            traces.add(new CandidateTrace(candidate.getChunkId(), candidate.getSourceKind(), candidate.getSourceId(),
+                    candidate.getRevisionId(), reranked ? index + 1 : null, scored.getScore(),
+                    contentGroups.containsKey(candidate.getChunkId()) ? "current" : "unverified"));
+        }
+        return traces;
     }
 
     private record Ranking(List<SiliconFlowClient.ScoredChunk> chunks, boolean reranked, QueryOutcome outcome) {}

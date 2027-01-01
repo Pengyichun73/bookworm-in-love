@@ -67,7 +67,7 @@
             AND track_info.is_open='1' AND track_info.status='0501'
         </if>
         GROUP BY track_info.id
-        ORDER BY track_info.order_num
+        ORDER BY track_info.order_num, track_info.id
     </select>
 </mapper>
 

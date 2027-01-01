@@ -125,7 +125,12 @@ public class AiKnowledgeApiController {
     }
 
     @GetMapping("/sources")
-    public Result<List<Map<String, Object>>> sources(@RequestParam(required = false) String kind, @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "50") int size) { return Result.ok(operations.sources(kind, page, size)); }
+    public Result<List<Map<String, Object>>> sources(@RequestParam(required = false) String kind,
+                                                     @RequestParam(required = false) Long sourceId,
+                                                     @RequestParam(defaultValue = "1") int page,
+                                                     @RequestParam(defaultValue = "50") int size) {
+        return Result.ok(operations.sources(kind, sourceId, page, size));
+    }
 
     @GetMapping("/revisions")
     public Result<List<Map<String, Object>>> revisions(@RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "50") int size) { return Result.ok(operations.revisions(page, size)); }

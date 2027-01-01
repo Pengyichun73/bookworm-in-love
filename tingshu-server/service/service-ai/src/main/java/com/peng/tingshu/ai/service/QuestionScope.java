@@ -159,6 +159,10 @@ final class QuestionScope {
         scoped.setRankingCategoryId(original.getRankingCategoryId());
         scoped.setRankingDimension(original.getRankingDimension());
         scoped.setAnalysisMode(original.getAnalysisMode());
+        scoped.setPagePath(original.getPagePath());
+        scoped.setPageTitle(original.getPageTitle());
+        scoped.setPlaybackPositionMs(original.getPlaybackPositionMs());
+        scoped.setSourceVersion(original.getSourceVersion());
         scoped.setSpoilerUntilMs(original.getSpoilerUntilMs());
         return scoped;
     }

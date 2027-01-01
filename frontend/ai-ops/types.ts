@@ -3,6 +3,17 @@ export interface Document {
   version: string; status: string; updateTime: string;
 }
 export type Row = Record<string, string | number | null>;
+export const sourceKinds = ['faq', 'album', 'track', 'transcript'];
+
+export function sourceStatus(row: Row) {
+  if (Number(row.withdrawn) === 1 || row.state === 'withdrawn') return '已撤回';
+  if (row.state === 'dead') return '构建失败';
+  if (row.state === 'working') return '构建中';
+  if (row.state === 'pending') return '已暂存，等待构建';
+  if (row.withdrawn != null && Number(row.withdrawn) === 0 && row.state === 'active'
+    && validId(row.desired_revision) && row.desired_revision === row.active_revision) return '当前版本已生效';
+  return '版本待核对';
+}
 export interface Metrics {
   queue?: Row[]; cleanup?: Row[]; lag?: Row[]; recentFailures?: Row[];
   daily?: Row[]; answers?: Row[]; answerLatency?: Row[]; syncLatency?: Row[];

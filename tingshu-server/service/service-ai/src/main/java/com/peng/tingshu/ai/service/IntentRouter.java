@@ -127,6 +127,11 @@ public class IntentRouter {
                 candidates.isEmpty() && !ambiguousTitle ? "retrieval_fallback" : "unresolved_candidates", !candidates.isEmpty() || ambiguousTitle);
     }
 
+    public Decision decide(AiRequestContext context, boolean allowPlanning) {
+        if (context == null) throw new IllegalArgumentException("AI request context is required");
+        return decide(context.toRequest(), allowPlanning);
+    }
+
     private Decision planned(ChatRequest request, Set<QuestionIntent> candidates) {
         String question = request.getQuestion();
         Set<String> allowedTools = planningTools(request, candidates);

@@ -17,7 +17,7 @@ public class PublicSongLookup {
             """;
     private static final String TRACK_NAME = "COALESCE(NULLIF(t.track_name,''),TRIM(SUBSTRING_INDEX(t.track_title,' — ',1)))";
     private static final String LEGACY_CREDIT = "CASE WHEN LOCATE(' — ',t.track_title)>0 THEN TRIM(SUBSTRING_INDEX(t.track_title,' — ',-1)) END";
-    private static final String CREDIT = "COALESCE((SELECT GROUP_CONCAT(DISTINCT tp.performer_name ORDER BY tp.sort_no,tp.id SEPARATOR ' / ')"
+    static final String CREDIT = "COALESCE((SELECT GROUP_CONCAT(DISTINCT tp.performer_name ORDER BY tp.sort_no,tp.id SEPARATOR ' / ')"
             + " FROM track_performer tp WHERE tp.track_id=t.id AND tp.is_deleted=0)," + LEGACY_CREDIT + ")";
     private static final String LYRIC_JOIN = """
             JOIN track_transcript_publication p ON p.track_id=t.id
@@ -33,7 +33,13 @@ public class PublicSongLookup {
     public PublicSongLookup(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     public List<PublicSongMatch> find(String mode, String term, long trackId) {
+        return find(mode, term, trackId, null);
+    }
+
+    public List<PublicSongMatch> find(String mode, String term, long trackId, String albumTitle) {
         if (term == null || term.length() > 200 || (term.isBlank() && !"performer".equals(mode))) return List.of();
+        boolean scoped = "albumTitle".equals(mode);
+        if (scoped && (albumTitle == null || albumTitle.isBlank() || albumTitle.length() > 80)) return List.of();
         String filter;
         Object value = term;
         boolean lyric = "lyric".equals(mode);
@@ -47,7 +53,7 @@ public class PublicSongLookup {
                     + "EXISTS(SELECT 1 FROM track_performer tp WHERE tp.track_id=t.id AND tp.is_deleted=0 AND tp.performer_normalized=LOWER(REPLACE(?,' ','')))"
                     + " OR (NOT EXISTS(SELECT 1 FROM track_performer tp WHERE tp.track_id=t.id AND tp.is_deleted=0)"
                     + " AND LOCATE(CONCAT('/',REPLACE(?,' ',''),'/'),CONCAT('/',REPLACE(" + LEGACY_CREDIT + ",' ',''),'/'))>0))";
-            case "title" -> filter = " AND (REPLACE(" + TRACK_NAME + ",' ','')=REPLACE(?,' ','')"
+            case "title", "albumTitle" -> filter = " AND (REPLACE(" + TRACK_NAME + ",' ','')=REPLACE(?,' ','')"
                     + " OR REPLACE(SUBSTRING_INDEX(t.track_title,' — ',1),' ','')=REPLACE(?,' ','')"
                     + " OR REPLACE(t.track_title,' ','')=REPLACE(?,' ',''))";
             case "lyric" -> {
@@ -58,20 +64,31 @@ public class PublicSongLookup {
             }
             default -> { return List.of(); }
         }
+        String albumFilter = scoped ? " AND a.album_title=?" : "";
         String timing = lyric ? "r.id revision_id,cue.start_ms,cue.end_ms" : "NULL revision_id,NULL start_ms,NULL end_ms";
-        String matches = "SELECT t.id,t.album_id,t.track_title," + CREDIT + " performer," + timing
-                + ",ROW_NUMBER() OVER(PARTITION BY t.track_title ORDER BY t.id" + (lyric ? ",cue.start_ms" : "") + ") occurrence "
-                + PUBLIC + (lyric ? LYRIC_JOIN : "") + VISIBLE + filter;
-        String sql = "SELECT m.*,COUNT(*) OVER() total FROM (" + matches + ") m WHERE occurrence=1 ORDER BY id LIMIT 8";
-        Object[] parameters = "title".equals(mode) ? new Object[]{value,value,value}
-                : "count".equals(mode) ? new Object[]{value,value} : new Object[]{value};
+        String columns = "SELECT t.id,t.album_id,t.track_title," + TRACK_NAME + " song_name," + CREDIT + " performer,";
+        String matches = columns + timing + (lyric
+                ? ",ROW_NUMBER() OVER(PARTITION BY t.id ORDER BY cue.start_ms,cue.end_ms) occurrence " : " ")
+                + PUBLIC + (lyric ? LYRIC_JOIN : "") + VISIBLE + filter + albumFilter;
+        // 只有统计按同名同署名合并。查询版本时保留每个声音，字幕只合并同一声音的重复命中。
+        boolean count = "count".equals(mode);
+        if (count) matches = "SELECT s.*,ROW_NUMBER() OVER(PARTITION BY song_name,performer ORDER BY id) occurrence FROM ("
+                + matches + ") s";
+        boolean title = scoped || "title".equals(mode);
+        String sql = "SELECT m.*,COUNT(*) OVER() total FROM (" + matches + ") m"
+                + (lyric || count ? " WHERE occurrence=1" : "")
+                + (title ? " ORDER BY (track_title=?) DESC,CHAR_LENGTH(song_name),track_title,id" : " ORDER BY id") + " LIMIT 8";
+        Object[] parameters = scoped ? new Object[]{value,value,value,albumTitle,value}
+                : title ? new Object[]{value,value,value,value}
+                : count ? new Object[]{value,value} : new Object[]{value};
         List<PublicSongMatch> exact = query(sql, parameters);
-        if (!exact.isEmpty() || !"title".equals(mode) || term.strip().length() < 2) return exact;
+        if (!exact.isEmpty() || !title || term.strip().length() < 2) return exact;
         String escaped = term.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_");
-        String candidates = "SELECT t.id,t.album_id,t.track_title," + CREDIT + " performer,NULL revision_id,NULL start_ms,NULL end_ms,"
-                + "ROW_NUMBER() OVER(PARTITION BY t.track_title ORDER BY t.id) occurrence " + PUBLIC + VISIBLE
-                + " AND t.track_title NOT LIKE '演示片段 %' AND " + TRACK_NAME + " LIKE ? ESCAPE '!'";
-        return query("SELECT m.*,COUNT(*) OVER() total FROM (" + candidates + ") m WHERE occurrence=1 ORDER BY id LIMIT 8", new Object[]{"%" + escaped + "%"});
+        String candidates = columns + timing + ",COUNT(*) OVER() total " + PUBLIC + VISIBLE
+                + " AND t.track_title NOT LIKE '演示片段 %' AND " + TRACK_NAME + " LIKE ? ESCAPE '!'" + albumFilter
+                + " ORDER BY LOCATE(?,song_name),CHAR_LENGTH(song_name),t.track_title,t.id LIMIT 8";
+        return query(candidates, scoped ? new Object[]{"%" + escaped + "%", albumTitle, term.strip()}
+                : new Object[]{"%" + escaped + "%", term.strip()});
     }
 
     private List<PublicSongMatch> query(String sql, Object[] parameters) {

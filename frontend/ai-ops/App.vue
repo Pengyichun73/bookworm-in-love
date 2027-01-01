@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import DataTable from './DataTable.vue';
 import LiveRecords from './LiveRecords.vue';
 import EvaluationPanel from './EvaluationPanel.vue';
-import { internalRequest, readSnapshot, validId, type Document, type Metrics, type Snapshot } from './types';
+import { internalRequest, readSnapshot, sourceKinds, sourceStatus, validId, type Document, type Metrics, type Row, type Snapshot } from './types';
 
 declare const __AI_OPS_WRITES__: boolean;
 const writable = __AI_OPS_WRITES__;
@@ -26,6 +26,9 @@ const pendingAction = ref<{ label: string; path: string; method: string; body?: 
 const editor = ref<{ id: number | null; title: string; category: string; content: string; status: string } | null>(null);
 const refreshKind = ref('faq');
 const sourceId = ref('');
+const sourceReading = ref(false);
+const sourceReport = ref('');
+let readVersion = 0;
 const filteredDocuments = computed(() => documents.value?.filter(item => `${item.title} ${item.category || ''} ${item.id}`.toLowerCase().includes(filter.value.toLowerCase())) || []);
 const sources = computed(() => (snapshot.value?.sources || []).filter(row => (!kind.value || row.source_kind === kind.value) && `${row.title || ''} ${row.source_id}`.includes(filter.value)));
 const feedback = computed(() => snapshot.value?.feedback || []);
@@ -79,8 +82,32 @@ function prepareSave() {
 
 function prepareRefresh() {
   const id = Number(sourceId.value);
-  if (!validId(id) || !['faq', 'album', 'transcript'].includes(refreshKind.value)) { error.value = '请输入有效来源类型和正整数 ID'; return; }
+  if (!validId(id) || !sourceKinds.includes(refreshKind.value)) { error.value = '请输入有效来源类型和正整数 ID'; return; }
   prepare(`回源暂存 ${refreshKind.value} ${id}`, `/api/ai/kb/sources/${refreshKind.value}/${id}/refresh`, 'POST');
+}
+
+async function readSource(type: string, id: number) {
+  const version = ++readVersion;
+  sourceReport.value = '';
+  if (!validId(id) || !sourceKinds.includes(type)) {
+    sourceReading.value = false;
+    sourceReport.value = '请输入有效来源类型和正整数 ID。';
+    return;
+  }
+  sourceReading.value = true;
+  const label = `${type} #${id}`;
+  try {
+    const rows = await internalRequest<Row[]>(`/api/ai/kb/sources?kind=${type}&sourceId=${id}&page=1&size=1`);
+    if (version !== readVersion) return;
+    const row = rows.find(item => item.source_kind === type && Number(item.source_id) === id);
+    sourceReport.value = row
+      ? `${label} · ${sourceStatus(row)} · 期望版本 ${row.desired_revision ?? '—'} · 有效版本 ${row.active_revision ?? '—'} · 读取于 ${new Date().toLocaleTimeString('zh-CN')}`
+      : `${label} 暂未读到对应的公开来源记录。`;
+  } catch {
+    if (version === readVersion) sourceReport.value = `${label} 状态读取失败，请重新查询状态。此次读取不会重发写操作。`;
+  } finally {
+    if (version === readVersion) sourceReading.value = false;
+  }
 }
 
 function prepareRetry(id: unknown) {
@@ -91,11 +118,25 @@ function prepareRetry(id: unknown) {
 async function execute() {
   const action = pendingAction.value;
   if (!action || !writable || busy.value || uncertain.value || !acknowledged.value || confirmation.value !== '确认') return;
+  readVersion++;
+  sourceReading.value = false;
+  sourceReport.value = '';
   busy.value = true; error.value = ''; pendingAction.value = null;
   try {
-    await internalRequest(action.path, action.method, action.body);
-    editor.value = null;
-    notice.value = `${action.label}：接口已返回成功。暂存或重试不代表索引已完成；重试接口也可能因当前状态不适用而未变更记录，请刷新并核对。`;
+    const saved = await internalRequest<unknown>(action.path, action.method, action.body);
+    notice.value = `${action.label}已受理，请以回读的记录为准。`;
+    const refreshTarget = action.path.match(/^\/api\/ai\/kb\/sources\/([a-z]+)\/(\d+)\/refresh$/);
+    const documentTarget = action.path.match(/^\/api\/ai\/kb\/documents(?:\/(\d+))?$/);
+    if (documentTarget) editor.value = null;
+    if (refreshTarget || documentTarget) {
+      const createdId = saved && typeof saved === 'object' && 'id' in saved ? saved.id : null;
+      const id = Number(refreshTarget?.[2] ?? documentTarget?.[1] ?? createdId);
+      if (validId(id)) {
+        refreshKind.value = refreshTarget?.[1] ?? 'faq';
+        sourceId.value = String(id);
+        void readSource(refreshKind.value, id);
+      }
+    }
   } catch (failure) {
     uncertain.value = true;
     error.value = failure instanceof Error ? failure.message : '写入结果无法确认';
@@ -113,8 +154,9 @@ function releaseUncertain() {
   <main>
     <header class="masthead"><div><span class="eyebrow">BOOKWORM · LOCAL OPERATIONS</span><h1>知识运营工作台</h1><p>本机内网工具 · 不属于正式站点 · 不自动调用模型</p></div><span class="mode">{{ writable ? '已允许受控写操作' : '只读模式' }}</span></header>
     <div class="toolbar"><button :disabled="loading || busy" @click="refresh">{{ loading ? '读取中…' : '读取内网记录' }}</button><label class="file-button">导入本地只读快照<input type="file" accept="application/json,.json" @change="importSnapshot" /></label><button v-if="snapshot" class="quiet" @click="snapshot = null">清除快照</button><span>{{ refreshedAt ? `接口读取尝试：${refreshedAt}` : '尚未请求接口' }}</span></div>
-    <p class="boundary">读取接口不触发重建。来源明细、完整版本记录和负面反馈从手动导入的本地快照查看，不上传任何文件。FAQ 列表接口可能包含私有文档且未返回所有者字段，请勿将内容复制到公网或模型。</p>
+    <p class="boundary">来源、版本和反馈支持实时读取。导入的快照仅供本机对照。读取不会触发重建。FAQ 列表可能包含私有文档，请勿将内容复制到公网或模型。</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p><p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <p v-if="sourceReport || sourceReading" class="notice" role="status">{{ sourceReading ? '正在读取来源版本…' : sourceReport }}</p>
     <div v-if="uncertain" class="uncertain"><strong>上一次写操作待核对，已阻止再次写入。</strong><p>先读取 FAQ/指标，并在需要时重新导出来源快照；禁止直接重复创建。</p><button @click="releaseUncertain">我已检查记录</button></div>
     <nav aria-label="运营页面"><button v-for="item in tabs" :key="item[0]" :aria-current="tab === item[0] ? 'page' : undefined" @click="tab = item[0]; filter = ''">{{ item[1] }}</button></nav>
 
@@ -130,7 +172,31 @@ function releaseUncertain() {
       <form v-if="editor" class="editor" @submit.prevent="prepareSave"><h3>{{ editor.id === null ? '新建公共 FAQ' : `编辑 FAQ ${editor.id}` }}</h3><p class="boundary">填写实际来源依据和适用范围；禁止个人订单、余额、用户隐私和未经授权正文。active 不代表已审核或已向量化。已有文档的私人所有者/关联字段保持不变。</p><label>标题<input v-model="editor.title" maxlength="200" required /></label><label>分类<input v-model="editor.category" maxlength="50" /></label><label>正文<textarea v-model="editor.content" maxlength="100000" rows="12" required /></label><label v-if="editor.id !== null">来源状态<select v-model="editor.status"><option value="active">active</option><option value="inactive">inactive（停用）</option></select></label><div class="actions"><button type="submit" :disabled="busy || uncertain">准备保存</button><button type="button" class="quiet" @click="editor = null">关闭编辑</button></div></form>
     </section>
 
-    <section v-else-if="tab === 'sources'"><h2>来源与版本</h2><p class="muted">实时来源请在下方分页读取；可选快照只用于历史对照。</p><p v-if="snapshot" class="muted">快照生成于 {{ snapshot.generatedAt }}，最多 500 条来源。</p><div class="filters"><select v-model="kind" aria-label="来源类型"><option value="">全部来源</option><option>faq</option><option>album</option><option>transcript</option></select><input v-model="filter" aria-label="筛选快照来源" placeholder="来源 ID 或标题" /></div><DataTable v-if="snapshot" :rows="sources" :columns="sourceColumns" empty="历史快照范围内无匹配来源" /><h3>单来源回源暂存</h3><p class="muted">只请求已存在的来源，不创建业务内容。工作器已启用时可能产生 Embedding 费用。私有或无资格来源仍被排除。</p><div class="filters"><select v-model="refreshKind" aria-label="刷新来源类型"><option>faq</option><option>album</option><option>transcript</option></select><input v-model="sourceId" inputmode="numeric" placeholder="真实来源 ID" aria-label="真实来源 ID" /><button :disabled="!writable || busy || uncertain" @click="prepareRefresh">准备暂存</button></div></section>
+    <section v-else-if="tab === 'sources'">
+      <h2>来源与版本</h2>
+      <p class="muted">查询按类型和 ID 精确读取。声音资料与审核字幕共用声音 ID，分别维护版本。</p>
+      <div class="filters">
+        <select v-model="refreshKind" aria-label="目标来源类型">
+          <option v-for="type in sourceKinds" :key="type" :value="type">{{ type }}</option>
+        </select>
+        <input v-model="sourceId" inputmode="numeric" placeholder="真实来源 ID" aria-label="真实来源 ID" />
+        <button :disabled="busy || sourceReading" @click="readSource(refreshKind, Number(sourceId))">查询版本</button>
+        <button class="quiet" :disabled="!writable || busy || uncertain || sourceReading" @click="prepareRefresh">准备暂存</button>
+      </div>
+      <p class="muted">暂存只回读已有来源。启用工作器后可能产生 Embedding 费用。暂存后会自动查询一次版本，来源撤回后仍需清理旧索引。</p>
+      <template v-if="snapshot">
+        <h3>历史快照</h3>
+        <p class="muted">生成于 {{ snapshot.generatedAt }}，最多 500 条来源。</p>
+        <div class="filters">
+          <select v-model="kind" aria-label="快照来源类型">
+            <option value="">全部来源</option>
+            <option v-for="type in sourceKinds" :key="type" :value="type">{{ type }}</option>
+          </select>
+          <input v-model="filter" aria-label="筛选快照来源" placeholder="来源 ID 或标题" />
+        </div>
+        <DataTable :rows="sources" :columns="sourceColumns" empty="历史快照范围内无匹配来源" />
+      </template>
+    </section>
 
 
     <section v-else-if="tab === 'tasks'"><h2>任务与失败</h2><p class="muted">实时接口只提供最近 50 个失败记录；完整版本状态来自本地快照。状态变更可能早于当前页面。</p><h3>最近失败</h3><DataTable :rows="metrics?.recentFailures || []" :columns="taskColumns" :empty="metrics ? '接口返回的最近失败列表为空，不代表全部历史成功' : '尚未读取失败记录'" /><div v-for="row in metrics?.recentFailures || []" :key="String(row.id)" class="retry"><span>版本 {{ row.id }} · {{ row.last_error || row.state }}</span><button :disabled="!writable || busy || uncertain || row.last_error === 'document_too_large'" @click="prepareRetry(row.id)">准备重试</button></div><p class="muted">document_too_large 必须先修订来源。重试只重新排队，可能产生费用；不保证索引完成，不提供批量重试。</p><h3>版本快照</h3><DataTable :rows="snapshot?.revisions || []" :columns="taskColumns" :empty="snapshot ? '本次快照范围没有版本记录' : '尚未导入版本快照'" /></section>

@@ -59,6 +59,7 @@ public class PersonalProfileService {
                 "SELECT id,album_title AS albumTitle,cover_url AS coverUrl,include_track_count AS includeTrackCount,"
                         + "pay_type AS payType,price_type AS priceType FROM " + catalog
                         + "album_info WHERE user_id=? AND is_deleted=0 AND is_open='1' AND status='0301'"
+                        + (excludeLabeledDemo ? " AND album_title NOT LIKE '演示·%'" : "")
                         + " ORDER BY create_time DESC,id DESC LIMIT 6", userId), List.of());
         return new Overview(counts, recent, albums, unavailable);
     }

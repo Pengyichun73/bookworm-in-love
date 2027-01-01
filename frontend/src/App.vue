@@ -10,6 +10,7 @@ import AiSupportDrawer from './components/AiSupportDrawer.vue';
 import CommandPalette from './components/CommandPalette.vue';
 import PlaylistPicker from './components/PlaylistPicker.vue';
 import AlbumPreviewReelModal from './components/AlbumPreviewReelModal.vue';
+import StudyFocusDrawer from './components/StudyFocusDrawer.vue';
 import { useImmersiveNowPlaying } from './composables/useImmersiveNowPlaying';
 import { usePlaybackVisual } from './composables/usePlaybackVisual';
 import { useCommandsStore } from './stores/commands';
@@ -238,6 +239,7 @@ async function copyNoticeTrace() {
 
   <main id="main-content" ref="mainContent" class="main-content" :style="mainOverlayStyle" tabindex="-1"><RouterView v-slot="{ Component }"><Transition name="page"><div :key="viewKey" class="route-surface"><component :is="Component" /></div></Transition></RouterView></main>
   <PlayerBar />
+  <StudyFocusDrawer />
   <AiSupportDrawer />
   <CommandPalette />
   <PlaylistPicker />
@@ -245,10 +247,11 @@ async function copyNoticeTrace() {
   <ImmersiveNowPlaying v-if="immersiveLoaded" :open="immersiveNowPlaying.state.open" :artist-avatar-url="immersiveNowPlaying.state.artistAvatarUrl" :artist-intro="immersiveNowPlaying.state.artistIntro" :artist-track-key="immersiveNowPlaying.state.trackKey" :initial-mode="immersiveNowPlaying.state.initialMode" :return-focus-el="immersiveNowPlaying.trigger.value" @close="immersiveNowPlaying.close" />
   <nav class="mobile-navigation" aria-label="移动端导航"><RouterLink v-for="item in mobileNavigation" :key="item.to" :to="item.to" :class="{ selected: route.path === item.to }"><AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span></RouterLink></nav>
   <Transition name="toast">
-    <div v-if="library.notice" class="toast-message" :style="noticeOverlayStyle" :class="{ 'error-notice': library.noticeKind === 'error' }" :role="library.noticeKind === 'error' ? 'alert' : 'status'">
+    <div v-if="library.notice" :key="`${library.noticeKind}:${library.notice}`" class="toast-message" :style="noticeOverlayStyle" :class="{ 'error-notice': library.noticeKind === 'error' }" :role="library.noticeKind === 'error' ? 'alert' : 'status'">
       <AppIcon :name="library.noticeKind === 'error' ? 'X' : 'Check'" :size="17" />
       <span>{{ library.notice }}<code v-if="library.noticeTraceId" class="notice-trace">追溯号：{{ library.noticeTraceId }}</code></span>
       <button v-if="library.noticeTraceId" class="notice-copy" type="button" @click="copyNoticeTrace">复制追溯号</button>
+      <i class="toast-progress" aria-hidden="true" />
     </div>
   </Transition>
 

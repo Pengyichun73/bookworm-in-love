@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { useAuthStore } from './auth';
+import { buildBookmarksMarkdown, downloadTextFile, type BookmarkTitleLookup } from '../utils/bookmarkExport';
 
 export interface ListeningBookmark {
   id: string;
@@ -115,5 +116,22 @@ export const useBookmarksStore = defineStore('bookmarks', () => {
     finally { if (url) window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
   }
 
-  return { owner, records, revision, error, writable, reload, add, update, remove, exportJson };
+  function formatMarkdown(lookup: BookmarkTitleLookup = {}, subset?: readonly ListeningBookmark[]) {
+    if (owner.value === null || error.value) return '';
+    const source = subset ?? read(prefix + owner.value);
+    return buildBookmarksMarkdown(source, lookup);
+  }
+
+  function exportMarkdown(lookup: BookmarkTitleLookup = {}, subset?: readonly ListeningBookmark[]) {
+    if (owner.value === null || error.value) return false;
+    try {
+      const content = formatMarkdown(lookup, subset);
+      if (!content) return false;
+      return downloadTextFile(content, `listening-notes-${new Date().toISOString().slice(0, 10)}.md`);
+    } catch {
+      return false;
+    }
+  }
+
+  return { owner, records, revision, error, writable, reload, add, update, remove, exportJson, formatMarkdown, exportMarkdown };
 });

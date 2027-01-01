@@ -27,6 +27,10 @@ public class AlbumInfoDegradeFeignClient implements AlbumInfoFeignClient {
         return Result.fail();
     }
     @Override
+    public Result<List<com.peng.tingshu.vo.album.PublicSongMatch>> songsInAlbum(String mode, String term, long trackId, String albumTitle) {
+        return Result.fail();
+    }
+    @Override
     public Result<BatchCoverResult> batchCovers(BatchCoverQuery query, feign.Request.Options timeout) {
         return Result.fail();
     }

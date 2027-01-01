@@ -3,7 +3,7 @@ import { contentVisual } from '../utils/contentVisual';
 import ContentUnavailable from '../components/ContentUnavailable.vue';
 import AiPageHelpButton from '../components/ai/AiPageHelpButton.vue';
 import { useSupportPage } from '../composables/usePageSupport';
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { albumsService } from '../api';
 import type { TrackDetailInterface } from '../api/albums/interfaces';
@@ -72,17 +72,18 @@ const loading = ref(false);
 const starting = ref(false);
 const error = ref('');
 const coverFailed = ref(false);
-const albumTracks = ref<ListeningChapter[]>([]);
+const albumTracks = ref<(ListeningChapter & { orderNum?: number })[]>([]);
 const tracksError = ref('');
 const preference = ref<'cover' | 'lyrics' | null>(null);
 const immersiveNowPlaying = useImmersiveNowPlaying();
 const creatorAvatar = ref('');
 let version = 0;
+let operation: AbortController | undefined;
 let loadedSession = -1;
 const current = computed(() => Boolean(chapter.value && String(player.chapter?.id) === String(chapter.value.id)));
 const stageVisual = computed(() => detail.value || (current.value ? player.chapter : null));
 const stagePlaybackActive = computed(() => current.value && player.playing && !player.loading && !immersiveNowPlaying.state.open);
-const relatedTracks = computed(() => albumTracks.value.filter(item => String(item.id) !== String(chapter.value?.id)));
+const relatedTracks = computed(() => albumTracks.value.filter(item => String(item.id) !== String(chapter.value?.id)).slice(0, 6));
 const subtitleTrackId = computed(() => detail.value?.playable ? detail.value.trackId : 0);
 const { transcript, loading: lyricsLoading, error: lyricsError, reload: reloadLyrics } = usePublishedTranscript(subtitleTrackId, () => auth.token);
 const hasLyrics = computed(() => Boolean(transcript.value?.available !== false && transcript.value?.cues.length));
@@ -108,9 +109,12 @@ const createdDate = computed(() => {
 
 async function load() {
   const request = ++version;
+  operation?.abort();
+  operation = new AbortController();
+  const { signal } = operation;
   const id = String(route.params.id);
   detail.value = null;
-  const retainStage = loadedSession === auth.sessionRevision && String(player.chapter?.id) === id && Boolean(chapter.value);
+  const retainStage = loadedSession === auth.sessionRevision && String(player.chapter?.id) === id && String(chapter.value?.id) === id;
   if (!retainStage) { album.value = null; chapter.value = null; }
   coverFailed.value = false;
   creatorAvatar.value = '';
@@ -120,29 +124,30 @@ async function load() {
   loading.value = true;
   for (const candidate of demoAlbums) {
     const match = demoChapters(candidate).find(item => String(item.id) === id);
-    if (match) { album.value = candidate; chapter.value = match; albumTracks.value = demoChapters(candidate).slice(0, 6); loading.value = false; return; }
+    if (match) { album.value = candidate; chapter.value = match; albumTracks.value = demoChapters(candidate).slice(0, 7).map((item, i) => ({ ...item, orderNum: i + 1 })); loading.value = false; return; }
   }
   if (isDemoMode || !/^\d+$/.test(id) || !Number.isSafeInteger(Number(id)) || Number(id) < 1) {
     error.value = '这段声音不存在或当前内容服务尚未连接。'; loading.value = false; return;
   }
   try {
-    const response = await albumsService.getTrackDetail(Number(id));
+    const response = await albumsService.getTrackDetail(Number(id), { signal });
     if (request !== version) return;
     const value = response.data;
+    if (value.trackId !== Number(id)) throw new Error('返回的声音与当前页面不一致，请重新加载。');
     detail.value = value;
     album.value = { id: value.albumId, title: value.albumTitle, cover: value.albumCoverUrl || '', description: value.albumIntro || '', creator: '', category: '', count: 0, demo: false, payType: value.payType, priceType: value.priceType || undefined };
     chapter.value = { ...contentVisual(value), coverUrl: value.coverUrl || value.albumCoverUrl, id: value.trackId, title: value.trackTitle, duration: value.mediaDuration || 0, locked: !value.playable, accessState: value.accessState, accessLabel: value.accessLabel };
     loadedSession = auth.sessionRevision;
-    void loadAlbum(value.albumId, request);
+    void loadAlbum(value.albumId, request, signal);
     void loadAlbumTracks(value.albumId, request);
     if (auth.isAuthenticated) void subscriptions.load(value.albumId).catch(() => {});
   } catch (failure) { if (request === version) error.value = failure instanceof Error ? failure.message : '声音资料暂时无法加载'; }
   finally { if (request === version) loading.value = false; }
 }
 
-async function loadAlbum(id: number, request: number) {
+async function loadAlbum(id: number, request: number, signal: AbortSignal) {
   try {
-    const response = await albumsService.getAlbumDetail(id);
+    const response = await albumsService.getAlbumDetail(id, { signal });
     if (request !== version || !album.value) return;
     album.value.cover = response.data.albumInfo.coverUrl || album.value.cover;
     album.value.creator = response.data.announcer?.nickname || '';
@@ -156,15 +161,19 @@ async function loadAlbum(id: number, request: number) {
 async function loadAlbumTracks(id: number, request = version) {
   tracksError.value = '';
   try {
-    const response = await albumsService.getAlbumTrackList({ albumId: id, page: 1, limit: 6 });
+    const response = await albumsService.getAlbumTrackList({ albumId: id, page: 1, limit: 7 }, operation?.signal);
     if (request !== version) return;
-    albumTracks.value = response.data.records.map(track => ({ id: track.trackId, title: track.trackTitle, duration: track.mediaDuration, locked: track.playable === undefined ? track.isShowPaidMark : !track.playable, accessLabel: track.accessLabel, accessState: track.accessState }));
+    albumTracks.value = response.data.records.map(track => ({
+      id: track.trackId, title: track.trackTitle, orderNum: track.orderNum, duration: track.mediaDuration,
+      locked: track.playable === undefined ? track.isShowPaidMark : !track.playable,
+      accessLabel: track.accessLabel, accessState: track.accessState,
+    }));
   } catch (failure) { if (request === version) tracksError.value = failure instanceof Error ? failure.message : '同专辑声音暂时无法加载'; }
 }
 
 async function playRelated(chapterId: number | string) {
   if (!album.value) return;
-  const available = albumTracks.value.filter(item => !item.locked);
+  const available = relatedTracks.value.filter(item => !item.locked);
   const index = available.findIndex(item => item.id === chapterId);
   if (index >= 0) await player.playAlbum(album.value, available, index);
 }
@@ -208,6 +217,7 @@ function enterImmersive(event: MouseEvent) {
 }
 
 watch([() => route.params.id, () => auth.token], () => { void load(); }, { immediate: true });
+onBeforeUnmount(() => { version++; operation?.abort(); });
 watch([() => route.params.id, () => route.query.view], () => { preference.value = route.query.view === 'lyrics' || route.query.view === 'cover' ? route.query.view : null; }, { immediate: true });
 watch(() => player.chapter?.id, (next, previous) => {
   if (next && previous && route.name === 'track-detail' && String(route.params.id) === String(previous)) void router.replace({ name: 'track-detail', params: { id: String(next) }, query: route.query });
@@ -221,7 +231,7 @@ watch(() => player.chapter?.id, (next, previous) => {
     <nav class="track-breadcrumb" aria-label="面包屑"><RouterLink :to="`/album/${album.id}`"><AppIcon name="ArrowLeft" :size="15" />{{ album.title }}</RouterLink><span>声音详情</span></nav>
     <header class="track-heading">
       <AlbumHeroBackdrop :album-id="album.id" :cover="paletteCover" :theme-color="stageVisual?.themeColor" :sticky-color="stageVisual?.stickyColor" />
-      <div class="track-hero-art"><img v-if="cover && !coverFailed" :src="cover" :alt="chapter.title" @error="coverFailed = true" /><AppIcon v-else name="AudioLines" :size="64" /></div><div class="track-hero-copy"><span class="track-kind">{{ album.demo ? '演示音频' : '音频' }}</span><h1>{{ chapter.title }}</h1><p><strong v-if="album.creator">{{ album.creator }}<span class="track-dot">·</span></strong><RouterLink :to="`/album/${album.id}`">{{ album.title }}</RouterLink><span class="track-dot">·</span>{{ duration ? formatTime(duration) : '时长暂缺' }}<span class="track-dot">·</span>{{ detail?.accessLabel || '演示音频' }}</p></div>
+      <div class="track-hero-art"><img v-if="cover && !coverFailed" fetchpriority="high" :src="cover" :alt="chapter.title" @error="coverFailed = true" /><AppIcon v-else name="AudioLines" :size="64" /></div><div class="track-hero-copy"><span class="track-kind">{{ album.demo ? '演示音频' : '音频' }}</span><h1>{{ chapter.title }}</h1><p><strong v-if="album.creator">{{ album.creator }}<span class="track-dot">·</span></strong><RouterLink :to="`/album/${album.id}`">{{ album.title }}</RouterLink><span class="track-dot">·</span>{{ duration ? formatTime(duration) : '时长暂缺' }}<span class="track-dot">·</span>{{ album.demo ? '演示音频' : detail?.accessLabel || '正在更新收听条件' }}</p></div>
     </header>
     <div class="track-primary-toolbar"><button class="track-main-play" :disabled="starting || chapter.locked" :aria-label="current && player.playing ? '暂停当前声音' : '播放当前声音'" @click="play"><AppIcon :name="starting || current && player.loading ? 'LoaderCircle' : current && player.playing ? 'Pause' : 'Play'" :size="25" :class="{ spin: starting || current && player.loading }" /></button><button class="icon-button track-save-album" :aria-label="playlists.contains(album, chapter) ? '管理当前声音的收录书架' : '收录当前声音到书架'" :title="playlists.contains(album, chapter) ? '已收录 · 点击管理' : '收录当前声音到书架'" @click="playlists.choose(album, chapter)"><AppIcon :name="playlists.contains(album, chapter) ? 'Check' : 'Plus'" :size="25" /></button><button class="icon-button" aria-label="复制声音链接" title="复制声音链接" @click="share"><AppIcon name="MoreHorizontal" :size="25" /></button><span class="track-toolbar-status"><AppIcon v-if="current && player.playing" name="AudioLines" :size="15" />{{ current && player.playing ? '正在播放' : current ? '已暂停' : '声音详情' }}</span></div>
     <div class="track-creator-access"><AccessBadge v-if="detail" :state="detail.accessState" :label="detail.accessLabel" :pay-type="detail.payType" :price-type="detail.priceType || undefined" /><RouterLink v-if="album.creatorId" class="text-link" :to="`/creator/${album.creatorId}`"><AppIcon name="User" :size="14" />{{ album.creator }} 的主页</RouterLink></div>
@@ -263,7 +273,7 @@ watch(() => player.chapter?.id, (next, previous) => {
         <div v-if="current && player.chapters.length > 1" class="track-queue-actions"><span>当前队列 · {{ player.chapters.length }} 个声音</span><button @click="player.queueOpen = true">查看队列<AppIcon name="ListMusic" :size="15" /></button></div>
       </aside>
     </div>
-    <section v-if="relatedTracks.length || tracksError" class="track-related"><header><div><h2>来自同一专辑</h2><p>{{ album.title }}</p></div><RouterLink :to="`/album/${album.id}`">查看完整目录<AppIcon name="ArrowRight" :size="14" /></RouterLink></header><p v-if="tracksError" class="error-panel" role="alert">{{ tracksError }} <button @click="loadAlbumTracks(Number(album.id))">重新加载</button></p><template v-else><div class="track-list-head"><span>#</span><span>标题</span><span>专辑</span><AppIcon name="Clock" :size="15" /></div><div v-for="(item, index) in relatedTracks" :key="item.id" class="track-list-row" :class="{ selected: String(player.chapter?.id) === String(item.id) }"><button class="track-list-play" :disabled="item.locked" :aria-label="`播放${item.title}`" @click="playRelated(item.id)"><span>{{ index + 1 }}</span><AppIcon :name="item.locked ? 'Lock' : String(player.chapter?.id) === String(item.id) && player.playing ? 'AudioLines' : 'Play'" :size="16" /></button><RouterLink class="track-list-title" :to="`/track/${item.id}`"><strong>{{ item.title }}</strong><small>{{ item.accessLabel || (album.demo ? '演示声音' : album.creator) }}</small></RouterLink><RouterLink class="track-list-album" :to="`/album/${album.id}`">{{ album.title }}</RouterLink><span class="track-list-duration">{{ item.duration ? formatTime(item.duration) : '—' }}</span></div></template></section>
+    <section v-if="relatedTracks.length || tracksError" class="track-related"><header><div><h2>来自同一专辑</h2><p>{{ album.title }}</p></div><RouterLink :to="`/album/${album.id}`">查看完整目录<AppIcon name="ArrowRight" :size="14" /></RouterLink></header><p v-if="tracksError" class="error-panel" role="alert">{{ tracksError }} <button @click="loadAlbumTracks(Number(album.id))">重新加载</button></p><template v-else><div class="track-list-head"><span>#</span><span>标题</span><span>专辑</span><AppIcon name="Clock" :size="15" /></div><div v-for="item in relatedTracks" :key="item.id" class="track-list-row" :class="{ selected: String(player.chapter?.id) === String(item.id) }"><button class="track-list-play" :disabled="item.locked" :aria-label="`播放${item.title}`" @click="playRelated(item.id)"><span>{{ item.orderNum ?? '—' }}</span><AppIcon :name="item.locked ? 'Lock' : String(player.chapter?.id) === String(item.id) && player.playing ? 'AudioLines' : 'Play'" :size="16" /></button><RouterLink class="track-list-title" :to="`/track/${item.id}`"><strong>{{ item.title }}</strong><small>{{ item.accessLabel || (album.demo ? '演示声音' : album.creator) }}</small></RouterLink><RouterLink class="track-list-album" :to="`/album/${album.id}`">{{ album.title }}</RouterLink><span class="track-list-duration">{{ item.duration ? formatTime(item.duration) : '—' }}</span></div></template></section>
   </div>
 </template>
 
